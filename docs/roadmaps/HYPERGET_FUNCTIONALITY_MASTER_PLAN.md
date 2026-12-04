@@ -67,7 +67,7 @@
 ### F01 — المحرك والبيانات والسلامة (أعلى أولوية)
 
 - [x] **F01-01** — وجود اختبار HTTP/HTTPS Range الحقيقي والبصمة والـETag والحجم/الـ206/416، على فرع الوظائف؛ أدلة `41644175005`, `41644174993`، والقيمة الأصلية `P2-01/02` (قبول تكامل محدد لا إغلاق كل حالات المستخدم).
-- [ ] **F01-02** — إغلاق الـ16 simultaneous *active* transfers ومقارنة 1/4/16 × 3 جولات × SHA دون تدهور >15% throughput أو >15% memory، مع CPU/IO؛ تحليل 60/56/48/تقلب CI والسبب الجذري. أحدث fail `41644174970`.
+- [ ] **F01-02** — إغلاق الـ16 simultaneous *active* transfers ومقارنة 1/4/16 × 3 جولات × SHA دون تدهور >15% throughput أو >15% memory، مع CPU/IO؛ تحليل 60/56/48/تقلب CI والسبب الجذري. الفرع #66 نجح على `9e44bfb5`؛ الدليل [46094945415](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/46094945415). القبول على نسخة الإصدار المدمجة مفتوح؛ الفشل `41644174970` تاريخي على فرع آخر.
 - [ ] **F01-03** — pause/resume/stop/stop-all/cancel/reset/delete record/delete partial/delete completed؛ عدم حذف مكتمل دون إذن، عدم مسح مصدر، وإظهار الفرق بين إزالة السجل والملف، مع undo حيث يغطي النطاق.
 - [ ] **F01-04** — الذرّية في lifecycle مع كل السباقات: start/pause/cancel/delete/update URL/edit path/queue refill/app shutdown، no late write/no orphan sockets/no resurrection.
 - [ ] **F01-05** — crash/kill/restart/recover مع journal وflush وذرية publish (HTTP/FTP/HLS/aria2)؛ فشل disk write/low space/identity swap/symlink/concurrent name دون تلف ولا إعلان نجاح كاذب.
@@ -173,7 +173,7 @@
 
 ### F10 — أداء Windows، أمن، واختبار واقعي
 
-- [ ] **F10-01** — gate real Windows HTTP 1/4/16 *active* transfers each 3 paired rounds × 63 SHA; measure throughput, WorkingSet and Private Bytes; no 15% regressions vs fixed baseline. Blocked by `41644174970`.
+- [ ] **F10-01** — gate real Windows HTTP 1/4/16 *active* transfers each 3 paired rounds × 63 SHA; measure throughput, WorkingSet and Private Bytes; no 15% regressions vs fixed baseline. Branch gate PASS on PR #66 `9e44bfb5`, run [46094945415](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/46094945415); integrated release gate remains OPEN. Historical PR #3 failure: `41644174970`.
 - [ ] **F10-02** — compare HyperGet vs actual installed IDM: same PC/CPU/network/files/times/sequences ×3 مع process tree، idle/minimised/window open/closed/task1/4/16; لا نسبة RAM «أخف من IDM» دون الدليل.
 - [ ] **F10-03** — 1,000/10,000 items startup/search/sort/filter/multi-select/scroll/category counts، latency p50/p95، RAM/CPU/handles budgets.
 - [ ] **F10-04** — 50 open/close windows + 30 minute soak + pause/resume/retry/100 cancel loops، no memory/handles growth unexplained and no UI stalls.
