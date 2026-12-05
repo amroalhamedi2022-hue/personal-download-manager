@@ -120,7 +120,17 @@ jobs:
           if [[ ! -f "$sdk/system-images/android-33/google_apis/x86_64/system.img" ]]; then
             "$manager" --sdk_root="$sdk" "$image"
           fi
-          printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --force -n hyperget-ci -k "$image"
+          # Keep avdmanager and the emulator on the same explicit metadata root.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hyperget-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --force -n hyperget-ci -k "$image" -p "$ANDROID_AVD_HOME/hyperget-ci.avd"
+          if ! "$sdk/emulator/emulator" -list-avds | grep -Fxq hyperget-ci; then
+            echo "::error::The Android 13 AVD did not register in the shared metadata directory"
+            ls -la "$ANDROID_AVD_HOME"
+            exit 1
+          fi
           if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
           export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
           adb devices
