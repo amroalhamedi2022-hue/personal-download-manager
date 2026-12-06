@@ -2,7 +2,7 @@ name: HyperGet Android validation
 on:
   workflow_dispatch:
   push:
-    branches: ['feature/hyperget-android-20261128']
+    branches: ['feature/hyperget-android-1.0.2']
     paths: ['.github/workflows/hyperget-android-validation.yml']
 permissions:
   contents: read
@@ -104,7 +104,7 @@ jobs:
           ABDM_KEYSTORE_FILE_PASSWORD: ${{ secrets.ABDM_KEYSTORE_FILE_PASSWORD }}
           ABDM_KEYSTORE_KEY_ALIAS: ${{ secrets.ABDM_KEYSTORE_KEY_ALIAS }}
           ABDM_KEYSTORE_KEY_PASSWORD: ${{ secrets.ABDM_KEYSTORE_KEY_PASSWORD }}
-          EXPECTED_SIGNER: ${{ vars.HYPERGET_ANDROID_SIGNER_SHA256 }}
+          EXPECTED_SIGNER: c0aa11b1745aae5a2667dbf660f894a5c55ec15d584696c1a0a481b71d4338a2
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/hyperget-layout-evidence"
@@ -126,7 +126,7 @@ jobs:
           apk="${apks[0]}"
           tools="$ANDROID_HOME/build-tools/36.1.0"
           "$tools/apksigner" verify --verbose --print-certs "$apk" > "$report"
-          signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$report")
+          signer=$(sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: //p' "$report" | sort -u)
           [[ "$signer" =~ ^[a-fA-F0-9]{64}$ ]]
           if [[ -n "$EXPECTED_SIGNER" ]]; then
             [[ "${signer,,}" == "${EXPECTED_SIGNER,,}" ]]
@@ -214,7 +214,7 @@ jobs:
           python3 scripts/Run-AndroidPortraitVisualE2E.py --package "$pkg" --output "$RUNNER_TEMP/hyperget-layout-evidence"
           adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
           if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
-          echo 'PASS: installed Android 13 home, drawer and three simulated layouts; visual review still required.'
+          echo 'PASS: installed Android 13 home, drawer, three layouts, pause/resume and SHA-256; visual review still required.'
       - name: Encrypt tested signed candidate for existing private delivery recipient
         if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
         shell: bash
