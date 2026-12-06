@@ -13,7 +13,7 @@ class HttpRangeMetadataTest {
     }
     @Test fun validProbe() {
         assertTrue(response().resumeSupport)
-        assertEquals(33554432L, response().totalLength)
+        assertEquals(33554432L, response().totalLength ?: -1L)
     }
     @Test fun completeSmallFileRange() = assertTrue(response(range = "bytes 0-255/256").resumeSupport)
     @Test fun invalidLength() = assertFalse(response(length = "255").resumeSupport)
