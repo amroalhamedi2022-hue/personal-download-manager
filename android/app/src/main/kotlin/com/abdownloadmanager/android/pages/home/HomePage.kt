@@ -3,6 +3,17 @@ package com.abdownloadmanager.android.pages.home
 import com.abdownloadmanager.android.ui.LiquidProgressClock
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.monitor.statusOrFinished
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -170,6 +181,8 @@ fun HomePage(component: HomeComponent) {
         }
     }
     val isOverlayVisible by component.isOverlayVisible.collectAsState()
+    val drawerOpen by component.isMainMenuShowing.collectAsState()
+    BackHandler(drawerOpen) { component.setIsMainMenuShowing(false) }
     Box(
         Modifier.fillMaxSize()
     ) {
@@ -185,16 +198,16 @@ fun HomePage(component: HomeComponent) {
                     modifier = Modifier
                         .background(
                             myColors.background.copy(
-                                alpha = headerAlpha
+                                alpha = (0.88f + headerAlpha * 0.12f).coerceAtMost(1f)
                             )
                         )
                         .statusBarsPadding()
                         .padding(horizontal = mySpacings.largeSpace),
                     leadingIcon = {
                         MyIcon(
-                            MyIcons.appIcon,
-                            null,
-                            Modifier.size(mySpacings.iconSize),
+                            MyIcons.menu,
+                            myStringResource(Res.string.menu),
+                            Modifier.clickable { component.setIsMainMenuShowing(!drawerOpen) }.padding(12.dp).size(mySpacings.iconSize),
                         )
                     },
                     headerTitle = {
@@ -237,6 +250,8 @@ fun HomePage(component: HomeComponent) {
                         },
                         lazyListState = lazyListState,
                         modifier = Modifier
+                            .widthIn(max = 920.dp)
+                            .fillMaxWidth()
                             .weight(1f),
                         contentPadding = params.paddingValues,
                         downloadErrorReasons = component.failedDownloads.collectAsState().value,
@@ -273,6 +288,30 @@ fun HomePage(component: HomeComponent) {
                                 )
                             )
                         )
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = drawerOpen,
+            modifier = Modifier.align(Alignment.CenterStart),
+            enter = slideInHorizontally(tween(220)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeIn(),
+            exit = slideOutHorizontally(tween(180)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeOut(),
+        ) {
+            Column(
+                Modifier.widthIn(max = 320.dp).fillMaxWidth(0.84f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(myColors.surface)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp)
+            ) {
+                PageTitle(myStringResource(Res.string.app_title))
+                RenderMenuInSinglePage(
+                    menu = component.mainMenu,
+                    onDismissRequest = { component.setIsMainMenuShowing(false) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -346,7 +385,7 @@ fun Footer(
                 val exit = slideOutVertically(tween()) { it } + fadeOut(tween())
                 enter togetherWith exit
             },
-            modifier = Modifier
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
         ) { hasSelection ->
             val commonModifier = Modifier
                 .navigationBarsPadding()
