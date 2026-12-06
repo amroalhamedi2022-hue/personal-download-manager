@@ -84,6 +84,7 @@ fun ProgressDownloadPage(
     val setShowPartInfo = singleDownloadComponent::setShowPartInfo
     val horizontalPadding = 16.dp
 
+    LiquidProgressClock(itemState.status == DownloadJobStatus.Downloading) {
     Column {
         Column(
             Modifier
@@ -165,6 +166,7 @@ fun ProgressDownloadPage(
                 Spacer(Modifier.size(8.dp))
                 RenderParts(
                     itemState.parts,
+                    itemState.status == DownloadJobStatus.Downloading,
                     Modifier
                         .height(8.dp)
                         .clip(myShapes.defaultRounded)
@@ -182,6 +184,7 @@ fun ProgressDownloadPage(
                 )
             }
         }
+    }
     }
 }
 
@@ -242,101 +245,11 @@ private fun RenderProgressBar(itemState: IDownloadItemState) {
     }
 
     val status = itemState.statusOrFinished()
-    if (status == DownloadJobStatus.Downloading) {
-        LiquidProgressClock(true) {
-            ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(22.dp).semantics {
-                progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
-                    ?: ProgressBarRangeInfo.Indeterminate
-            }, compact = false)
-        }
-        return
-    }
-    val background = when (status) {
-        is DownloadJobStatus.Finished -> myColors.successGradient
-        is DownloadJobStatus.Canceled -> if (ExceptionUtils.isNormalCancellation(status.e)) {
-            myColors.warningGradient
-        } else {
-            myColors.errorGradient
-        }
-
-        DownloadJobStatus.IDLE -> myColors.warningGradient
-        is DownloadJobStatus.Retrying -> myColors.errorGradient
-        DownloadJobStatus.Finished -> myColors.successGradient
-        is DownloadJobStatus.PreparingFile -> myColors.infoGradient
-        DownloadJobStatus.Resuming,
-        DownloadJobStatus.Downloading,
-            -> myColors.primaryGradient
-    }
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(myShapes.defaultRounded)
-            .height(14.dp)
-            .background(myColors.onBackground / 15)
-    ) {
-        progress?.let { progress ->
-            Box(
-                Modifier
-                    .background(background)
-                    .fillMaxHeight()
-                    .fillMaxWidth(
-                        animateFloatAsState(
-                            progress,
-                            tween(100, easing = LinearEasing)
-                        ).value
-                    )
-            ) {
-                if (progress == 1f) {
-                    MyIcon(
-                        MyIcons.check,
-                        null,
-                        Modifier
-                            .padding(1.dp)
-                            .clip(CircleShape)
-                            .background(myColors.onBackground)
-                            .padding(1.dp)
-                            .fillMaxHeight()
-                            .align(Alignment.CenterEnd),
-                        tint = myColors.background,
-                    )
-                }
-            }
-        }
-        if (progress == null && status is DownloadJobStatus.IsActive) {
-            val anim = rememberInfiniteTransition()
-            val l = 2000
-            val endPos by anim.animateFloat(
-                0f,
-                1f,
-                infiniteRepeatable(tween(l), RepeatMode.Restart)
-            )
-            val width by anim.animateFloat(
-                0f, 1f, infiniteRepeatable(
-                    keyframes {
-                        durationMillis = l
-                        0f atFraction 0f
-                        0.75f atFraction 0.25f
-                        0f atFraction 1f
-                    },
-                    repeatMode = RepeatMode.Restart
-                )
-            )
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(endPos)
-            ) {
-                Box(
-                    Modifier
-                        .background(background)
-                        .fillMaxHeight()
-                        .align(Alignment.CenterEnd)
-                        .fillMaxWidth(width)
-                )
-            }
-        }
-    }
+    ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(22.dp).semantics {
+        progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
+            ?: ProgressBarRangeInfo.Indeterminate
+    }, compact = false, active = status == DownloadJobStatus.Downloading,
+        completed = status == DownloadJobStatus.Finished)
 }
 
 @Composable
@@ -729,7 +642,7 @@ private fun ToggleButton(
 }
 
 @Composable
-private fun RenderParts(parts: List<UiPart>, modifier: Modifier) {
+private fun RenderParts(parts: List<UiPart>, active: Boolean, modifier: Modifier) {
     Row(
         modifier
             .fillMaxWidth()
@@ -745,7 +658,7 @@ private fun RenderParts(parts: List<UiPart>, modifier: Modifier) {
                 if (!partSpace.isFinite() || partSpace <= 0f) continue
                 key(p.id) {
                     RenderPart(
-                        p,
+                        p, active,
                         Modifier
                             .fillMaxHeight()
                             .weight(partSpace)
@@ -758,30 +671,9 @@ private fun RenderParts(parts: List<UiPart>, modifier: Modifier) {
 }
 
 @Composable
-private fun RenderPart(part: UiPart, modifier: Modifier) {
-    val partProgress = part.percent?.let {
-        (it / 100f).coerceIn(0f, 1f)
-    } ?: 0f
-
-    val foregroundColor = when (part.status) {
-        is PartDownloadStatus.Canceled -> myColors.error
-        PartDownloadStatus.Completed -> myColors.info
-        PartDownloadStatus.IDLE -> myColors.info / 25
-        PartDownloadStatus.ReceivingData -> myColors.success
-        PartDownloadStatus.Connecting -> myColors.warning
-    }
-    Row(modifier) {
-        Box(
-            Modifier
-                .fillMaxSize()
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth(partProgress)
-                    .fillMaxHeight()
-                    .background(foregroundColor)
-            )
-        }
-    }
+private fun RenderPart(part: UiPart, active: Boolean, modifier: Modifier) {
+    val partProgress = part.percent?.let { (it / 100f).coerceIn(0f, 1f) } ?: 0f
+    ActiveLiquidProgress(partProgress, modifier, compact = true,
+        active = active && part.status == PartDownloadStatus.ReceivingData,
+        completed = active && part.status == PartDownloadStatus.Completed)
 }
