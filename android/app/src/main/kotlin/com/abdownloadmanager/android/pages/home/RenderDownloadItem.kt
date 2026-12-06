@@ -17,6 +17,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import com.abdownloadmanager.shared.singledownloadpage.createStatusStringWithReason
 import com.abdownloadmanager.shared.ui.widget.CheckBox
 import com.abdownloadmanager.shared.ui.widget.Text
@@ -104,6 +106,7 @@ fun RenderDownloadItem(
                         Text(
                             downloadItem.name,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(8.dp))
                         Row(
@@ -160,12 +163,20 @@ fun RenderSubTexts(itemState: IDownloadItemState, errorReason: DownloadErrorReas
         LocalTextStyle provides LocalTextStyle.current.copy(fontSize = myTextSizes.xs),
         LocalContentAlpha provides 0.8f
     ) {
-        Box(
-            Modifier.fillMaxWidth()
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            RenderLeftSubText(itemState, Modifier.align(Alignment.CenterStart))
-            RenderCenterSubText(itemState, errorReason, Modifier.align(Alignment.Center))
-            RenderRightSubText(itemState, Modifier.align(Alignment.CenterEnd))
+            Box(Modifier.weight(1.25f)) {
+                RenderLeftSubText(itemState, Modifier.fillMaxWidth())
+            }
+            Box(Modifier.weight(1f)) {
+                RenderCenterSubText(itemState, errorReason, Modifier.fillMaxWidth())
+            }
+            Box(Modifier.weight(1f)) {
+                RenderRightSubText(itemState, Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -180,7 +191,7 @@ private fun RenderEta(itemState: ProcessingDownloadItemState, modifier: Modifier
             )
         }.orEmpty()
     }
-    Text(eta, modifier)
+    Text(eta, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
 }
 
 @OptIn(ExperimentalTime::class)
@@ -207,7 +218,7 @@ private fun RenderAddedTime(itemState: IDownloadItemState, modifier: Modifier) {
             dateAddedString = dateTime.format(MyDateAndTimeFormats.fullDateTime)
         }
     }
-    Text(dateAddedString, modifier)
+    Text(dateAddedString, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
 }
 
 @Composable
@@ -245,6 +256,9 @@ fun RenderTextStatus(
             LocalContentColor.current
         },
         modifier = modifier,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
     )
 }
 
@@ -254,7 +268,7 @@ fun RenderSpeed(speed: Long, modifier: Modifier) {
     val speedString = remember(speed, target) {
         convertPositiveSpeedToHumanReadable(speed, target)
     }
-    Text(speedString, modifier)
+    Text(speedString, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
 }
 
 @Composable
@@ -293,7 +307,7 @@ fun RenderLeftSubText(itemState: IDownloadItemState, modifier: Modifier) {
                 tint = myColors.error,
             )
         }
-        Text(text)
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
