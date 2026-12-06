@@ -53,7 +53,7 @@ import ir.amirab.util.compose.asStringSource
 import ir.amirab.util.compose.resources.myStringResource
 
 object BottomNavigationConstants {
-    const val DEFAULT_ICON_SIZE = 20
+    const val DEFAULT_ICON_SIZE = 22
     const val DEFAULT_ICON_PADDING = 14
 }
 
@@ -78,7 +78,7 @@ fun BottomNavigation(
                 .shadow(2.dp, shape)
                 .clip(shape)
                 .border(1.dp, myColors.onSurface / 0.1f, shape)
-                .background(myColors.surface.copy(alpha = 0.94f))
+                .background(myColors.surface.copy(alpha = 0.96f))
         ) {
             AnimatedContent(
                 isShowingSearch,
@@ -183,22 +183,10 @@ private fun SearchBox(
 fun RowScope.DefaultItems(
     component: HomeComponent,
 ) {
-    val isMainMenuShowing by component.isMainMenuShowing.collectAsState()
     val isCategoryFilterMenuShowing by component.isCategoryFilterShowing.collectAsState()
     val isSortMenuShowing by component.isSortMenuShowing.collectAsState()
 
     val modifier = Modifier
-    Column {
-        BottonNavigationItem(
-            icon = MyIcons.menu,
-            contentDescription = Res.string.menu.asStringSource(),
-            onClick = {
-                component.setIsMainMenuShowing(!isMainMenuShowing)
-            },
-            modifier = modifier,
-            isSelected = isMainMenuShowing,
-        )
-    }
     BottonNavigationItem(
         icon = MyIcons.search,
         contentDescription = Res.string.search.asStringSource(),
