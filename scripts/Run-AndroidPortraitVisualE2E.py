@@ -10,6 +10,7 @@ import threading
 import pathlib
 import re
 import random
+import urllib.request
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -72,11 +73,12 @@ def real_transfer():
     # Deterministic, bounded loopback-only fixture. Range support and throttling
     # keep the original downloader active long enough to capture both screens.
     name = "hyperget-visual-fixture.bin"
-    payload = random.Random(0x48594745).randbytes(32 * 1024 * 1024)
+    payload = random.Random(0x48594745).randbytes(64 * 1024 * 1024)
     expected = hashlib.sha256(payload).hexdigest()
     received = []
     throttle = threading.Lock()
     class Fixture(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
         def do_HEAD(self):
             self.serve(False)
         def do_GET(self):
@@ -101,6 +103,9 @@ def real_transfer():
                     return
             self.send_response(206 if raw else 200)
             self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            print(f"FIXTURE range={raw!r} start={start} end={end}", flush=True)
             self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("ETag", '"hyperget-visual-v1"')
@@ -126,6 +131,9 @@ def real_transfer():
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
+        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8788/"+name, headers={"Range":"bytes=0-255"}), timeout=5) as probe:
+            assert probe.status == 206 and probe.headers["Content-Range"] == f"bytes 0-255/{len(payload)}"
+            assert len(probe.read()) == 256
         layout(1000,1600,200)
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
         tap(wait_for("Download"))
@@ -137,9 +145,14 @@ def real_transfer():
         # Pause only after bytes have actually arrived. Require the real Resume
         # action and a subsequent HTTP request with nonzero byte offset.
         time.sleep(5)
+        distinct_starts = sorted(set(start for start, end in received))
+        if len(distinct_starts) < 2:
+            raise RuntimeError("Multi-connection transfer not established before pause")
+        (args.output/"initial-range-requests.json").write_text(json.dumps(received, indent=2))
         tap(wait_for("Pause", 30))
         wait_for("Resume", 30)
         capture("06a-paused-download-dialog")
+        capture("06a-paused-download-dialog-static")
         time.sleep(2)
         requests_at_pause = len(received)
         tap(wait_for("Resume", 30))
@@ -212,6 +225,21 @@ try:
     # Avoid the prior emulator's 1920-pixel maximum surface dimension.
     layout(1000, 1600, 200)
     capture("01-tablet-welcome")
+    if nodes(tree(), "Theme"):
+        tap(wait_for("Theme"))
+        wait_for("HyperGet · Frost")
+        capture("01a-theme-picker-midnight")
+        tap(wait_for("HyperGet · Frost"))
+        time.sleep(2)
+        capture("01b-theme-picker-frost")
+        if not nodes(tree(), "HyperGet · Midnight"):
+            tap(wait_for("Theme"))
+        tap(wait_for("HyperGet · Midnight"))
+        time.sleep(1)
+        if nodes(tree(), "Close"):
+            tap(wait_for("Close"))
+    else:
+        raise RuntimeError("First-run theme selector unavailable")
     for step in range(10):
         root = tree()
         if nodes(root, "Menu") and nodes(root, "List is empty!"):
@@ -233,6 +261,14 @@ try:
     adb("shell", "input", "keyevent", "4")
     time.sleep(1)
     wait_for("List is empty!")
+    # Real horizontal drag beginning on the menu control, not a tap.
+    menu = wait_for("Menu")
+    x1,y1,x2,y2 = map(int,re.findall(r"\d+",menu.attrib["bounds"]))
+    x,y=(x1+x2)//2,(y1+y2)//2
+    adb("shell","input","swipe",str(x),str(y),str(x+300),str(y),"600")
+    wait_for("Settings")
+    capture("03a-tablet-drawer-drag-open")
+    tap(wait_for("Close"))
     layout(1600, 1000, 200)
     wait_for("List is empty!")
     capture("04-tablet-landscape-home")
@@ -244,7 +280,7 @@ try:
 except Exception:
     capture("failure-current-screen")
     try:
-        (args.output / "failure-ui.xml").write_bytes(adb("shell", "cat", "/sdcard/hyperget-ui.xml"))
+        (args.output / "failure-ui.xml").write_text(ET.tostring(tree(), encoding="unicode"), encoding="utf-8")
     except Exception:
         pass
     raise
