@@ -25,6 +25,7 @@ import com.abdownloadmanager.shared.util.ui.icon.MyIcons
 import com.abdownloadmanager.shared.util.ui.widget.MyIcon
 import kotlin.math.PI
 import kotlin.math.sin
+import androidx.compose.ui.graphics.lerp
 
 // Port of the Windows renderer at 97556dd; share a single draw-phase clock per screen.
 private val LocalLiquidAnimationPhase = compositionLocalOf<State<Float>> { mutableStateOf(0f) }
@@ -38,7 +39,7 @@ internal fun LiquidProgressClock(active: Boolean, content: @Composable () -> Uni
     val phase = if (active) {
         rememberInfiniteTransition(label = "liquid-screen").animateFloat(
             initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing)),
+            animationSpec = infiniteRepeatable(tween(12000, easing = LinearEasing)),
             label = "liquid-phase",
         )
     } else remember { mutableStateOf(0f) }
@@ -46,13 +47,18 @@ internal fun LiquidProgressClock(active: Boolean, content: @Composable () -> Uni
 }
 
 @Composable
-internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact: Boolean) {
+internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact: Boolean, active: Boolean = true, completed: Boolean = false) {
+    val colors = myColors
+    val palette = when (colors.id) {
+        "hyperget_dark" -> referenceLiquidColors
+        else -> listOf(colors.primaryVariant, colors.primary, lerp(colors.primary, colors.secondary, 0.4f), colors.secondary)
+    }
     LiquidProgressTrack(
         progress = progress,
-        colors = referenceLiquidColors,
-        active = true,
+        colors = if (active || completed) palette else palette.map { lerp(it, colors.surface, 0.58f) },
+        active = active,
         modifier = modifier,
-        bubbleCount = if (compact) 6 else 12,
+        bubbleCount = if (compact) 2 else 3,
         compact = compact,
         unfilledTrackColor = myColors.surface,
         outlineColor = myColors.onSurface.copy(alpha = 0.14f),
@@ -76,7 +82,7 @@ internal fun LiquidProgressTrack(
     // Downloaded bytes, not the animation phase, determine the filled width.
     val animatedProgress = animateFloatAsState(
         targetValue = progress?.coerceIn(0f, 1f) ?: 0f,
-        animationSpec = tween(180, easing = LinearEasing),
+        animationSpec = tween(700, easing = LinearEasing),
     )
     val sharedPhase = LocalLiquidAnimationPhase.current
     val trackShape = if (compact) RoundedCornerShape(4.dp) else CircleShape
@@ -123,7 +129,7 @@ internal fun LiquidProgressTrack(
                     if (size.width <= 0f || size.height <= 0f || (progress == null && !active)) {
                         return@onDrawBehind
                     }
-                    val phase = if (active) sharedPhase.value else 0f
+                    val phase = if (active) sharedPhase.value else 0.34f
                     val fraction = if (progress == null) {
                         // An unknown-size transfer uses a traveling capsule.
                         // Known-size transfers never use this animation for progress.
@@ -162,7 +168,7 @@ internal fun LiquidProgressTrack(
                         surfaceWave.lineTo(finishX, 0f)
                         for (step in 24 downTo 0) {
                             val x = startX + fillWidth * step / 24f
-                            val angle = (step / 24f * PI * 3.5 + phase * PI * 2.0)
+                            val angle = (step / 24f * PI * 2.0 + phase * PI * 2.0)
                             val y = size.height * (0.19f + sin(angle).toFloat() * 0.09f)
                             surfaceWave.lineTo(x, y)
                         }
@@ -174,7 +180,7 @@ internal fun LiquidProgressTrack(
                         secondaryWave.lineTo(finishX, 0f)
                         for (step in 24 downTo 0) {
                             val x = startX + fillWidth * step / 24f
-                            val angle = (step / 24f * PI * 4.0 - phase * PI * 2.0)
+                            val angle = (step / 24f * PI * 2.0 - phase * PI * 2.0)
                             val y = size.height * (0.27f + sin(angle).toFloat() * 0.08f)
                             secondaryWave.lineTo(x, y)
                         }
@@ -184,7 +190,7 @@ internal fun LiquidProgressTrack(
                         // Keep completed/paused parts still and uncluttered. Bubble
                         // density follows the actual filled width, so a narrow part
                         // never receives the same number as the full-size track.
-                        if (active && fillWidth > size.height * 1.1f) {
+                        if (fillWidth > size.height * 1.1f) {
                             val visibleBubbleCount = bubbleCount.coerceAtMost(
                                 (fillWidth / (size.height * if (compact) 0.50f else 0.60f))
                                     .toInt().coerceAtLeast(0)
@@ -197,7 +203,7 @@ internal fun LiquidProgressTrack(
                                         sin(phase.toDouble() * PI * 2.0 + index).toFloat() * 0.018f
                                 ) % 1f
                                 val lift = (index * 0.371f + phase * (0.58f + index % 3 * 0.13f)) % 1f
-                                val bubbleRadius = size.height * (0.058f + (index % 4) * 0.026f)
+                                val bubbleRadius = size.height * (0.13f + (index % 3) * 0.026f)
                                 val center = Offset(
                                     x = startX + fillWidth * (0.08f + drift * 0.84f),
                                     y = size.height * (0.88f - lift * 0.74f),
@@ -220,7 +226,7 @@ internal fun LiquidProgressTrack(
                     }
                     // A thin glass edge helps the fluid stand out on light backgrounds.
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.48f),
+                        color = Color.White.copy(alpha = if (active) 0.48f else 0.22f),
                         topLeft = Offset(startX, 0f),
                         size = Size(fillWidth, size.height),
                         cornerRadius = CornerRadius(radius),
