@@ -63,7 +63,7 @@ abstract class HttpDownloaderClient {
             val rangeLength = rangeEnd - rangeStart + 1 // 256
             val response = head(credentials, rangeStart, rangeEnd)
 
-            if (response.isSuccessFul && response.totalLength != rangeLength) {
+            if (response.isSuccessFul && (response.resumeSupport || (!response.isPartial && response.totalLength != rangeLength))) {
                 return response
             }
         } catch (e: Exception) {
