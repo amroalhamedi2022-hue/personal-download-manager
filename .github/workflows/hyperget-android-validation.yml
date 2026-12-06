@@ -261,17 +261,46 @@ jobs:
             set -e
           fi
           printf '%s\n' "$matrix_result" > "$evidence/range-matrix-exit.txt"
-          # Browser smoke is independent and comes after screenshots.
+          # Browser smoke also covers activity recreation while the external link is open.
           mkdir -p "$RUNNER_TEMP/hyperget-fixture"
           printf '<title>HyperGet smoke fixture</title><h1>HyperGet smoke fixture</h1>' > "$RUNNER_TEMP/hyperget-fixture/hyperget-smoke.html"
           python3 -u -m http.server 8787 --bind 127.0.0.1 --directory "$RUNNER_TEMP/hyperget-fixture" > "$evidence/browser-http.log" 2>&1 &
           server_pid=$!
           browser_result=1
-          if timeout 20 adb shell am start -n "$component.pages.browser.BrowserActivity" -a android.intent.action.VIEW -d http://10.0.2.2:8787/hyperget-smoke.html > "$evidence/browser-launch.txt" 2>&1; then
-            for n in {1..25}; do
-              if grep -Fq '"GET /hyperget-smoke.html HTTP/1.1" 200' "$evidence/browser-http.log"; then browser_result=0; break; fi
-              sleep 2
-            done
+          browser_ready=false
+          for n in {1..15}; do
+            if curl --head --fail --silent --max-time 2 http://127.0.0.1:8787/hyperget-smoke.html > /dev/null; then
+              browser_ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$browser_ready" == true ]]; then
+            timeout 20 adb shell am force-stop "$pkg"
+            timeout 15 adb shell wm size 1000x1600
+            timeout 15 adb shell wm density 200
+            sleep 3
+            if timeout 30 adb shell am start -W -n "$component.pages.browser.BrowserActivity" \
+                -a android.intent.action.VIEW -d 'http://10.0.2.2:8787/hyperget-smoke.html?browser=ci' > "$evidence/browser-launch.txt" 2>&1; then
+              for n in {1..20}; do
+                if grep -Fq '"GET /hyperget-smoke.html?browser=ci HTTP/1.1" 200' "$evidence/browser-http.log"; then
+                  timeout 15 adb shell wm size 720x1600
+                  timeout 15 adb shell wm density 320
+                  sleep 3
+                  for k in {1..4}; do
+                    if timeout 15 adb shell uiautomator dump /sdcard/hyperget-browser-ui.xml &&
+                        timeout 8 adb shell cat /sdcard/hyperget-browser-ui.xml > "$evidence/browser-resized-ui.xml" &&
+                        grep -Eq '(text|content-desc)="HyperGet smoke fixture"' "$evidence/browser-resized-ui.xml"; then
+                      timeout 10 adb exec-out screencap -p > "$evidence/browser-resized.png"
+                      browser_result=0
+                      break
+                    fi
+                  done
+                  break
+                fi
+                sleep 2
+              done
+            fi
           fi
           printf '%s\n' "$browser_result" > "$evidence/browser-exit.txt"
           collect

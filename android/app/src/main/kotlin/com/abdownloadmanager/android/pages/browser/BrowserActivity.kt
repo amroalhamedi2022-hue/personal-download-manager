@@ -8,7 +8,6 @@ import android.os.Bundle
 import com.abdownloadmanager.android.util.AndroidIntentUtils
 import com.abdownloadmanager.android.util.activity.ABDMActivity
 import com.abdownloadmanager.shared.util.mvi.HandleEffects
-import com.arkivanov.decompose.defaultComponentContext
 import ir.amirab.util.HttpUrlUtils
 import kotlinx.serialization.json.Json
 import org.koin.core.component.KoinComponent
@@ -20,12 +19,17 @@ class BrowserActivity : ABDMActivity() {
     private val browserBookmarksStorage: BrowserBookmarksStorage by inject()
     private val json: Json by inject()
     val component by lazy {
-        BrowserComponent(
-            componentContext = defaultComponentContext(),
-            context = applicationContext,
-            json = json,
-            browserBookmarksStorage = browserBookmarksStorage,
-        )
+        val appContext = applicationContext
+        val browserJson = json
+        val bookmarks = browserBookmarksStorage
+        myRetainedComponent { context ->
+            BrowserComponent(
+                componentContext = context,
+                context = appContext,
+                json = browserJson,
+                browserBookmarksStorage = bookmarks,
+            )
+        }.component
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
