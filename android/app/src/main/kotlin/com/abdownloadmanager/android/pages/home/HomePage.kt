@@ -4,6 +4,11 @@ import com.abdownloadmanager.android.ui.LiquidProgressClock
 import com.abdownloadmanager.android.ui.hyperGetGlass
 import com.abdownloadmanager.android.ui.hyperGetBackdrop
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
+import com.abdownloadmanager.shared.ui.widget.Text
+import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.offset
@@ -165,14 +170,14 @@ fun HomePage(component: HomeComponent) {
                         positionOrNull?.let { index ->
                             if (effect.skipIfVisible) {
                                 val isVisible = lazyListState.layoutInfo.visibleItemsInfo.any {
-                                    it.index == index
+                                    it.index == index + 1
                                 }
                                 if (isVisible) {
                                     return@let
                                 }
                             }
                             coroutineScope.launch {
-                                lazyListState.scrollToItem(index)
+                                lazyListState.scrollToItem(index + 1)
                             }
                         }
                     }
@@ -194,12 +199,13 @@ fun HomePage(component: HomeComponent) {
     BoxWithConstraints(
         Modifier.fillMaxSize()
     ) {
-        val drawerWidth = minOf(maxWidth * 0.78f, 288.dp)
+        val tabletDock = maxWidth >= 700.dp
+        val drawerWidth = minOf(maxWidth * (if (tabletDock) .36f else .78f), 288.dp)
         val drawerPx = with(density) { drawerWidth.toPx() }
         val sign = if (direction == LayoutDirection.Ltr) 1f else -1f
         var dragFraction by remember { mutableStateOf<Float?>(null) }
-        val settledFraction by animateFloatAsState(if (drawerOpen) 1f else 0f, tween(240), label = "drawer")
-        val fraction = dragFraction ?: settledFraction
+        val fraction by animateFloatAsState(dragFraction ?: if (drawerOpen) 1f else 0f,
+            if (dragFraction != null) snap() else tween(240), label = "drawer")
         val dragModifier = Modifier.pointerInput(drawerPx, sign, drawerOpen) {
             detectHorizontalDragGestures(
                 onDragStart = { dragFraction = if (drawerOpen) 1f else 0f },
@@ -217,9 +223,9 @@ fun HomePage(component: HomeComponent) {
         PageUi(
             // Blur only the content behind the modal drawer on API 31+.
             // No per-row or continuous scroll blur; older Android uses the scrim.
-            modifier = if (drawerOpen && dragFraction == null && android.os.Build.VERSION.SDK_INT >= 31)
-                Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-            else Modifier,
+            modifier = Modifier.fillMaxSize().padding(start = if (tabletDock) drawerWidth * fraction else 0.dp)
+                .then(if (!tabletDock && drawerOpen && dragFraction == null && android.os.Build.VERSION.SDK_INT >= 31)
+                    Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle) else Modifier),
             header = {
                 val headerAlpha = rememberHeaderAlpha(
                     lazyListState,
@@ -240,13 +246,17 @@ fun HomePage(component: HomeComponent) {
                         MyIcon(
                             MyIcons.menu,
                             myStringResource(Res.string.menu),
-                            Modifier.then(dragModifier).clickable { component.setIsMainMenuShowing(!drawerOpen) }.padding(12.dp).size(mySpacings.iconSize),
+                            Modifier.hyperGetGlass(14.dp).then(dragModifier).clickable { component.setIsMainMenuShowing(!drawerOpen) }.padding(12.dp).size(mySpacings.iconSize),
                         )
                     },
                     headerTitle = {
                         PageTitle(
                             "HyperGet"
                         )
+                    },
+                    headerActions = {
+                        MyIcon(MyIcons.search, myStringResource(Res.string.search),
+                            Modifier.hyperGetGlass(14.dp).clickable { component.setIsShowingSearch(true) }.padding(12.dp).size(22.dp))
                     }
                 )
             },
@@ -338,7 +348,7 @@ fun HomePage(component: HomeComponent) {
         // The drawer scrim must cover the header and footer too, preventing
         // accidental download actions behind the open navigation panel.
         if (fraction > 0f) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f * fraction))
+            if (!tabletDock) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f * fraction))
                 .silentClickable { component.setIsMainMenuShowing(false) })
             Column(
                 Modifier.align(Alignment.CenterStart)
@@ -352,10 +362,23 @@ fun HomePage(component: HomeComponent) {
                     .padding(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.weight(1f).padding(vertical = 16.dp)) { PageTitle("HyperGet") }
+                    Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                        Text("HyperGet", fontSize = myTextSizes.x4l)
+                        Text(myStringResource(Res.string.hyperget_drawer_subtitle), fontSize = myTextSizes.sm,
+                            color = myColors.onSurface.copy(alpha = .75f))
+                    }
                     MyIcon(MyIcons.clear, myStringResource(Res.string.close),
                         Modifier.clickable { component.setIsMainMenuShowing(false) }.padding(12.dp).size(24.dp))
                 }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth().hyperGetGlass(14.dp, selected = true)
+                    .clickable { component.setIsMainMenuShowing(false) }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    MyIcon(MyIcons.check, null, Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(myStringResource(Res.string.hyperget_drawer_home), fontSize = myTextSizes.lg)
+                }
+                Spacer(Modifier.height(8.dp))
                 RenderMenuInSinglePage(
                     menu = component.mainMenu,
                     onDismissRequest = { component.setIsMainMenuShowing(false) },
