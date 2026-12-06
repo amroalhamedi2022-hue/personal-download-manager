@@ -28,8 +28,12 @@ android {
         minSdk = 26
         targetSdk = compileSdkVersion
         applicationId = getApplicationPackageName()
-        versionCode = getAppVersion().convertToVersionCode()
-        versionName = getAppVersionString()
+        // Keep Android updates monotonic even on untaged development branches.
+        // First release candidate baseline; increment for every delivered update.
+        val androidBaselineCode = 524289
+        val sourceVersionCode = getAppVersion().convertToVersionCode()
+        versionCode = maxOf(androidBaselineCode, sourceVersionCode)
+        versionName = if (sourceVersionCode < androidBaselineCode) "1.0.1" else getAppVersionString()
     }
     compileSdk = compileSdkVersion
     namespace = "com.abdownloadmanager.android"
