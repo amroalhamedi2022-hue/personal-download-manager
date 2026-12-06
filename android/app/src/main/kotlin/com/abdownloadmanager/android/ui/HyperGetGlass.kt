@@ -80,7 +80,7 @@ internal fun Modifier.hyperGetGlass(
         }
         val waveEdge = Path().apply {
             moveTo(w * waveStart, 0f)
-            cubicTo(w * .69f, 0f, w * .70f, h * waveDepth, w, h * waveDepth)
+            cubicTo(w * .66f, 0f, w * .69f, h * waveDepth * .86f, w, h * waveDepth)
         }
         val wave = Path().apply {
             addPath(waveEdge)
@@ -88,8 +88,15 @@ internal fun Modifier.hyperGetGlass(
             close()
         }
         val waveWash = Brush.radialGradient(
-            listOf(rim.copy(alpha = if (light) .44f else .42f), lens.copy(alpha = .16f), Color.Transparent),
-            center = Offset(w * .63f, 0f), radius = maxOf(w * .40f, h * .21f, 1f),
+            listOf(rim.copy(alpha = if (light) .41f else .47f), lens.copy(alpha = .16f), Color.Transparent),
+            center = Offset(w * .73f, h * waveDepth * .42f), radius = maxOf(w * .36f, h * .21f, 1f),
+        )
+        val waveReflection = Brush.horizontalGradient(
+            waveStart to Color.Transparent,
+            .67f to lens.copy(alpha = .27f),
+            .79f to rim.copy(alpha = if (light) .42f else .78f),
+            1f to rim.copy(alpha = .04f),
+            endX = w,
         )
         val drawerCurve = Path().apply {
             moveTo(0f, h * .95f)
@@ -102,8 +109,15 @@ internal fun Modifier.hyperGetGlass(
             close()
         }
         val drawerRefraction = Brush.radialGradient(
-            listOf(rim.copy(alpha = .64f), lens.copy(alpha = .28f), Color.Transparent),
-            center = Offset(w * .65f, h * .90f), radius = maxOf(w * .65f, h * .18f, 1f),
+            listOf(lens.copy(alpha = .66f), rim.copy(alpha = .20f), Color.Transparent),
+            center = Offset(w * .68f, h * .875f), radius = maxOf(w * .72f, h * .14f, 1f),
+        )
+        val drawerReflection = Brush.horizontalGradient(
+            0f to Color.Transparent,
+            .40f to lens.copy(alpha = .25f),
+            .72f to rim.copy(alpha = if (light) .46f else .88f),
+            1f to rim.copy(alpha = .22f),
+            endX = w,
         )
         val edge = Brush.linearGradient(
             listOf(rim.copy(alpha = if (quiet) .28f else .95f), lens.copy(alpha = separation),
@@ -123,7 +137,8 @@ internal fun Modifier.hyperGetGlass(
                 if (surface != GlassSurface.Control && surface != GlassSurface.Row) {
                     drawRect(waveWash, alpha = .20f)
                     drawPath(wave, waveWash, alpha = .64f)
-                    drawPath(waveEdge, brush = waveWash, style = Stroke(px))
+                    drawPath(waveEdge, brush = waveReflection, alpha = .16f, style = Stroke(px * 6))
+                    drawPath(waveEdge, brush = waveReflection, style = Stroke(px * .9f))
                     clipPath(wave) {
                         drawPath(waveEdge, brush = waveWash, alpha = .38f, style = Stroke(px * 5))
                     }
@@ -133,8 +148,10 @@ internal fun Modifier.hyperGetGlass(
                 withTransform({
                     if (mirrorDrawer) scale(-1f, 1f)
                 }) {
-                    drawPath(drawerSheet, drawerRefraction)
-                    drawPath(drawerCurve, brush = drawerRefraction, style = Stroke(px))
+                    drawRect(drawerRefraction, alpha = .54f)
+                    drawPath(drawerSheet, drawerRefraction, alpha = .68f)
+                    drawPath(drawerCurve, brush = drawerReflection, alpha = .18f, style = Stroke(px * 8))
+                    drawPath(drawerCurve, brush = drawerReflection, style = Stroke(px))
                 }
             }
             drawOutline(outline, edge, style = Stroke(px * 2))
@@ -186,8 +203,8 @@ internal fun Modifier.hyperGetBackdrop(): Modifier {
             center = Offset(w * .94f, h * .72f), radius = maxOf(w * .66f, h * .24f),
         )
         val caustic = Brush.radialGradient(
-            listOf(rim.copy(alpha = strength * .38f), lens.copy(alpha = strength * .17f), Color.Transparent),
-            center = Offset(w * .62f, h * .755f), radius = maxOf(w * .20f, h * .078f),
+            listOf(rim.copy(alpha = strength * .47f), lens.copy(alpha = strength * .17f), Color.Transparent),
+            center = Offset(w * .62f, h * .755f), radius = maxOf(w * .24f, h * .078f),
         )
         val edge = Brush.horizontalGradient(
             .26f to Color.Transparent,
@@ -205,6 +222,7 @@ internal fun Modifier.hyperGetBackdrop(): Modifier {
             drawPath(upperSheet, upperWash, alpha = .34f)
             drawPath(upperCurve, upperWash, style = Stroke(1.4.dp.toPx()))
             drawPath(lowerSheet, lowerWash)
+            drawPath(lowerCurve, edge, alpha = .14f, style = Stroke(7.dp.toPx()))
             drawPath(lowerCurve, edge, style = Stroke(.85.dp.toPx()))
         }
     }

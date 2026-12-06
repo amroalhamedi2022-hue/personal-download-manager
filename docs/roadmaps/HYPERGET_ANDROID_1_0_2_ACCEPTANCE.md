@@ -29,6 +29,8 @@
 
 The shared core also passed 60 targeted JVM regressions. A loopback transport check with the production dispatcher configuration observed 1, 4 and 16 overlapping HTTP range bodies and matching SHA-256 in each case. Physical-device validation and owner review are open.
 
+- A production-path loopback regression starts from a persisted single-connection partial. A matching replacement URL resumes at the saved offset and publishes identical bytes. A missing ETag, changed total length, changed ETag on the data response, and lost range support all preserve the staged bytes and withhold publication. Those five cases and 22 related core checks passed locally. Android link editing and browser credential transfer still need device coverage.
+
 - The visual harness captures the 3:4 reference framing separately from the 5:8 target tablet layout. Use the original images for overlays. Compare the in-app regions independently of system bars, browser page content, transfer timestamps and measured speeds.
 - Owner approval of the four in-app views and validation of the approved commit are open release gates.
 

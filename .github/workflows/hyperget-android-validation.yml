@@ -7,6 +7,7 @@ on:
       - '.github/workflows/hyperget-android-validation.yml'
       - 'scripts/Run-AndroidPortraitVisualE2E.py'
       - 'android/app/src/main/**'
+      - 'downloader/core/src/**'
 permissions:
   contents: read
 concurrency:
@@ -76,12 +77,14 @@ jobs:
         run: |
           python3 -m py_compile scripts/Run-AndroidPortraitVisualE2E.py
           python3 scripts/source-tests/test_hyperget_android_portrait_visual.py
-      - name: Compile Android and run unit tests
+      - name: Compile Android and test HTTP recovery and Android units
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon :android:app:testDebugUnitTest :android:app:assembleDebug
+          ./gradlew --no-daemon \
+            :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' \
+            :android:app:testDebugUnitTest :android:app:assembleDebug
       - name: Verify cache regression XML
         shell: bash
         run: |
@@ -112,6 +115,11 @@ jobs:
           result = ET.parse(metadata[0]).getroot()
           assert int(result.attrib['tests']) == 8 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
           print('HTTP range metadata:', result.attrib)
+          recovery = list(Path('downloader/core/build/test-results/desktopTest').rglob('TEST-*HttpSignedLinkRecoveryTest*.xml'))
+          assert len(recovery) == 1, recovery
+          result = ET.parse(recovery[0]).getroot()
+          assert int(result.attrib['tests']) >= 5 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
+          print('HTTP recovery with a real loopback server:', result.attrib)
           PY
       - name: Verify internal APK only (never deliver debug)
         shell: bash

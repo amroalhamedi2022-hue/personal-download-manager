@@ -739,14 +739,12 @@ class HttpDownloadJob(
 //        thisLogger().info("fetchDownloadInfoAndValidate")
         val response = client.test(downloadItem).expectSuccess()
 
-        supportsConcurrent?.let { previouslyConcurrentWasSupported ->
-            if (previouslyConcurrentWasSupported && !response.resumeSupport) {
-                // server at some point tell us it supports resuming, and we created more than 1 part!
-                // and now it says not resuming isn't supported!
-                // we must stop here!
-                // user must manually restart download or we should retry
-                throw ServerResumeSupportChangeException()
-            }
+        val hasRetainedBytesFromPreviousLink =
+            downloadItem.requireStrongETagOnResume && getDownloadedSize() > 0
+        if (!response.resumeSupport && (supportsConcurrent == true || hasRetainedBytesFromPreviousLink)) {
+            // A rotated URL must still support resuming a staged file, even
+            // when its single restored part cannot tell us that ranges worked before.
+            throw ServerResumeSupportChangeException()
         }
 
         supportsConcurrent = response.resumeSupport
