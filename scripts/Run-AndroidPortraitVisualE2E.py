@@ -18,11 +18,12 @@ import xml.etree.ElementTree as ET
 p = argparse.ArgumentParser()
 p.add_argument("--package", required=True)
 p.add_argument("--output", type=pathlib.Path, required=True)
+p.add_argument("--phase", choices=["layout","transfer","all"], default="all")
 args = p.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 
 def adb(*cmd, timeout=45):
-    return subprocess.check_output(["adb", *cmd], timeout=timeout)
+    return subprocess.check_output(["adb", *cmd], timeout=timeout, stderr=subprocess.STDOUT)
 
 def tree():
     adb("shell", "uiautomator", "dump", "/sdcard/hyperget-ui.xml")
@@ -138,10 +139,10 @@ def real_transfer():
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
         tap(wait_for("Download"))
         wait_for("Pause", 90)
+        capture("06-active-download-dialog")
         root = tree()
         if not nodes(root, "Yes"):
             raise RuntimeError("Fixture did not establish resume support; refusing to claim pause/resume coverage")
-        capture("06-active-download-dialog")
         # Pause only after bytes have actually arrived. Require the real Resume
         # action and a subsequent HTTP request with nonzero byte offset.
         time.sleep(5)
@@ -152,6 +153,7 @@ def real_transfer():
         tap(wait_for("Pause", 30))
         wait_for("Resume", 30)
         capture("06a-paused-download-dialog")
+        time.sleep(2)
         capture("06a-paused-download-dialog-static")
         time.sleep(2)
         requests_at_pause = len(received)
@@ -218,7 +220,7 @@ def real_transfer():
         server.shutdown()
         server.server_close()
 
-try:
+def visual_layout():
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", "0")
     # Same 5:8 aspect and simulated 800x1280 dp as the target tablet.
@@ -276,14 +278,25 @@ try:
     wait_for("List is empty!")
     capture("05-phone-portrait-home")
     print("PASS: real onboarding, empty home, drawer contents, and three exact simulated layouts")
-    real_transfer()
+
+try:
+    if args.phase in ("layout", "all"):
+        visual_layout()
+    if args.phase in ("transfer", "all"):
+        real_transfer()
 except Exception:
-    capture("failure-current-screen")
     try:
-        (args.output / "failure-ui.xml").write_text(ET.tostring(tree(), encoding="unicode"), encoding="utf-8")
+        capture("failure-" + args.phase + "-screen")
+    except Exception:
+        pass
+    try:
+        (args.output / ("failure-" + args.phase + "-ui.xml")).write_text(ET.tostring(tree(), encoding="unicode"), encoding="utf-8")
     except Exception:
         pass
     raise
 finally:
-    adb("shell", "wm", "size", "reset")
-    adb("shell", "wm", "density", "reset")
+    for setting in ("size", "density"):
+        try:
+            adb("shell", "wm", setting, "reset", timeout=8)
+        except Exception:
+            pass
