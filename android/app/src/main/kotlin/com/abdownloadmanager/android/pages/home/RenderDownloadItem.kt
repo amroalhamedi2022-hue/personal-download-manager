@@ -1,6 +1,7 @@
 package com.abdownloadmanager.android.pages.home
 
 import com.abdownloadmanager.android.ui.ActiveLiquidProgress
+import com.abdownloadmanager.android.ui.hyperGetGlass
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -51,7 +52,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-private const val PROGRESS_HEIGHT = 12
+private const val PROGRESS_HEIGHT = 18
 
 @Composable
 fun RenderDownloadItem(
@@ -72,6 +73,8 @@ fun RenderDownloadItem(
             Column(
                 Modifier
                     .weight(1f)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .hyperGetGlass(selected = checked == true)
                     .let {
                         if (checked == true) {
                             val selectionColor = myColors.onBackground
@@ -84,7 +87,7 @@ fun RenderDownloadItem(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
