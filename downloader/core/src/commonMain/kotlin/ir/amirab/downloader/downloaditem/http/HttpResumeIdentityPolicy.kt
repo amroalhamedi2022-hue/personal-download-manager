@@ -70,3 +70,15 @@ internal fun sameHttpResourceLocation(firstUrl: String, secondUrl: String): Bool
 
     return resourceIdentity(firstUrl) == resourceIdentity(secondUrl)
 }
+
+/** Conservative preflight for editing a started download without discarding bytes.
+ * The job must independently revalidate the response again at resume time.
+ */
+fun canConfirmHttpResumeLink(
+    oldUrl: String, newUrl: String, oldETag: String?, oldLength: Long,
+    checkedETag: String?, checkedLength: Long?, supportsRange: Boolean,
+): Boolean {
+    if (oldUrl.substringBefore('#') == newUrl.substringBefore('#')) return true
+    return supportsRange && canReuseHttpPartialAfterLinkChange(oldUrl, newUrl, oldETag, oldLength) &&
+        isStrongHttpETag(checkedETag) && oldETag == checkedETag && oldLength == checkedLength
+}
