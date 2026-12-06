@@ -173,8 +173,28 @@ object DefaultThemes {
     )
 
 
+    // New IDs are additive: never overwrite a saved user theme.
+    val hyperGetDark = dark.copy(
+        id = "hyperget_dark", name = "HyperGet · Midnight",
+        primary = Color(0xFF468BFF), primaryVariant = Color(0xFF2368DB),
+        secondary = Color(0xFF20C8E8), secondaryVariant = Color(0xFF1296C1),
+        onPrimary = Color(0xFFFFFFFF), onSecondary = Color(0xFF07152D),
+        background = Color(0xFF0B1425), surface = Color(0xFF142038),
+        onBackground = Color(0xFFE8EEF8), onSurface = Color(0xFFE5EDF9),
+    )
+    val hyperGetLight = light.copy(
+        id = "hyperget_light", name = "HyperGet · Frost",
+        primary = Color(0xFF1558BD), primaryVariant = Color(0xFF17478F),
+        secondary = Color(0xFF067F9C), secondaryVariant = Color(0xFF05647D),
+        onPrimary = Color.White, onSecondary = Color.White,
+        background = Color(0xFFF4F7FB), surface = Color(0xFFFFFFFF),
+        onBackground = Color(0xFF17263D), onSurface = Color(0xFF192941),
+    )
+
     fun getAll(): List<MyColors> {
         return listOf(
+            hyperGetDark,
+            hyperGetLight,
             dark,
             light,
             obsidian,
