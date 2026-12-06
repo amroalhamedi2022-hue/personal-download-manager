@@ -51,7 +51,10 @@ data class HttpResponseInfo(
 
     override val resumeSupport by lazy {
         // maybe server does not give us content-length or content-range, so we ignore resume support
-        isPartial && contentLength != null && contentRange?.fullSize != null
+        val range = contentRange?.range
+        val length = contentLength
+        isPartial && range != null && length != null && contentRange?.fullSize != null &&
+            range.last < Long.MAX_VALUE && range.last - range.first + 1 == length
     }
 
     override val isWebPage: Boolean by lazy {
