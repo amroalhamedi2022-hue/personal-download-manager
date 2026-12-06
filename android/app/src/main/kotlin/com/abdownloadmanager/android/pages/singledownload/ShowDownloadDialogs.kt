@@ -52,7 +52,7 @@ fun ShowDownloadDialog(
         dialogState, closeDialog
     ) {
         itemState?.let { downloadItemState ->
-            SheetUI(header = {
+            SheetUI(glass = true, header = {
                 SheetHeader(
                     headerTitle = {
                         SheetTitle(getDownloadTitle(downloadItemState))
