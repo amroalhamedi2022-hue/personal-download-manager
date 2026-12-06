@@ -74,6 +74,7 @@ def real_transfer():
     payload = bytes(range(256)) * (32 * 1024 * 1024 // 256)
     expected = hashlib.sha256(payload).hexdigest()
     received = []
+    throttle = threading.Lock()
     class Fixture(http.server.BaseHTTPRequestHandler):
         def do_HEAD(self):
             self.serve(False)
@@ -110,8 +111,9 @@ def real_transfer():
                 received.append([start,end])
                 try:
                     for i in range(start,end+1,16384):
-                        self.wfile.write(payload[i:min(end+1,i+16384)])
-                        time.sleep(0.11)
+                        with throttle:
+                            self.wfile.write(payload[i:min(end+1,i+16384)])
+                            time.sleep(0.032)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8788), Fixture)
@@ -132,8 +134,9 @@ def real_transfer():
         root = tree()
         observed = [n.attrib.get("text","") for n in root.iter("node") if n.attrib.get("package")==args.package]
         (args.output/"active-home-ui.xml").write_text(ET.tostring(root, encoding="unicode"),encoding="utf-8")
-        if not received:
-            raise RuntimeError("No real HTTP body requested")
+        percentages = [int(t[:-1]) for t in observed if re.fullmatch(r"\d+%",t)]
+        if not received or not any(0 < n < 100 for n in percentages):
+            raise RuntimeError("Active home not proven by a partial percentage and a real HTTP body request")
         deadline = time.monotonic()+260
         actual = None
         while time.monotonic()<deadline:
