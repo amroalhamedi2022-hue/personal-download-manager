@@ -2,6 +2,17 @@ package com.abdownloadmanager.android.pages.singledownload
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import com.abdownloadmanager.android.ui.hyperGetGlass
+import com.abdownloadmanager.shared.ui.widget.Text
+import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
+import com.abdownloadmanager.shared.util.ui.widget.MyIcon
+import ir.amirab.util.compose.resources.myStringResource
 import com.abdownloadmanager.android.ui.SheetHeader
 import com.abdownloadmanager.android.ui.SheetTitle
 import com.abdownloadmanager.android.ui.SheetUI
@@ -55,21 +66,21 @@ fun ShowDownloadDialog(
             SheetUI(glass = true, header = {
                 SheetHeader(
                     headerTitle = {
-                        SheetTitle(getDownloadTitle(downloadItemState))
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
+                            MyIcon(MyIcons.file, null, Modifier.size(52.dp).hyperGetGlass(15.dp).padding(12.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Text(getDownloadTitle(downloadItemState), fontSize = myTextSizes.x2l,
+                                fontWeight = FontWeight.Medium, maxLines = 2)
+                        }
                     },
                     headerActions = {
                         if (singleDownloadComponent.comesFromExternalApplication) {
-                            TransparentIconActionButton(
-                                MyIcons.externalLink,
-                                contentDescription = Res.string.show_downloads.asStringSource(),
-                                onClick = onRequestShowInDownloads,
-                            )
+                            MyIcon(MyIcons.externalLink, myStringResource(Res.string.show_downloads),
+                                Modifier.hyperGetGlass(13.dp).clickable(onClick = onRequestShowInDownloads).padding(12.dp).size(22.dp))
+                            Spacer(Modifier.width(8.dp))
                         }
-                        TransparentIconActionButton(
-                            MyIcons.close,
-                            contentDescription = Res.string.close.asStringSource(),
-                            onClick = closeDialog
-                        )
+                        MyIcon(MyIcons.close, myStringResource(Res.string.close),
+                            Modifier.hyperGetGlass(13.dp).clickable(onClick = closeDialog).padding(12.dp).size(22.dp))
                     }
                 )
             }) {
