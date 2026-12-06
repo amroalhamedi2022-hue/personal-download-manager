@@ -1,0 +1,28 @@
+# HyperGet Android 1.0.2 — release baseline and acceptance ledger
+
+## Immutable delivered baseline
+- 1.0.1 production source: 2a7a13753fa9cc9ada1d26c530f685968a3023cc.
+- Build: https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47639757714
+- Package: app.personaldownloadmanager; versionCode 524289.
+- Delivered signed APK SHA-256: c6d26a0eaee8fdf4d14ab5b97fb60086d62fea88e05868f3339758ebcecfb840.
+- Permanent production certificate SHA-256: c0aa11b1745aae5a2667dbf660f894a5c55ec15d584696c1a0a481b71d4338a2. APKSigner v2/v3 passed. Public fingerprint only; private key and passwords must never enter this repository.
+- Internal Android 13 download and hash evidence: run 47637499015 (source 0ed00975fe3f13557898f3c6f5581bf8e8a2d41f, same app sources). Signed release installation on physical device is not yet verified.
+- Update branch retains package and uses versionCode 524290 / 1.0.2; never use a replacement signing key.
+
+## Work implemented on this branch, pending actual validation
+- Real drawer width cap based on available dp, modal layering, explicit close control; keep RTL and existing menu actions.
+- Single download dialog: real percentage and status, thicker liquid track, accessibility progress, bounded segment fractions/weights, visible segment separation, save tab selection, production filter of active versus all connections, localized Arabic/English, non-overlapping filter and rows.
+- E2E: deterministic real 32 MiB HTTP transfer, pause, resume, nonzero range request after resume, final SHA-256; screenshots for paused/resumed state.
+- Existing first-run, browser, notification identity, adaptive icon, dark/light palettes, home/landscape/phone checks retained.
+
+## Mandatory remaining acceptance (do not mark done without evidence)
+1. Compare real screenshots with approved UI, portrait tablet first (Xiaomi Pad 5, 120 Hz), phone and landscape adaptive; scroll and sidebar gestures, typography, focus, RTL, reduced motion, contrast; preserve usable fallback for older devices.
+2. Single-download floating window: close/minimize/reopen, speed/ETA/size, completion options, segment states and accessible controls. Match approved Windows reference, optimize liquid animation and scrolling without unnecessary renders. Test actual frame pacing on physical tablet.
+3. Download engine: deterministic pause/resume across process death and restart; single/multi-connection Range tests (1/4/16), hash equality, rate limits, retries, cancellation, low storage, network interruption, queues, duplicates, integrity, error messages. Preserve existing Windows identity and partial-data policy.
+4. Expiring URL update: verify exact resource identity (strong ETag, size, response range); prevent retaining partial bytes for mismatched or missing validators; prove with positive and negative cases, including browser credential flow. Do not leak authorization/cookie data or silently overwrite partials.
+5. Browser capture, share/clipboard/batch, link extraction and file types, notifications incl. actions, storage/access permissions, background behavior, persistence and recovery on Android. Privacy and offline functionality where applicable.
+6. Release: source and tests exact SHA; assemble release only after acceptance; sign with the above fingerprint; verify APK v2/v3, package/version, nondebuggable, hash; install 1.0.1 -> 1.0.2 without clearing data and verify preserved queue/history/settings. Physical tablet test required before calling it final.
+7. Windows track remains separate: preserve original verified progress design and prior safety/performance PRs; verify installer/restart/GUI and browser integration independently. Do not merge unverified experimental branches. System tray is not an Android requirement and not a priority.
+8. Provide real screenshots and signed direct-download APK only; no debug delivery. Do not spend builds on every minor edit. Report failures and unverified gates explicitly.
+
+This ledger is not an assertion that all requested functionality has been completed.
