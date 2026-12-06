@@ -106,6 +106,7 @@ fun RenderMenuInSinglePage(
     menu: List<MenuItem>,
     onDismissRequest: () -> Unit,
     modifier: Modifier,
+    drawerStyle: Boolean = false,
 ) {
     RenderMenuInSinglePage(
         menuStack = rememberMenuStack(menu),
@@ -120,11 +121,13 @@ fun RenderMenuInSinglePage(
     menu: MenuItem.SubMenu,
     onDismissRequest: () -> Unit,
     modifier: Modifier,
+    drawerStyle: Boolean = false,
 ) {
     RenderMenuInSinglePage(
         menuStack = rememberMenuStack(menu),
         modifier = modifier,
         onDismissRequest = onDismissRequest,
+        drawerStyle = drawerStyle,
     )
 }
 
