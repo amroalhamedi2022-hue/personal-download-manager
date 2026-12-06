@@ -295,21 +295,7 @@ private fun MainBottonNavigationItem(
             icon = icon,
             contentDescription = contentDescription.rememberString(),
             modifier = Modifier
-                .shadow(4.dp, shape)
-                .border(
-                    1.dp,
-                    myColors.primaryGradient,
-                    shape,
-                )
-                .clip(shape)
-                .background(myColors.surface)
-                .background(
-                    Brush.linearGradient(
-                        myColors.primaryGradientColors.map {
-                            it / 0.25f
-                        }
-                    )
-                )
+                .hyperGetGlass(20.dp, selected = true)
                 .clickable(onClick = onClick)
                 .padding(BottomNavigationConstants.DEFAULT_ICON_PADDING.dp)
                 .size(BottomNavigationConstants.DEFAULT_ICON_SIZE.dp)
