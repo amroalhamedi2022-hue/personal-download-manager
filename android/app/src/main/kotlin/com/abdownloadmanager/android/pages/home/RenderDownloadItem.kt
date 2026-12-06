@@ -8,6 +8,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +51,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-private const val PROGRESS_HEIGHT = 10
+private const val PROGRESS_HEIGHT = 12
 
 @Composable
 fun RenderDownloadItem(
@@ -105,6 +110,8 @@ fun RenderDownloadItem(
                     Column(Modifier.weight(1f)) {
                         Text(
                             downloadItem.name,
+                            fontSize = myTextSizes.lg,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -116,10 +123,23 @@ fun RenderDownloadItem(
                                 downloadItem, Modifier
                                     .weight(1f)
                                     .height(PROGRESS_HEIGHT.dp)
+                                    .semantics {
+                                        val percent = (downloadItem as? ProcessingDownloadItemState)?.percent
+                                        progressBarRangeInfo = when {
+                                            downloadItem is CompletedDownloadItemState -> ProgressBarRangeInfo(1f, 0f..1f)
+                                            percent != null -> ProgressBarRangeInfo((percent / 100f).coerceIn(0f, 1f), 0f..1f)
+                                            else -> ProgressBarRangeInfo.Indeterminate
+                                        }
+                                    }
                             )
-                            if (downloadItem is ProcessingDownloadItemState) {
-                                Spacer(Modifier.width(2.dp))
-                                RenderProgressLight(downloadItem)
+                            val percent = when (downloadItem) {
+                                is CompletedDownloadItemState -> 100
+                                is ProcessingDownloadItemState -> downloadItem.percent
+                            }
+                            if (percent != null) {
+                                Spacer(Modifier.width(8.dp))
+                                Text("${percent.coerceIn(0, 100)}%", fontSize = myTextSizes.sm,
+                                    modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
                             }
                         }
                     }
@@ -160,7 +180,7 @@ fun RenderProgressLight(itemState: IDownloadItemState) {
 @Composable
 fun RenderSubTexts(itemState: IDownloadItemState, errorReason: DownloadErrorReason?) {
     CompositionLocalProvider(
-        LocalTextStyle provides LocalTextStyle.current.copy(fontSize = myTextSizes.xs),
+        LocalTextStyle provides LocalTextStyle.current.copy(fontSize = myTextSizes.sm),
         LocalContentAlpha provides 0.8f
     ) {
         Row(
@@ -320,7 +340,8 @@ private fun RenderFileIcon(
     MyIcon(
         icon = fileIconProvider.rememberIcon(downloadItem.name),
         contentDescription = null,
-        modifier = Modifier.size(24.dp),
+        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+            .background(myColors.surface).padding(4.dp),
     )
 }
 
