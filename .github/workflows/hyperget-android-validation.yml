@@ -96,6 +96,54 @@ jobs:
           printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
           printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
           sha256sum "$apk"
+      - name: Build production candidate only with configured persistent signing key
+        id: release_candidate
+        shell: bash
+        env:
+          ABDM_KEYSTORE_FILE: ${{ secrets.ABDM_KEYSTORE_FILE }}
+          ABDM_KEYSTORE_FILE_PASSWORD: ${{ secrets.ABDM_KEYSTORE_FILE_PASSWORD }}
+          ABDM_KEYSTORE_KEY_ALIAS: ${{ secrets.ABDM_KEYSTORE_KEY_ALIAS }}
+          ABDM_KEYSTORE_KEY_PASSWORD: ${{ secrets.ABDM_KEYSTORE_KEY_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.HYPERGET_ANDROID_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hyperget-layout-evidence"
+          report="$RUNNER_TEMP/hyperget-layout-evidence/signing-report.txt"
+          for key in ABDM_KEYSTORE_FILE ABDM_KEYSTORE_FILE_PASSWORD ABDM_KEYSTORE_KEY_ALIAS ABDM_KEYSTORE_KEY_PASSWORD; do
+            if [[ -z "${!key}" ]]; then
+              echo 'BLOCKED: persistent signing credentials not fully configured; internal debug validation only.' | tee "$report"
+              exit 0
+            fi
+          done
+          # No generated or fallback debug signer. Do not cache signing task inputs.
+          manager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.1.0/apksigner" ]]; then
+            "$manager" --sdk_root="$ANDROID_HOME" 'build-tools;36.1.0'
+          fi
+          ./gradlew --no-daemon --no-build-cache --no-configuration-cache :android:app:createReleaseSignedBinaryRelease
+          mapfile -t apks < <(find android/app/build/generatedSignedApks -type f -name '*.apk')
+          [[ ${#apks[@]} == 1 ]]
+          apk="${apks[0]}"
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$report"
+          signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$report")
+          [[ "$signer" =~ ^[a-fA-F0-9]{64}$ ]]
+          if [[ -n "$EXPECTED_SIGNER" ]]; then
+            [[ "${signer,,}" == "${EXPECTED_SIGNER,,}" ]]
+            echo 'Configured signer fingerprint matched.' >> "$report"
+          else
+            echo 'No previous signer fingerprint configured: first candidate, upgrade compatibility not established.' >> "$report"
+          fi
+          badging=$("$tools/aapt" dump badging "$apk")
+          package=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [[ "$package" == 'app.personaldownloadmanager' ]]
+          if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
+          printf '%s\n' "$badging" | grep '^package:' >> "$report"
+          sha256sum "$apk" >> "$report"
+          printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
+          printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
+          echo 'SIGNED_CANDIDATE=true' >> "$GITHUB_OUTPUT"
+          cat "$report"
       - name: Smoke test the exact APK on an Android 13 emulator
         shell: bash
         timeout-minutes: 17
@@ -167,6 +215,24 @@ jobs:
           adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
           if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
           echo 'PASS: installed Android 13 home, drawer and three simulated layouts; visual review still required.'
+      - name: Encrypt tested signed candidate for existing private delivery recipient
+        if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(cat "$RUNNER_TEMP/hyperget-apk")"
+          mkdir -p "$RUNNER_TEMP/hyperget-release-delivery"
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVOVENDQXAyZ0F3SUJBZ0lVWGhIM001VUgzRWJGOVg3Q1pmQjZBRXBzbUVnd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0tqRW9NQ1lHQTFVRUF3d2ZTSGx3WlhKSFpYUWdjMmx1WjJ4bExXSjFhV3hrSUhSeVlXNXpjRzl5ZERBZQpGdzB5TmpFeU1EVXhNekV5TXpWYUZ3MHlOakV5TWpBeE16RXlNelZhTUNveEtEQW1CZ05WQkFNTUgwaDVjR1Z5ClIyVjBJSE5wYm1kc1pTMWlkV2xzWkNCMGNtRnVjM0J2Y25Rd2dnR2lNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUIKandBd2dnR0tBb0lCZ1FDd3dsT3JLN2l5aDRmY3JwTE03bHpzREJTa1h6aFJqQzFhZE1KRkJaSXlxUkFGVDNwQQpjTmRqTUp4a1FLSGtrcmxNb2Y3aFBSU3A5NkRHeGF0NlIxK0k1dTBzNkFSc2xUd0EzcWk1ZTE4MXZCZGFnTXpzCkIvMjhCaVZ5NmlaQ2dOcmNhSXpSMkNoZEROSGpxanloNlRmNkJSRDFpLzRGUTdwT0hRb1ZuWnl5MDgyKzkyblEKeVpFWFpmTnNIYzZmV25yVkdueU5PWFdJdC9zQTdKVCtEb1JaYjY0a3IxTE9VYURodUpSLy9oVWdldXZEcmR4VApWSjVwZi9US3VUOEJJM0ZkdjNKUkdRdy9wZ0FpeFRmVVY0ckpBakNUM2tQWHhsSGlGNTNXVzZSdWhSb3duWkxpCklpbXhTa3dNYUpIaGYyNVVHVlEvMEZPc0R2Sks0L0RrRUhINlg3NnlMcW0yTlVrMkR2VWZzMWdraVlhWmNsK1cKTmR5eDZ0dGU5dmE3cjQzTW83a1h3TktSU3hzV3hIMXpaODBFRW1uNXVXY1FiWDNvL2FzSWd5aEdrOEpWZDE1UQpQdnA0SWVWUXFzNmZZbTk5bUkxd0lUU1VqYkZSS1VDdUpQQTlhMlUwRFVLdzFITFJUZ3Era2VVZm5uUmhSWktmCjE5QnVCeml1RERBbkxVMENBd0VBQWFOVE1GRXdIUVlEVlIwT0JCWUVGS0ZaT09pdXpHclhacnczSE1LcCtvd2wKYlJDaE1COEdBMVVkSXdRWU1CYUFGS0ZaT09pdXpHclhacnczSE1LcCtvd2xiUkNoTUE4R0ExVWRFd0VCL3dRRgpNQU1CQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dHQkFFOVluNEdldmFPS21pZENiM09BYnVaTDlHZGpjdFV1CmxrYzBYRHlMa0tUY3pKcDI1UExNWTNlYjNpM3RUaElPV1pYUFFob090ZFJYUVJFTTFkWmI0cHZUV2c4Z2VFRTMKZE81bXJ6OXAwMUJ0VXQ3aTZ6MnpqV3pJaExDM2lKOURVc01peWZXb044ZzBvYmx5VjE5TEFpWmxKcGF3QmJpawo1ZGxBZTJNWDVyQTZtOHNhWCtFNTlCK3RNZ3RBWm9DYytCQ3NnQ1loalArenpOSVZTa05tdlNRVFJXTmlJUWhHCnV5aDlydUM3dVVKZGxldy92QmFlL0lrQ2E4MlVIMmUxZlpCbFRTN1hHSUhtRjV3RnhrZ2ZDRXh1VDg0NXJROU0KT1B3dzgrb2JRODVKUkR3OU02bTY2aXU0eTJKTTZWWU5rNEdOdENrQ29qckg5bTZnSHpVb2VNODBjRGdpTmpBTQpwWmNBcDFkTWhEZURzczIyb25DblJ4RG1ueExvaFlmVWgrZGR2bEJ3RWg1Z2taYzNzUUVDeE94T3VycU9BcnM1Cno4SEF1VXpUSk0zZlNCRVI3RVRCVUdwalRTWEFoekhOQm5QSnIxemwybzEvUjNXdkxydVg5b2NwczF3WVltN2QKL25YSDB2bmxLd0E0K3RkdWU0NWl2akVpZm9NaWNVanVRUT09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' | base64 -d > "$RUNNER_TEMP/hyperget-recipient.pem"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$apk" -out "$RUNNER_TEMP/hyperget-release-delivery/HyperGet-Android-Release.apk.cms" "$RUNNER_TEMP/hyperget-recipient.pem"
+          sha256sum "$apk" | cut -d' ' -f1 > "$RUNNER_TEMP/hyperget-release-delivery/apk.sha256"
+      - name: Upload encrypted signed candidate only
+        if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperget-signed-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/hyperget-release-delivery/
+          if-no-files-found: error
+          retention-days: 7
       - name: Preserve test evidence only
         if: always()
         uses: actions/upload-artifact@v4
