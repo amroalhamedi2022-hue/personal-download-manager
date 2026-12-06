@@ -46,6 +46,7 @@ import com.abdownloadmanager.shared.util.ui.myColors
 import ir.amirab.util.ifThen
 import com.abdownloadmanager.resources.Res
 import ir.amirab.util.compose.asStringSource
+import ir.amirab.util.compose.resources.myStringResource
 import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,9 +112,21 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                     Column(Modifier.weight(1f)) {
                         Text(cfg.describe(it).rememberString(), fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val theme = DefaultThemes.getAll().firstOrNull { theme -> theme.id == it.id }
-                        Text(if (theme == null) "◐" else if (theme.isLight) "☀" else "☾",
-                            fontSize = myTextSizes.sm, color = myColors.onSurface.copy(alpha = .7f))
+                        val description = when (it.id) {
+                            "system" -> Res.string.hyperget_theme_system
+                            "hyperget_dark" -> Res.string.hyperget_theme_hyperget_dark
+                            "hyperget_light" -> Res.string.hyperget_theme_hyperget_light
+                            "dark" -> Res.string.hyperget_theme_dark
+                            "light" -> Res.string.hyperget_theme_light
+                            "obsidian" -> Res.string.hyperget_theme_obsidian
+                            "deep_ocean" -> Res.string.hyperget_theme_deep_ocean
+                            "twilight" -> Res.string.hyperget_theme_twilight
+                            "black" -> Res.string.hyperget_theme_black
+                            "light_gray" -> Res.string.hyperget_theme_light_gray
+                            else -> Res.string.hyperget_theme_description
+                        }
+                        Text(myStringResource(description), fontSize = myTextSizes.sm,
+                            color = myColors.onSurface.copy(alpha = .78f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             })
