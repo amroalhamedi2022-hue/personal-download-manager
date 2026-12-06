@@ -271,7 +271,7 @@ jobs:
           printf '%s\n' "$matrix_result" > "$evidence/range-matrix-exit.txt"
           # Browser smoke also covers activity recreation while the external link is open.
           mkdir -p "$RUNNER_TEMP/hyperget-fixture"
-          printf '<title>HyperGet smoke fixture</title><h1>HyperGet smoke fixture</h1>' > "$RUNNER_TEMP/hyperget-fixture/hyperget-smoke.html"
+          printf '<title>HyperGet smoke fixture</title><h1>HyperGet browser page restored</h1>' > "$RUNNER_TEMP/hyperget-fixture/hyperget-smoke.html"
           python3 -u -m http.server 8787 --bind 127.0.0.1 --directory "$RUNNER_TEMP/hyperget-fixture" > "$evidence/browser-http.log" 2>&1 &
           server_pid=$!
           browser_result=1
@@ -298,7 +298,7 @@ jobs:
                   for k in {1..4}; do
                     if timeout 15 adb shell uiautomator dump /sdcard/hyperget-browser-ui.xml &&
                         timeout 8 adb shell cat /sdcard/hyperget-browser-ui.xml > "$evidence/browser-resized-ui.xml" &&
-                        grep -Eq '(text|content-desc)="HyperGet smoke fixture"' "$evidence/browser-resized-ui.xml"; then
+                        grep -Eq '(text|content-desc)="HyperGet browser page restored"' "$evidence/browser-resized-ui.xml"; then
                       timeout 10 adb exec-out screencap -p > "$evidence/browser-resized.png"
                       browser_result=0
                       break

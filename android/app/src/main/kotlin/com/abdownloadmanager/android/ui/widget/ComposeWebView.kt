@@ -220,12 +220,15 @@ public fun WebView(
 
                 this.layoutParams = layoutParams
 
-                state.viewState?.let {
-                    this.restoreState(it)
-                }
-
                 webChromeClient = chromeClient
                 webViewClient = client
+
+                state.viewState?.let { history ->
+                    state.viewState = null
+                    restoreState(history)
+                    navigator.canGoBack = canGoBack()
+                    navigator.canGoForward = canGoForward()
+                }
             }.also { state.webView = it }
         },
         modifier = modifier.clipToBounds(),

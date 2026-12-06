@@ -3,6 +3,7 @@ package com.abdownloadmanager.android.pages.browser
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.Message
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -55,7 +56,7 @@ class WebViewRegistry(
 
     fun disposeAll() {
         viewHolders.forEach { (id, holder) ->
-            holder.release()
+            holder.release(preserveNavigation = true)
             browserComponent.downloadInterceptor.clearTab(id)
         }
         viewHolders.clear()
@@ -129,14 +130,33 @@ data class WebViewHolder(
     }
 
     fun deactivate() {
-        webView?.onPause()
-        // prevent reloading after activated again
-        tab.tabState.content = WebContent.NavigatorOnly
+        val view = webView ?: return
+        view.onPause()
+        // An existing tab keeps its view when switched out. A first navigation
+        // that has not started yet must still be available after recreation.
+        if (tab.tabState.lastLoadedUrl != null) {
+            tab.tabState.content = WebContent.NavigatorOnly
+        }
     }
 
-    fun release() {
-        webView?.onPause()
-        webView?.destroy()
+    fun release(preserveNavigation: Boolean = false) {
+        val view = webView ?: return
+        val state = tab.tabState
+        if (preserveNavigation) {
+            val history = Bundle()
+            if (view.saveState(history)?.currentItem != null) {
+                state.viewState = history
+                state.content = WebContent.NavigatorOnly
+            } else if (state.content == WebContent.NavigatorOnly) {
+                val url = state.lastLoadedUrl
+                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    state.content = WebContent.Url(url)
+                }
+            }
+        }
+        state.webView = null
+        view.onPause()
+        view.destroy()
         webView = null
     }
 }
