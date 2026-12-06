@@ -54,7 +54,7 @@ import ir.amirab.util.compose.resources.myStringResource
 
 object BottomNavigationConstants {
     const val DEFAULT_ICON_SIZE = 20
-    const val DEFAULT_ICON_PADDING = 16
+    const val DEFAULT_ICON_PADDING = 14
 }
 
 @Composable
@@ -67,7 +67,7 @@ fun BottomNavigation(
     val isShowingAddMenu by component.isAddMenuShowing.collectAsState()
     Row(
         modifier
-            .padding(16.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val shape = myShapes.defaultRounded
@@ -75,10 +75,10 @@ fun BottomNavigation(
             Modifier
                 .weight(1f)
                 .height(IntrinsicSize.Max)
-                .shadow(4.dp, shape)
+                .shadow(2.dp, shape)
                 .clip(shape)
                 .border(1.dp, myColors.onSurface / 0.1f, shape)
-                .background(myColors.surface)
+                .background(myColors.surface.copy(alpha = 0.94f))
         ) {
             AnimatedContent(
                 isShowingSearch,
@@ -189,7 +189,6 @@ fun RowScope.DefaultItems(
 
     val modifier = Modifier
     Column {
-        RenderMainMenu(component)
         BottonNavigationItem(
             icon = MyIcons.menu,
             contentDescription = Res.string.menu.asStringSource(),
