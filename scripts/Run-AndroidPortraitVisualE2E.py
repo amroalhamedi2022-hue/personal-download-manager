@@ -9,6 +9,7 @@ import json
 import threading
 import pathlib
 import re
+import random
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -71,7 +72,7 @@ def real_transfer():
     # Deterministic, bounded loopback-only fixture. Range support and throttling
     # keep the original downloader active long enough to capture both screens.
     name = "hyperget-visual-fixture.bin"
-    payload = bytes(range(256)) * (32 * 1024 * 1024 // 256)
+    payload = random.Random(0x48594745).randbytes(32 * 1024 * 1024)
     expected = hashlib.sha256(payload).hexdigest()
     received = []
     throttle = threading.Lock()
@@ -143,9 +144,24 @@ def real_transfer():
         else:
             raise RuntimeError("Resume did not issue a nonzero-offset range request")
         capture("06b-resumed-download-dialog")
-        adb("shell","input","keyevent","4")
+        # A second pause followed by a real process stop verifies durable
+        # download history and resume state, not merely in-memory recovery.
+        tap(wait_for("Pause", 30))
+        wait_for("Resume", 30)
         time.sleep(2)
+        adb("shell","am","force-stop",args.package)
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
+        wait_for(name, 60)
+        capture("06c-restored-paused-home")
+        persisted_request_count = len(received)
+        tap(wait_for(name))
+        deadline_restart = time.monotonic() + 45
+        while time.monotonic() < deadline_restart:
+            if any(start > 0 for start, end in received[persisted_request_count:]):
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("Process restart did not resume from stored partial data")
         wait_for(name, 60)
         capture("07-active-home")
         # Proof of active state, not just the presence of a filename.
@@ -175,7 +191,7 @@ def real_transfer():
         if actual != expected:
             raise RuntimeError("Downloaded fixture SHA-256 did not match")
         capture("08-completed-transfer")
-        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed,"pause_resume_passed":True,"resume_http_requests":received[requests_at_pause:]},indent=2))
+        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed,"pause_resume_passed":True,"process_restart_resume_passed":True,"resume_http_requests":received[requests_at_pause:],"restart_http_requests":received[persisted_request_count:]},indent=2))
         print("PASS: real HTTP fixture, pause/resume, nonzero-offset range request, download dialog and home captures, SHA-256 verified")
     finally:
         server.shutdown()
