@@ -174,7 +174,7 @@ jobs:
           cat "$report"
       - name: Smoke test the exact APK on an Android 13 emulator
         shell: bash
-        timeout-minutes: 17
+        timeout-minutes: 22
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME"
@@ -204,7 +204,23 @@ jobs:
           adb devices
           emulator -avd hyperget-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -camera-back none -camera-front none > "$RUNNER_TEMP/hyperget-emulator.log" 2>&1 &
           ep=$!
-          trap 'kill "$ep" 2>/dev/null || true' EXIT
+          evidence="$RUNNER_TEMP/hyperget-layout-evidence"
+          mkdir -p "$evidence"
+          collect_emulator_evidence() {
+            code=$?
+            set +e
+            timeout 15 adb logcat -b crash -d > "$evidence/crash-log.txt"
+            timeout 15 adb logcat -d -t 800 > "$evidence/last-logcat.txt"
+            timeout 15 adb exec-out screencap -p > "$evidence/final-screen.png"
+            timeout 15 adb shell dumpsys activity activities > "$evidence/activity-state.txt"
+            cp "$RUNNER_TEMP/hyperget-emulator.log" "$evidence/emulator.log"
+            for file in hyperget-launch.txt hyperget-browser.txt hyperget-restart.txt; do
+              if [[ -f "$RUNNER_TEMP/$file" ]]; then cp "$RUNNER_TEMP/$file" "$evidence/"; fi
+            done
+            kill "$ep" 2>/dev/null || true
+            exit "$code"
+          }
+          trap collect_emulator_evidence EXIT
           if ! timeout 300 adb wait-for-device; then tail -60 "$RUNNER_TEMP/hyperget-emulator.log"; exit 1; fi
           for ((n=0; n<150; n++)); do
             [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
@@ -220,7 +236,16 @@ jobs:
           adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow
           component="$pkg/com.abdownloadmanager.android"
           adb logcat -b crash -c
-          adb shell am start -W -n "$component.ui.MainActivity" | tee "$RUNNER_TEMP/hyperget-launch.txt"
+          # Allow the freshly booted system to finish package manager initialization.
+          adb shell getprop sys.boot_completed
+          sleep 10
+          if ! timeout 90 adb shell am start -W -n "$component.ui.MainActivity" 2>&1 | tee "$RUNNER_TEMP/hyperget-launch.txt"; then
+            echo 'First launch failed; checking crash buffer before any retry.'
+            adb logcat -b crash -d | tee "$evidence/first-launch-crash.txt"
+            if grep -Fq "Process: $pkg," "$evidence/first-launch-crash.txt"; then exit 1; fi
+            adb wait-for-device
+            timeout 90 adb shell am start -W -n "$component.ui.MainActivity" 2>&1 | tee "$RUNNER_TEMP/hyperget-launch.txt"
+          fi
           grep -q 'Status: ok' "$RUNNER_TEMP/hyperget-launch.txt"
           sleep 5
           adb shell pidof "$pkg"
