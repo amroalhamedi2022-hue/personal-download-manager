@@ -44,6 +44,11 @@ import com.abdownloadmanager.shared.ui.configurable.item.ThemeConfigurable
 import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.ui.myColors
 import ir.amirab.util.ifThen
+import com.abdownloadmanager.resources.Res
+import ir.amirab.util.compose.asStringSource
+import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 
 object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
     @Composable
@@ -62,7 +67,7 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
         }
         ConfigTemplate(
             modifier = configurableUiProps.modifier
-                .clickable {
+                .clickable(enabled = enabled) {
                     isOpened = true
                 }
                 .padding(configurableUiProps.itemPaddingValues),
@@ -92,6 +97,8 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                 setValue(it)
             },
             valueToString = cfg.valueToString,
+            glass = true,
+            description = Res.string.hyperget_theme_description.asStringSource(),
             render = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -101,7 +108,13 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                 ) {
                     ThemePreview(it)
                     Spacer(Modifier.width(16.dp))
-                    Text(cfg.describe(it).rememberString(), modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(cfg.describe(it).rememberString(), fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val theme = DefaultThemes.getAll().firstOrNull { theme -> theme.id == it.id }
+                        Text(if (theme == null) "◐" else if (theme.isLight) "☀" else "☾",
+                            fontSize = myTextSizes.sm, color = myColors.onSurface.copy(alpha = .7f))
+                    }
                 }
             })
     }
@@ -117,7 +130,7 @@ private fun ThemePreview(info: ThemeInfo) {
         return
     }
     CompositionLocalProvider(LocalMyColors provides colors) {
-        Column(Modifier.size(88.dp, 40.dp).hyperGetGlass(9.dp).padding(7.dp)) {
+        Column(Modifier.size(88.dp, 44.dp).hyperGetGlass(9.dp).padding(7.dp)) {
             Box(Modifier.width(27.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
                 .background(colors.onSurface.copy(alpha = .75f)))
             Spacer(Modifier.height(6.dp))
