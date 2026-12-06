@@ -39,7 +39,7 @@ checks = {
     "glass drawer": "surface = GlassSurface.Drawer" in home,
     "part fraction clamped": "part.downloadFraction()" in detail and "(downloaded.toDouble() / total).coerceIn(0.0, 1.0)" in liquid,
     "part controls in release": "Res.string.hyperget_only_active_parts" in detail and "if (useIsInDebugMode())" not in detail,
-    "RTL drag": "LayoutDirection.Ltr" in home and "awaitHorizontalTouchSlopOrCancellation" in home and "horizontalDrag(start.id)" in home,
+    "RTL drag": "LayoutDirection.Ltr" in home and "awaitPointerEvent(PointerEventPass.Initial)" in home and "viewConfiguration.touchSlop" in home,
     "bounded layout": "widthIn(max = 920.dp)" in home and ".width(drawerWidth)" in home,
     "selection lookup": "selectionList.toHashSet()" in downloads and "item.id in selectedIds" in downloads,
     "guarded URL edit": "checkEnable = editDownloadAction.isEnabled" in actions and "onActionPerformed = { editDownloadAction() }" in actions,

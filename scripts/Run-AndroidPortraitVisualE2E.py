@@ -28,7 +28,7 @@ def adb(*cmd, timeout=45):
     return subprocess.check_output(["adb", *cmd], timeout=timeout, stderr=subprocess.STDOUT)
 
 def tree():
-    adb("shell", "uiautomator", "dump", "/sdcard/hyperget-ui.xml")
+    adb("shell", "uiautomator", "dump", "/sdcard/hyperget-ui.xml", timeout=15)
     return ET.fromstring(adb("shell", "cat", "/sdcard/hyperget-ui.xml"))
 
 def nodes(root, text):
@@ -85,6 +85,33 @@ def real_transfer():
     expected = hashlib.sha256(payload).hexdigest()
     received = []
     throttle = threading.Lock()
+    # Accessibility dumps require a quiet window. Throttle a real transfer at
+    # deterministic byte checkpoints so progress events do not keep it perpetually busy.
+    stage = None
+
+    def arm_capture(send_bytes):
+        nonlocal stage
+        reached = threading.Event()
+        release = threading.Event()
+        with throttle:
+            stage = {"remaining": send_bytes, "reached": reached, "release": release}
+        return reached, release
+
+    def write_chunk(output, chunk):
+        with throttle:
+            gate = stage
+            hold = gate is not None and gate["remaining"] <= 0
+        if hold:
+            gate["release"].wait(25)
+        with throttle:
+            output.write(chunk)
+            if stage is not None and stage["remaining"] > 0:
+                stage["remaining"] -= len(chunk)
+                if stage["remaining"] <= 0:
+                    stage["reached"].set()
+            time.sleep(.035)
+
+    first_capture, release_first = arm_capture(int(len(payload) * .56))
     class Fixture(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
         def do_HEAD(self):
@@ -130,9 +157,7 @@ def real_transfer():
                 received.append([start,end])
                 try:
                     for i in range(start,end+1,16384):
-                        with throttle:
-                            self.wfile.write(payload[i:min(end+1,i+16384)])
-                            time.sleep(0.09)
+                        write_chunk(self.wfile, payload[i:min(end+1, i+16384)])
                 except (BrokenPipeError, ConnectionResetError):
                     pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8788), Fixture)
@@ -149,23 +174,13 @@ def real_transfer():
             tap(wait_for("Close"))
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
         tap(wait_for("Download"))
-        wait_for("Pause", 90)
+        if not first_capture.wait(55):
+            raise RuntimeError("The real HTTP transfer did not reach the active screenshot checkpoint")
+        time.sleep(1)
         capture("06-active-download-dialog-initial")
+        wait_for("Pause", 14)
         if not nodes(tree(), "Yes"):
-            raise RuntimeError("Fixture did not establish resume support; refusing to claim pause/resume coverage")
-        # Approach the approved screenshot's progress using acknowledged fixture bytes.
-        deadline = time.monotonic() + 105
-        while time.monotonic() < deadline:
-            current = tree()
-            percentages = [int(m.group(1)) for n in current.iter("node")
-                           if (m := re.match(r"^(\d+)% Downloading$", n.attrib.get("text", "")))]
-            if any(48 <= value < 86 for value in percentages):
-                break
-            if any(value >= 86 for value in percentages):
-                raise RuntimeError("Active transfer passed the visual capture window")
-            time.sleep(1)
-        else:
-            raise RuntimeError("Actual transfer did not reach the visual capture window")
+            raise RuntimeError("Fixture did not establish resume support")
         capture("06-active-download-dialog")
         distinct_starts = sorted(set(start for start, end in received))
         if len(distinct_starts) < 2:
@@ -176,10 +191,13 @@ def real_transfer():
         capture("06a-paused-download-dialog")
         time.sleep(2)
         capture("06a-paused-download-dialog-static")
-        time.sleep(2)
         requests_at_pause = len(received)
-        tap(wait_for("Resume", 30))
-        wait_for("Pause", 45)
+        second_capture, release_second = arm_capture(512 * 1024)
+        release_first.set()
+        tap(wait_for("Resume", 16))
+        if not second_capture.wait(22):
+            raise RuntimeError("Resumed transfer did not reach the second capture checkpoint")
+        wait_for("Pause", 14)
         deadline_resume = time.monotonic() + 25
         while time.monotonic() < deadline_resume:
             if any(start > 0 for start, end in received[requests_at_pause:]):
@@ -192,7 +210,8 @@ def real_transfer():
         # download history and resume state, not merely in-memory recovery.
         tap(wait_for("Pause", 30))
         wait_for("Resume", 30)
-        time.sleep(2)
+        release_second.set()
+        time.sleep(1)
         adb("shell","am","force-stop",args.package)
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
         wait_for(name, 60)
@@ -205,7 +224,10 @@ def real_transfer():
         wait_for(name, 60)
         capture("06e-paused-home-xiaomi-geometry")
         persisted_request_count = len(received)
+        home_capture, release_home = arm_capture(768 * 1024)
         tap(wait_for("Resume"))
+        if not home_capture.wait(25):
+            raise RuntimeError("Restarted transfer did not reach the active Home checkpoint")
         deadline_restart = time.monotonic() + 45
         while time.monotonic() < deadline_restart:
             if any(start > 0 for start, end in received[persisted_request_count:]):
@@ -222,6 +244,7 @@ def real_transfer():
         percentages = [int(t[:-1]) for t in observed if re.fullmatch(r"\d+%",t)]
         if not received or not any(0 < n < 100 for n in percentages):
             raise RuntimeError("Active home not proven by a partial percentage and a real HTTP body request")
+        release_home.set()
         deadline = time.monotonic()+260
         actual = None
         while time.monotonic()<deadline:
@@ -304,9 +327,9 @@ def visual_layout():
     item = wait_for("Settings")
     _, y1, _, y2 = map(int, re.findall(r"\d+", item.attrib["bounds"]))
     y = (y1 + y2) // 2
-    # At the fixed 1000px viewport, start near the drawer's inside edge
-    # so the drag crosses its settling threshold even on a slow emulator.
-    adb("shell", "input", "swipe", "288", str(y), "4", str(y), "650")
+    # Cross enough of the panel for the close threshold without relying on
+    # the operating system's left edge gesture area.
+    adb("shell", "input", "swipe", "290", str(y), "24", str(y), "650")
     deadline = time.monotonic() + 15
     time.sleep(1)
     while time.monotonic() < deadline and nodes(tree(), "Settings"):

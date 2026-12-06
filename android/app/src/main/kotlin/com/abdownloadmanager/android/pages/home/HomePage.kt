@@ -23,16 +23,15 @@ import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.monitor.statusOrFinished
@@ -240,24 +239,37 @@ fun HomePage(component: HomeComponent) {
         // drawer both move during a drag, which would shift local pointer coordinates.
         val drawerGestures = Modifier.pointerInput(drawerPx, sign, drawerOpen) {
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val startInDrawer = drawerOpen && drawerBounds.contains(down.position)
                 if (!startInDrawer && !menuBounds.contains(down.position)) return@awaitEachGesture
-                var initialDelta = 0f
-                val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                    initialDelta = overSlop
-                    change.consume()
-                } ?: return@awaitEachGesture
-
+                val opening = fraction
                 val width = drawerPx.coerceAtLeast(1f)
-                dragFraction = (fraction + initialDelta * sign / width).coerceIn(0f, 1f)
-                val finished = horizontalDrag(start.id) { change ->
-                    val delta = change.positionChange().x * sign / width
-                    dragFraction = ((dragFraction ?: fraction) + delta).coerceIn(0f, 1f)
-                    change.consume()
+                val touchSlop = viewConfiguration.touchSlop
+                var horizontal = false
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                            .firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (horizontal) {
+                                change.consume()
+                                component.setIsMainMenuShowing((dragFraction ?: opening) >= .5f)
+                            }
+                            break
+                        }
+                        val delta = change.position - down.position
+                        if (!horizontal) {
+                            if (abs(delta.y) > touchSlop && abs(delta.y) >= abs(delta.x)) break
+                            horizontal = abs(delta.x) > touchSlop
+                        }
+                        if (horizontal) {
+                            change.consume()
+                            dragFraction = (opening + delta.x * sign / width).coerceIn(0f, 1f)
+                        }
+                    }
+                } finally {
+                    dragFraction = null
                 }
-                if (finished) component.setIsMainMenuShowing((dragFraction ?: fraction) >= .5f)
-                dragFraction = null
             }
         }
         Box(Modifier.fillMaxSize().hyperGetBackdrop().then(drawerGestures)) {
