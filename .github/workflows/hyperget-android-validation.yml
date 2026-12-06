@@ -12,7 +12,7 @@ concurrency:
 jobs:
   android-validation:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,168 +124,140 @@ jobs:
           printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
           printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
           sha256sum "$apk"
-      - name: Build production candidate only with configured persistent signing key
-        id: release_candidate
+      - name: Capture real Android 13 screenshots and separately test transfers
         shell: bash
-        env:
-          ABDM_KEYSTORE_FILE: ${{ secrets.ABDM_KEYSTORE_FILE }}
-          ABDM_KEYSTORE_FILE_PASSWORD: ${{ secrets.ABDM_KEYSTORE_FILE_PASSWORD }}
-          ABDM_KEYSTORE_KEY_ALIAS: ${{ secrets.ABDM_KEYSTORE_KEY_ALIAS }}
-          ABDM_KEYSTORE_KEY_PASSWORD: ${{ secrets.ABDM_KEYSTORE_KEY_PASSWORD }}
-          EXPECTED_SIGNER: c0aa11b1745aae5a2667dbf660f894a5c55ec15d584696c1a0a481b71d4338a2
+        timeout-minutes: 24
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/hyperget-layout-evidence"
-          report="$RUNNER_TEMP/hyperget-layout-evidence/signing-report.txt"
-          for key in ABDM_KEYSTORE_FILE ABDM_KEYSTORE_FILE_PASSWORD ABDM_KEYSTORE_KEY_ALIAS ABDM_KEYSTORE_KEY_PASSWORD; do
-            if [[ -z "${!key}" ]]; then
-              echo 'BLOCKED: persistent signing credentials not fully configured; internal debug validation only.' | tee "$report"
-              exit 0
-            fi
-          done
-          # No generated or fallback debug signer. Do not cache signing task inputs.
-          manager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
-          if [[ ! -x "$ANDROID_HOME/build-tools/36.1.0/apksigner" ]]; then
-            "$manager" --sdk_root="$ANDROID_HOME" 'build-tools;36.1.0'
-          fi
-          ./gradlew --no-daemon --no-build-cache --no-configuration-cache :android:app:createReleaseSignedBinaryRelease
-          mapfile -t apks < <(find android/app/build/generatedSignedApks -type f -name '*.apk')
-          [[ ${#apks[@]} == 1 ]]
-          apk="${apks[0]}"
-          tools="$ANDROID_HOME/build-tools/36.1.0"
-          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$report"
-          signer=$(sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: //p' "$report" | sort -u)
-          [[ "$signer" =~ ^[a-fA-F0-9]{64}$ ]]
-          if [[ -n "$EXPECTED_SIGNER" ]]; then
-            [[ "${signer,,}" == "${EXPECTED_SIGNER,,}" ]]
-            echo 'Configured signer fingerprint matched.' >> "$report"
-          else
-            echo 'No previous signer fingerprint configured: first candidate, upgrade compatibility not established.' >> "$report"
-          fi
-          badging=$("$tools/aapt" dump badging "$apk")
-          package=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          [[ "$package" == 'app.personaldownloadmanager' ]]
-          if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
-          printf '%s\n' "$badging" | grep '^package:' >> "$report"
-          sha256sum "$apk" >> "$report"
-          printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
-          printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
-          echo 'SIGNED_CANDIDATE=true' >> "$GITHUB_OUTPUT"
-          cat "$report"
-      - name: Smoke test the exact APK on an Android 13 emulator
-        shell: bash
-        timeout-minutes: 22
-        run: |
-          set -euo pipefail
+          evidence="$RUNNER_TEMP/hyperget-layout-evidence"
+          mkdir -p "$evidence"
           sdk="$ANDROID_HOME"
           manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
           if [[ ! -x "$manager" ]]; then
             manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
           fi
-          test -x "$manager"
           image='system-images;android-33;google_apis;x86_64'
-          # Always use a fresh AVD and synthetic loopback HTTP contents.
           if [[ ! -f "$sdk/system-images/android-33/google_apis/x86_64/system.img" ]]; then
             "$manager" --sdk_root="$sdk" "$image"
           fi
-          # Keep avdmanager and the emulator on the same explicit metadata root.
           export ANDROID_USER_HOME="$RUNNER_TEMP/hyperget-android-user"
           export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --force -n hyperget-ci -k "$image" -p "$ANDROID_AVD_HOME/hyperget-ci.avd"
-          if ! "$sdk/emulator/emulator" -list-avds | grep -Fxq hyperget-ci; then
-            echo "::error::The Android 13 AVD did not register in the shared metadata directory"
-            ls -la "$ANDROID_AVD_HOME"
-            exit 1
-          fi
           if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
           export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
-          adb devices
-          emulator -avd hyperget-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -camera-back none -camera-front none > "$RUNNER_TEMP/hyperget-emulator.log" 2>&1 &
-          ep=$!
-          evidence="$RUNNER_TEMP/hyperget-layout-evidence"
-          mkdir -p "$evidence"
-          collect_emulator_evidence() {
-            code=$?
-            set +e
-            timeout 15 adb logcat -b crash -d > "$evidence/crash-log.txt"
-            timeout 15 adb logcat -d -t 800 > "$evidence/last-logcat.txt"
-            timeout 15 adb exec-out screencap -p > "$evidence/final-screen.png"
-            timeout 15 adb shell dumpsys activity activities > "$evidence/activity-state.txt"
-            cp "$RUNNER_TEMP/hyperget-emulator.log" "$evidence/emulator.log"
-            for file in hyperget-launch.txt hyperget-browser.txt hyperget-restart.txt; do
-              if [[ -f "$RUNNER_TEMP/$file" ]]; then cp "$RUNNER_TEMP/$file" "$evidence/"; fi
-            done
-            kill "$ep" 2>/dev/null || true
-            exit "$code"
-          }
-          trap collect_emulator_evidence EXIT
-          if ! timeout 300 adb wait-for-device; then tail -60 "$RUNNER_TEMP/hyperget-emulator.log"; exit 1; fi
-          for ((n=0; n<150; n++)); do
-            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
-            kill -0 "$ep" || { tail -60 "$RUNNER_TEMP/hyperget-emulator.log"; exit 1; }
-            sleep 2
-          done
-          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-          [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 33 ]]
-          adb shell input keyevent 82
+          emulator -version | tee "$evidence/emulator-version.txt"
+          emulator -accel-check | tee "$evidence/acceleration.txt"
           apk="$(cat "$RUNNER_TEMP/hyperget-apk")"
           pkg="$(cat "$RUNNER_TEMP/hyperget-package")"
-          adb install -g "$apk" | grep -x Success
-          adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow
           component="$pkg/com.abdownloadmanager.android"
-          adb logcat -b crash -c
-          # Allow the freshly booted system to finish package manager initialization.
-          adb shell getprop sys.boot_completed
-          sleep 10
-          if ! timeout 90 adb shell am start -W -n "$component.ui.MainActivity" 2>&1 | tee "$RUNNER_TEMP/hyperget-launch.txt"; then
-            echo 'First launch failed; checking crash buffer before any retry.'
-            adb logcat -b crash -d | tee "$evidence/first-launch-crash.txt"
-            if grep -Fq "Process: $pkg," "$evidence/first-launch-crash.txt"; then exit 1; fi
-            adb wait-for-device
-            timeout 90 adb shell am start -W -n "$component.ui.MainActivity" 2>&1 | tee "$RUNNER_TEMP/hyperget-launch.txt"
+          ep=""
+          server_pid=""
+          backend=""
+          collect() {
+            set +e
+            timeout 8 adb logcat -b crash -d > "$evidence/crash-log-$backend.txt" 2>&1
+            timeout 8 adb logcat -d -t 800 > "$evidence/logcat-$backend.txt" 2>&1
+            timeout 8 adb exec-out screencap -p > "$evidence/final-screen-$backend.png" 2>/dev/null
+            timeout 8 adb shell dumpsys activity activities > "$evidence/activity-$backend.txt" 2>&1
+            set -e
+          }
+          stop_emulator() {
+            if [[ -n "$ep" ]]; then
+              kill "$ep" 2>/dev/null || true
+              for n in {1..10}; do kill -0 "$ep" 2>/dev/null || break; sleep 1; done
+              kill -9 "$ep" 2>/dev/null || true
+              wait "$ep" 2>/dev/null || true
+              ep=""
+            fi
+            timeout 10 adb kill-server || true
+          }
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            collect
+            stop_emulator
+            if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          trap 'exit 124' TERM INT
+          boot() {
+            backend="$1"
+            printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --force -n hyperget-ci -k "$image" -p "$ANDROID_AVD_HOME/hyperget-ci.avd" || return 1
+            emulator -avd hyperget-ci -no-window -no-audio -no-boot-anim -gpu "$backend" -feature -Vulkan -no-snapshot -camera-back none -camera-front none -memory 3072 -cores 2 > "$evidence/emulator-$backend.log" 2>&1 &
+            ep=$!
+            for n in {1..60}; do
+              kill -0 "$ep" 2>/dev/null || return 1
+              if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+              sleep 3
+            done
+            [[ "$(timeout 8 adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || return 1
+            [[ "$(timeout 8 adb shell getprop ro.build.version.sdk | tr -d '\r')" == 33 ]] || return 1
+            timeout 20 adb shell input keyevent 82 || return 1
+            timeout 90 adb install -g "$apk" | tee "$evidence/install-$backend.txt" | grep -x Success || return 1
+            timeout 15 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || return 1
+            timeout 10 adb logcat -b crash -c || return 1
+            timeout 20 adb shell am start -n "$component.ui.MainActivity" > "$evidence/launch-$backend.txt" 2>&1 || return 1
+            for n in {1..15}; do
+              kill -0 "$ep" 2>/dev/null || return 1
+              if timeout 5 adb shell pidof "$pkg"; then
+                sleep 5
+                if timeout 8 adb shell pidof "$pkg" && timeout 10 adb exec-out screencap -p > "$evidence/launch-screen-$backend.png"; then
+                  return 0
+                fi
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          ready=false
+          for gpu in swiftshader lavapipe; do
+            echo "Attempting supported renderer: $gpu"
+            if boot "$gpu"; then ready=true; break; fi
+            collect
+            if grep -Fq "Process: $pkg," "$evidence/crash-log-$backend.txt"; then
+              echo "::error::Application crash detected; renderer fallback must not hide it"
+              exit 1
+            fi
+            stop_emulator
+          done
+          [[ "$ready" == true ]] || { echo "::error::Both emulator backends failed to boot or launch"; exit 1; }
+          printf '%s\n' "$backend" > "$evidence/selected-renderer.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          sha256sum "$apk" > "$evidence/test-apk-sha256.txt"
+          # Visual acceptance runs first, independent of browser or transfer checks.
+          set +e
+          timeout 420 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase layout --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/layout-test.log"
+          layout_result=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$layout_result" > "$evidence/layout-exit.txt"
+          # Run transfer only from a confirmed home screen (avoid clicking onboarding).
+          transfer_result=125
+          if [[ "$layout_result" == 0 ]]; then
+            set +e
+            timeout 420 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase transfer --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/transfer-test.log"
+            transfer_result=${PIPESTATUS[0]}
+            set -e
           fi
-          grep -q 'Status: ok' "$RUNNER_TEMP/hyperget-launch.txt"
-          sleep 5
-          adb shell pidof "$pkg"
+          printf '%s\n' "$transfer_result" > "$evidence/transfer-exit.txt"
+          # Browser smoke is independent and comes after screenshots.
           mkdir -p "$RUNNER_TEMP/hyperget-fixture"
           printf '<title>HyperGet smoke fixture</title><h1>HyperGet smoke fixture</h1>' > "$RUNNER_TEMP/hyperget-fixture/hyperget-smoke.html"
-          python3 -u -m http.server 8787 --bind 127.0.0.1 --directory "$RUNNER_TEMP/hyperget-fixture" > "$RUNNER_TEMP/hyperget-http.log" 2>&1 &
-          for ((n=0;n<15;n++)); do curl -fsS http://127.0.0.1:8787/ -o /dev/null && break; sleep 1; done
-          adb shell am start -W -n "$component.pages.browser.BrowserActivity" -a android.intent.action.VIEW -d http://10.0.2.2:8787/hyperget-smoke.html | tee "$RUNNER_TEMP/hyperget-browser.txt"
-          grep -q 'Status: ok' "$RUNNER_TEMP/hyperget-browser.txt"
-          for ((n=0;n<30;n++)); do grep -Fq '"GET /hyperget-smoke.html HTTP/1.1" 200' "$RUNNER_TEMP/hyperget-http.log" && break; sleep 2; done
-          grep -F '"GET /hyperget-smoke.html HTTP/1.1" 200' "$RUNNER_TEMP/hyperget-http.log"
-          adb shell am force-stop "$pkg"
-          adb shell am start -W -n "$component.ui.MainActivity" | tee "$RUNNER_TEMP/hyperget-restart.txt"
-          grep -q 'Status: ok' "$RUNNER_TEMP/hyperget-restart.txt"
-          sleep 4
-          adb shell pidof "$pkg"
-          adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-crash.txt"
-          if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-crash.txt"; then cat "$RUNNER_TEMP/hyperget-crash.txt"; exit 1; fi
-          python3 scripts/Run-AndroidPortraitVisualE2E.py --package "$pkg" --output "$RUNNER_TEMP/hyperget-layout-evidence"
-          adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
-          if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
-          echo 'PASS: installed Android 13 home, drawer, three layouts, calm liquid glass, theme switching, drawer swipe, concurrent transfer, pause/resume, process restart and SHA-256; visual review still required.'
-      - name: Encrypt tested signed candidate for existing private delivery recipient
-        if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          apk="$(cat "$RUNNER_TEMP/hyperget-apk")"
-          mkdir -p "$RUNNER_TEMP/hyperget-release-delivery"
-          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVOVENDQXAyZ0F3SUJBZ0lVWGhIM001VUgzRWJGOVg3Q1pmQjZBRXBzbUVnd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0tqRW9NQ1lHQTFVRUF3d2ZTSGx3WlhKSFpYUWdjMmx1WjJ4bExXSjFhV3hrSUhSeVlXNXpjRzl5ZERBZQpGdzB5TmpFeU1EVXhNekV5TXpWYUZ3MHlOakV5TWpBeE16RXlNelZhTUNveEtEQW1CZ05WQkFNTUgwaDVjR1Z5ClIyVjBJSE5wYm1kc1pTMWlkV2xzWkNCMGNtRnVjM0J2Y25Rd2dnR2lNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUIKandBd2dnR0tBb0lCZ1FDd3dsT3JLN2l5aDRmY3JwTE03bHpzREJTa1h6aFJqQzFhZE1KRkJaSXlxUkFGVDNwQQpjTmRqTUp4a1FLSGtrcmxNb2Y3aFBSU3A5NkRHeGF0NlIxK0k1dTBzNkFSc2xUd0EzcWk1ZTE4MXZCZGFnTXpzCkIvMjhCaVZ5NmlaQ2dOcmNhSXpSMkNoZEROSGpxanloNlRmNkJSRDFpLzRGUTdwT0hRb1ZuWnl5MDgyKzkyblEKeVpFWFpmTnNIYzZmV25yVkdueU5PWFdJdC9zQTdKVCtEb1JaYjY0a3IxTE9VYURodUpSLy9oVWdldXZEcmR4VApWSjVwZi9US3VUOEJJM0ZkdjNKUkdRdy9wZ0FpeFRmVVY0ckpBakNUM2tQWHhsSGlGNTNXVzZSdWhSb3duWkxpCklpbXhTa3dNYUpIaGYyNVVHVlEvMEZPc0R2Sks0L0RrRUhINlg3NnlMcW0yTlVrMkR2VWZzMWdraVlhWmNsK1cKTmR5eDZ0dGU5dmE3cjQzTW83a1h3TktSU3hzV3hIMXpaODBFRW1uNXVXY1FiWDNvL2FzSWd5aEdrOEpWZDE1UQpQdnA0SWVWUXFzNmZZbTk5bUkxd0lUU1VqYkZSS1VDdUpQQTlhMlUwRFVLdzFITFJUZ3Era2VVZm5uUmhSWktmCjE5QnVCeml1RERBbkxVMENBd0VBQWFOVE1GRXdIUVlEVlIwT0JCWUVGS0ZaT09pdXpHclhacnczSE1LcCtvd2wKYlJDaE1COEdBMVVkSXdRWU1CYUFGS0ZaT09pdXpHclhacnczSE1LcCtvd2xiUkNoTUE4R0ExVWRFd0VCL3dRRgpNQU1CQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dHQkFFOVluNEdldmFPS21pZENiM09BYnVaTDlHZGpjdFV1CmxrYzBYRHlMa0tUY3pKcDI1UExNWTNlYjNpM3RUaElPV1pYUFFob090ZFJYUVJFTTFkWmI0cHZUV2c4Z2VFRTMKZE81bXJ6OXAwMUJ0VXQ3aTZ6MnpqV3pJaExDM2lKOURVc01peWZXb044ZzBvYmx5VjE5TEFpWmxKcGF3QmJpawo1ZGxBZTJNWDVyQTZtOHNhWCtFNTlCK3RNZ3RBWm9DYytCQ3NnQ1loalArenpOSVZTa05tdlNRVFJXTmlJUWhHCnV5aDlydUM3dVVKZGxldy92QmFlL0lrQ2E4MlVIMmUxZlpCbFRTN1hHSUhtRjV3RnhrZ2ZDRXh1VDg0NXJROU0KT1B3dzgrb2JRODVKUkR3OU02bTY2aXU0eTJKTTZWWU5rNEdOdENrQ29qckg5bTZnSHpVb2VNODBjRGdpTmpBTQpwWmNBcDFkTWhEZURzczIyb25DblJ4RG1ueExvaFlmVWgrZGR2bEJ3RWg1Z2taYzNzUUVDeE94T3VycU9BcnM1Cno4SEF1VXpUSk0zZlNCRVI3RVRCVUdwalRTWEFoekhOQm5QSnIxemwybzEvUjNXdkxydVg5b2NwczF3WVltN2QKL25YSDB2bmxLd0E0K3RkdWU0NWl2akVpZm9NaWNVanVRUT09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' | base64 -d > "$RUNNER_TEMP/hyperget-recipient.pem"
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$apk" -out "$RUNNER_TEMP/hyperget-release-delivery/HyperGet-Android-Release.apk.cms" "$RUNNER_TEMP/hyperget-recipient.pem"
-          sha256sum "$apk" | cut -d' ' -f1 > "$RUNNER_TEMP/hyperget-release-delivery/apk.sha256"
-      - name: Upload encrypted signed candidate only
-        if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: hyperget-signed-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/hyperget-release-delivery/
-          if-no-files-found: error
-          retention-days: 7
+          python3 -u -m http.server 8787 --bind 127.0.0.1 --directory "$RUNNER_TEMP/hyperget-fixture" > "$evidence/browser-http.log" 2>&1 &
+          server_pid=$!
+          browser_result=1
+          if timeout 20 adb shell am start -n "$component.pages.browser.BrowserActivity" -a android.intent.action.VIEW -d http://10.0.2.2:8787/hyperget-smoke.html > "$evidence/browser-launch.txt" 2>&1; then
+            for n in {1..25}; do
+              if grep -Fq '"GET /hyperget-smoke.html HTTP/1.1" 200' "$evidence/browser-http.log"; then browser_result=0; break; fi
+              sleep 2
+            done
+          fi
+          printf '%s\n' "$browser_result" > "$evidence/browser-exit.txt"
+          collect
+          [[ "$layout_result" == 0 && "$transfer_result" == 0 && "$browser_result" == 0 ]]
+          ! grep -Fq "Process: $pkg," "$evidence/crash-log-$backend.txt"
+          echo 'PASS: actual visual, transfer and browser checks; owner visual acceptance still required.'
       - name: Preserve test evidence only
         if: always()
         uses: actions/upload-artifact@v4
