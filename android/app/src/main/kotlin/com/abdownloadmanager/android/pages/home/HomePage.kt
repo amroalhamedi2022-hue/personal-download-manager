@@ -381,6 +381,7 @@ fun HomePage(component: HomeComponent) {
                 Spacer(Modifier.height(8.dp))
                 RenderMenuInSinglePage(
                     menu = component.mainMenu,
+                    drawerStyle = true,
                     onDismissRequest = { component.setIsMainMenuShowing(false) },
                     modifier = Modifier.fillMaxWidth(),
                 )
