@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.AnimatedContent
@@ -183,6 +185,11 @@ fun HomePage(component: HomeComponent) {
         Modifier.fillMaxSize()
     ) {
         PageUi(
+            // Blur only the content behind the modal drawer on API 31+.
+            // No per-row or continuous scroll blur; older Android uses the scrim.
+            modifier = if (drawerOpen && android.os.Build.VERSION.SDK_INT >= 31)
+                Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+            else Modifier,
             header = {
                 val headerAlpha = rememberHeaderAlpha(
                     lazyListState,
@@ -194,7 +201,7 @@ fun HomePage(component: HomeComponent) {
                     modifier = Modifier
                         .background(
                             myColors.background.copy(
-                                alpha = (0.88f + headerAlpha * 0.12f).coerceAtMost(1f)
+                                alpha = (0.94f - headerAlpha * 0.10f).coerceIn(0.84f, 0.94f)
                             )
                         )
                         .statusBarsPadding()
@@ -300,7 +307,7 @@ fun HomePage(component: HomeComponent) {
             exit = slideOutHorizontally(tween(180)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxWidth(0.84f).widthIn(max = 320.dp)
+                Modifier.fillMaxWidth(0.78f).widthIn(max = 288.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(20.dp))
                     .background(myColors.surface)
