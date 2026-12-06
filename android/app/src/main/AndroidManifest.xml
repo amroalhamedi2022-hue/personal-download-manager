@@ -18,8 +18,8 @@
     <application
             android:name=".ABDMApp"
             android:theme="@style/Theme.ABDownloadManager"
-            android:icon="@drawable/ic_brand_launcher"
-            android:roundIcon="@drawable/ic_brand_launcher"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
             android:usesCleartextTraffic="true"
             android:requestLegacyExternalStorage="true"
             android:label="@string/app_short_name"
@@ -37,13 +37,13 @@
         </activity>
         <activity
                 android:name=".pages.singledownload.SingleDownloadPageActivity"
-                android:exported="true"
+                android:exported="false"
                 android:theme="@style/Theme.ABDownloadManager.Transparent"
                 android:windowSoftInputMode="adjustResize"
         />
         <activity
                 android:name=".pages.downloaderror.DownloadErrorActivity"
-                android:exported="true"
+                android:exported="false"
                 android:theme="@style/Theme.ABDownloadManager.Transparent"
                 android:windowSoftInputMode="adjustResize"
         />
@@ -104,7 +104,7 @@
 
         <activity
                 android:name=".pages.crashreport.CrashReportActivity"
-                android:exported="true"
+                android:exported="false"
                 android:theme="@style/Theme.ABDownloadManager.Transparent"
                 android:windowSoftInputMode="adjustResize"
         />

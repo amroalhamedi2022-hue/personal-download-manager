@@ -62,11 +62,18 @@ class AndroidDownloadActions(
             }
         }
     )
+    private val updateUrlAction = simpleAction(
+        title = Res.string.update_download_url.asStringSource(),
+        icon = MyIcons.edit,
+        checkEnable = editDownloadAction.isEnabled,
+        onActionPerformed = { editDownloadAction() },
+    )
     private val mainOptions = buildMenu {
         +resumeAction
         +pauseAction
         +deleteAction
         +openDownloadDialogAction
+        +updateUrlAction
     }
     private val extraMenu = buildMenu {
         +openFileAction
@@ -83,7 +90,6 @@ class AndroidDownloadActions(
             +(copyDownloadCredentialsAsJsonAction)
             +(copyDownloadCredentialsAsCurlAction)
         }
-        +editDownloadAction
         +fileChecksumAction
     }
     val androidMenu = buildMenu {

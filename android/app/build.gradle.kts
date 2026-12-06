@@ -28,15 +28,19 @@ android {
         minSdk = 26
         targetSdk = compileSdkVersion
         applicationId = getApplicationPackageName()
-        versionCode = getAppVersion().convertToVersionCode()
-        versionName = getAppVersionString()
+        // Keep Android updates monotonic even on untaged development branches.
+        // First release candidate baseline; increment for every delivered update.
+        val androidBaselineCode = 524289
+        val sourceVersionCode = getAppVersion().convertToVersionCode()
+        versionCode = maxOf(androidBaselineCode, sourceVersionCode)
+        versionName = if (sourceVersionCode < androidBaselineCode) "1.0.1" else getAppVersionString()
     }
     compileSdk = compileSdkVersion
     namespace = "com.abdownloadmanager.android"
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            resValue("string", "app_short_name", "AB DM - Debug")
+            resValue("string", "app_short_name", "HyperGet - Debug")
         }
     }
     buildFeatures {
@@ -53,6 +57,7 @@ dependencies {
     implementation(libs.decompose.jbCompose)
     implementation(libs.aboutLibraries.core)
     implementation(project(":shared:app"))
+    testImplementation("junit:junit:4.13.2")
     ksp(libs.arrow.opticKsp)
 }
 
@@ -133,8 +138,8 @@ tasks.register(CiUtils.getCreateBinaryFolderForCiTaskName()) {
 
 private val localProperties by lazy {
     val file = project.rootProject.projectDir.resolve("local.properties")
-    file.inputStream().use {
-        Properties().apply { load(it) }
+    Properties().apply {
+        if (file.isFile) file.inputStream().use { load(it) }
     }
 }
 

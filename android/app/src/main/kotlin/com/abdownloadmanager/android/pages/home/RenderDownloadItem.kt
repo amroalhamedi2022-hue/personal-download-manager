@@ -1,5 +1,6 @@
 package com.abdownloadmanager.android.pages.home
 
+import com.abdownloadmanager.android.ui.ActiveLiquidProgress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -7,6 +8,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -16,6 +22,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import com.abdownloadmanager.shared.singledownloadpage.createStatusStringWithReason
 import com.abdownloadmanager.shared.ui.widget.CheckBox
 import com.abdownloadmanager.shared.ui.widget.Text
@@ -43,7 +51,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-private const val PROGRESS_HEIGHT = 6
+private const val PROGRESS_HEIGHT = 12
 
 @Composable
 fun RenderDownloadItem(
@@ -76,7 +84,7 @@ fun RenderDownloadItem(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     )
-                    .padding(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -102,7 +110,10 @@ fun RenderDownloadItem(
                     Column(Modifier.weight(1f)) {
                         Text(
                             downloadItem.name,
+                            fontSize = myTextSizes.lg,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.height(8.dp))
                         Row(
@@ -112,10 +123,23 @@ fun RenderDownloadItem(
                                 downloadItem, Modifier
                                     .weight(1f)
                                     .height(PROGRESS_HEIGHT.dp)
+                                    .semantics {
+                                        val percent = (downloadItem as? ProcessingDownloadItemState)?.percent
+                                        progressBarRangeInfo = when {
+                                            downloadItem is CompletedDownloadItemState -> ProgressBarRangeInfo(1f, 0f..1f)
+                                            percent != null -> ProgressBarRangeInfo((percent / 100f).coerceIn(0f, 1f), 0f..1f)
+                                            else -> ProgressBarRangeInfo.Indeterminate
+                                        }
+                                    }
                             )
-                            if (downloadItem is ProcessingDownloadItemState) {
-                                Spacer(Modifier.width(2.dp))
-                                RenderProgressLight(downloadItem)
+                            val percent = when (downloadItem) {
+                                is CompletedDownloadItemState -> 100
+                                is ProcessingDownloadItemState -> downloadItem.percent
+                            }
+                            if (percent != null) {
+                                Spacer(Modifier.width(8.dp))
+                                Text("${percent.coerceIn(0, 100)}%", fontSize = myTextSizes.sm,
+                                    modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
                             }
                         }
                     }
@@ -156,15 +180,23 @@ fun RenderProgressLight(itemState: IDownloadItemState) {
 @Composable
 fun RenderSubTexts(itemState: IDownloadItemState, errorReason: DownloadErrorReason?) {
     CompositionLocalProvider(
-        LocalTextStyle provides LocalTextStyle.current.copy(fontSize = myTextSizes.xs),
+        LocalTextStyle provides LocalTextStyle.current.copy(fontSize = myTextSizes.sm),
         LocalContentAlpha provides 0.8f
     ) {
-        Box(
-            Modifier.fillMaxWidth()
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            RenderLeftSubText(itemState, Modifier.align(Alignment.CenterStart))
-            RenderCenterSubText(itemState, errorReason, Modifier.align(Alignment.Center))
-            RenderRightSubText(itemState, Modifier.align(Alignment.CenterEnd))
+            Box(Modifier.weight(1.25f)) {
+                RenderLeftSubText(itemState, Modifier.fillMaxWidth())
+            }
+            Box(Modifier.weight(1f)) {
+                RenderCenterSubText(itemState, errorReason, Modifier.fillMaxWidth())
+            }
+            Box(Modifier.weight(1f)) {
+                RenderRightSubText(itemState, Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -179,7 +211,7 @@ private fun RenderEta(itemState: ProcessingDownloadItemState, modifier: Modifier
             )
         }.orEmpty()
     }
-    Text(eta, modifier)
+    Text(eta, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
 }
 
 @OptIn(ExperimentalTime::class)
@@ -199,14 +231,14 @@ private fun RenderAddedTime(itemState: IDownloadItemState, modifier: Modifier) {
                 val period = now.periodUntil(instant, TimeZone.UTC)
                 val relativeTime = prettifyRelativeTime(period)
                 dateAddedString = relativeTime
-                delay(1.seconds)
+                delay(30.seconds)
             }
         } else {
             val dateTime = instant.toLocalDateTime(TimeZone.currentSystemDefault())
             dateAddedString = dateTime.format(MyDateAndTimeFormats.fullDateTime)
         }
     }
-    Text(dateAddedString, modifier)
+    Text(dateAddedString, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
 }
 
 @Composable
@@ -244,16 +276,19 @@ fun RenderTextStatus(
             LocalContentColor.current
         },
         modifier = modifier,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
     )
 }
 
 @Composable
 fun RenderSpeed(speed: Long, modifier: Modifier) {
     val target = LocalSpeedUnit.current
-    val speedString = remember(speed) {
+    val speedString = remember(speed, target) {
         convertPositiveSpeedToHumanReadable(speed, target)
     }
-    Text(speedString, modifier)
+    Text(speedString, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
 }
 
 @Composable
@@ -292,7 +327,7 @@ fun RenderLeftSubText(itemState: IDownloadItemState, modifier: Modifier) {
                 tint = myColors.error,
             )
         }
-        Text(text)
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -305,7 +340,8 @@ private fun RenderFileIcon(
     MyIcon(
         icon = fileIconProvider.rememberIcon(downloadItem.name),
         contentDescription = null,
-        modifier = Modifier.size(24.dp),
+        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+            .background(myColors.surface).padding(4.dp),
     )
 }
 
@@ -321,10 +357,14 @@ private fun RenderProgressBar(
             else -> itemState.percent
         }
     }?.let {
-        it / 100f
+        (it / 100f).coerceIn(0f, 1f)
     }
 
     val status = itemState.statusOrFinished()
+    if (status == DownloadJobStatus.Downloading) {
+        ActiveLiquidProgress(progress, modifier, compact = true)
+        return
+    }
     val background = when (status) {
         is DownloadJobStatus.Finished -> myColors.successGradient
         is DownloadJobStatus.Canceled -> if (ExceptionUtils.isNormalCancellation(status.e)) {

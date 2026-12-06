@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -108,11 +110,11 @@ fun StartUpPageHeader(
 fun StartUpPageActions(
     content: @Composable () -> Unit
 ) {
-    Box(
-        Modifier
-            .padding(horizontal = mySpacings.largeSpace, vertical = mySpacings.largeSpace)
-    ) {
-        content()
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.widthIn(max = 600.dp).fillMaxWidth()
+            .padding(horizontal = mySpacings.largeSpace, vertical = mySpacings.largeSpace)) {
+            content()
+        }
     }
 }
 

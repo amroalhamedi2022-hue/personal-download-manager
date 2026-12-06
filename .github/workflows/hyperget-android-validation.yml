@@ -1,0 +1,245 @@
+name: HyperGet Android validation
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/hyperget-android-20261128']
+    paths: ['.github/workflows/hyperget-android-validation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: android-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install required Android platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK=$(sed -n 's/^androidCompileSdk = "\([0-9]*\)"/\1/p' gradle/libs.versions.toml)
+          test -n "$SDK"
+          sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "::error::Android SDK root is missing"
+            exit 1
+          fi
+          # API 37 is distributed as the 37.0 platform. Older major SDKs use integer names.
+          platform="android-$SDK"
+          if (( SDK >= 37 )); then
+            platform="android-$SDK.0"
+          fi
+          if [[ -s "$sdk_root/platforms/$platform/android.jar" ]]; then
+            echo "Using preinstalled $platform"
+            exit 0
+          fi
+          manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(command -v sdkmanager || true)
+          fi
+          if [[ ! -x "$manager" ]]; then
+            for candidate in "$sdk_root"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                manager="$candidate"
+                break
+              fi
+            done
+          fi
+          if [[ ! -x "$manager" ]]; then
+            echo "::error::$platform is not installed and sdkmanager was not found"
+            exit 1
+          fi
+          "$manager" --sdk_root="$sdk_root" "platforms;$platform"
+          test -s "$sdk_root/platforms/$platform/android.jar"
+      - name: Check Android portrait and visual source contracts
+        run: python3 scripts/source-tests/test_hyperget_android_portrait_visual.py
+      - name: Compile Android and run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon :android:app:testDebugUnitTest :android:app:assembleDebug
+      - name: Verify cache regression XML
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          paths=list(Path('android/app/build/test-results/testDebugUnitTest').rglob('TEST-*BrowserRequestCacheTest.xml'))
+          assert len(paths)==1, paths
+          suite=ET.parse(paths[0]).getroot()
+          assert int(suite.attrib['tests'])>=6, suite.attrib
+          assert all(int(suite.attrib.get(k,0))==0 for k in ('failures','errors','skipped')),suite.attrib
+          print('BrowserRequestCacheTest:',suite.attrib)
+          PY
+          find android/app/build/outputs/apk/debug -name '*.apk' -type f -print -quit | grep -q '\.apk$'
+      - name: Verify internal APK only (never deliver debug)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find android/app/build/outputs/apk/debug -name '*.apk' -type f)
+          [[ ${#apks[@]} == 1 ]]
+          apk="${apks[0]}"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools/apksigner" verify --verbose "$apk"
+          package=$("$tools/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [[ "$package" =~ ^[a-zA-Z0-9_.]+\.debug$ ]]
+          printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
+          printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
+          sha256sum "$apk"
+      - name: Build production candidate only with configured persistent signing key
+        id: release_candidate
+        shell: bash
+        env:
+          ABDM_KEYSTORE_FILE: ${{ secrets.ABDM_KEYSTORE_FILE }}
+          ABDM_KEYSTORE_FILE_PASSWORD: ${{ secrets.ABDM_KEYSTORE_FILE_PASSWORD }}
+          ABDM_KEYSTORE_KEY_ALIAS: ${{ secrets.ABDM_KEYSTORE_KEY_ALIAS }}
+          ABDM_KEYSTORE_KEY_PASSWORD: ${{ secrets.ABDM_KEYSTORE_KEY_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.HYPERGET_ANDROID_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hyperget-layout-evidence"
+          report="$RUNNER_TEMP/hyperget-layout-evidence/signing-report.txt"
+          for key in ABDM_KEYSTORE_FILE ABDM_KEYSTORE_FILE_PASSWORD ABDM_KEYSTORE_KEY_ALIAS ABDM_KEYSTORE_KEY_PASSWORD; do
+            if [[ -z "${!key}" ]]; then
+              echo 'BLOCKED: persistent signing credentials not fully configured; internal debug validation only.' | tee "$report"
+              exit 0
+            fi
+          done
+          # No generated or fallback debug signer. Do not cache signing task inputs.
+          manager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.1.0/apksigner" ]]; then
+            "$manager" --sdk_root="$ANDROID_HOME" 'build-tools;36.1.0'
+          fi
+          ./gradlew --no-daemon --no-build-cache --no-configuration-cache :android:app:createReleaseSignedBinaryRelease
+          mapfile -t apks < <(find android/app/build/generatedSignedApks -type f -name '*.apk')
+          [[ ${#apks[@]} == 1 ]]
+          apk="${apks[0]}"
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$report"
+          signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$report")
+          [[ "$signer" =~ ^[a-fA-F0-9]{64}$ ]]
+          if [[ -n "$EXPECTED_SIGNER" ]]; then
+            [[ "${signer,,}" == "${EXPECTED_SIGNER,,}" ]]
+            echo 'Configured signer fingerprint matched.' >> "$report"
+          else
+            echo 'No previous signer fingerprint configured: first candidate, upgrade compatibility not established.' >> "$report"
+          fi
+          badging=$("$tools/aapt" dump badging "$apk")
+          package=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [[ "$package" == 'app.personaldownloadmanager' ]]
+          if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
+          printf '%s\n' "$badging" | grep '^package:' >> "$report"
+          sha256sum "$apk" >> "$report"
+          printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
+          printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
+          echo 'SIGNED_CANDIDATE=true' >> "$GITHUB_OUTPUT"
+          cat "$report"
+      - name: Smoke test the exact APK on an Android 13 emulator
+        shell: bash
+        timeout-minutes: 17
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          fi
+          test -x "$manager"
+          image='system-images;android-33;google_apis;x86_64'
+          # Always use a fresh AVD and synthetic loopback HTTP contents.
+          if [[ ! -f "$sdk/system-images/android-33/google_apis/x86_64/system.img" ]]; then
+            "$manager" --sdk_root="$sdk" "$image"
+          fi
+          # Keep avdmanager and the emulator on the same explicit metadata root.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hyperget-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --force -n hyperget-ci -k "$image" -p "$ANDROID_AVD_HOME/hyperget-ci.avd"
+          if ! "$sdk/emulator/emulator" -list-avds | grep -Fxq hyperget-ci; then
+            echo "::error::The Android 13 AVD did not register in the shared metadata directory"
+            ls -la "$ANDROID_AVD_HOME"
+            exit 1
+          fi
+          if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
+          export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
+          adb devices
+          emulator -avd hyperget-ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -camera-back none -camera-front none > "$RUNNER_TEMP/hyperget-emulator.log" 2>&1 &
+          ep=$!
+          trap 'kill "$ep" 2>/dev/null || true' EXIT
+          if ! timeout 300 adb wait-for-device; then tail -60 "$RUNNER_TEMP/hyperget-emulator.log"; exit 1; fi
+          for ((n=0; n<150; n++)); do
+            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+            kill -0 "$ep" || { tail -60 "$RUNNER_TEMP/hyperget-emulator.log"; exit 1; }
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 33 ]]
+          adb shell input keyevent 82
+          apk="$(cat "$RUNNER_TEMP/hyperget-apk")"
+          pkg="$(cat "$RUNNER_TEMP/hyperget-package")"
+          adb install -g "$apk" | grep -x Success
+          adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow
+          component="$pkg/com.abdownloadmanager.android"
+          adb logcat -b crash -c
+          adb shell am start -W -n "$component.ui.MainActivity" | tee "$RUNNER_TEMP/hyperget-launch.txt"
+          grep -q 'Status: ok' "$RUNNER_TEMP/hyperget-launch.txt"
+          sleep 5
+          adb shell pidof "$pkg"
+          mkdir -p "$RUNNER_TEMP/hyperget-fixture"
+          printf '<title>HyperGet smoke fixture</title><h1>HyperGet smoke fixture</h1>' > "$RUNNER_TEMP/hyperget-fixture/hyperget-smoke.html"
+          python3 -u -m http.server 8787 --bind 127.0.0.1 --directory "$RUNNER_TEMP/hyperget-fixture" > "$RUNNER_TEMP/hyperget-http.log" 2>&1 &
+          for ((n=0;n<15;n++)); do curl -fsS http://127.0.0.1:8787/ -o /dev/null && break; sleep 1; done
+          adb shell am start -W -n "$component.pages.browser.BrowserActivity" -a android.intent.action.VIEW -d http://10.0.2.2:8787/hyperget-smoke.html | tee "$RUNNER_TEMP/hyperget-browser.txt"
+          grep -q 'Status: ok' "$RUNNER_TEMP/hyperget-browser.txt"
+          for ((n=0;n<30;n++)); do grep -Fq '"GET /hyperget-smoke.html HTTP/1.1" 200' "$RUNNER_TEMP/hyperget-http.log" && break; sleep 2; done
+          grep -F '"GET /hyperget-smoke.html HTTP/1.1" 200' "$RUNNER_TEMP/hyperget-http.log"
+          adb shell am force-stop "$pkg"
+          adb shell am start -W -n "$component.ui.MainActivity" | tee "$RUNNER_TEMP/hyperget-restart.txt"
+          grep -q 'Status: ok' "$RUNNER_TEMP/hyperget-restart.txt"
+          sleep 4
+          adb shell pidof "$pkg"
+          adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-crash.txt"
+          if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-crash.txt"; then cat "$RUNNER_TEMP/hyperget-crash.txt"; exit 1; fi
+          python3 scripts/Run-AndroidPortraitVisualE2E.py --package "$pkg" --output "$RUNNER_TEMP/hyperget-layout-evidence"
+          adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
+          if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
+          echo 'PASS: installed Android 13 home, drawer and three simulated layouts; visual review still required.'
+      - name: Encrypt tested signed candidate for existing private delivery recipient
+        if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(cat "$RUNNER_TEMP/hyperget-apk")"
+          mkdir -p "$RUNNER_TEMP/hyperget-release-delivery"
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVOVENDQXAyZ0F3SUJBZ0lVWGhIM001VUgzRWJGOVg3Q1pmQjZBRXBzbUVnd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0tqRW9NQ1lHQTFVRUF3d2ZTSGx3WlhKSFpYUWdjMmx1WjJ4bExXSjFhV3hrSUhSeVlXNXpjRzl5ZERBZQpGdzB5TmpFeU1EVXhNekV5TXpWYUZ3MHlOakV5TWpBeE16RXlNelZhTUNveEtEQW1CZ05WQkFNTUgwaDVjR1Z5ClIyVjBJSE5wYm1kc1pTMWlkV2xzWkNCMGNtRnVjM0J2Y25Rd2dnR2lNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUIKandBd2dnR0tBb0lCZ1FDd3dsT3JLN2l5aDRmY3JwTE03bHpzREJTa1h6aFJqQzFhZE1KRkJaSXlxUkFGVDNwQQpjTmRqTUp4a1FLSGtrcmxNb2Y3aFBSU3A5NkRHeGF0NlIxK0k1dTBzNkFSc2xUd0EzcWk1ZTE4MXZCZGFnTXpzCkIvMjhCaVZ5NmlaQ2dOcmNhSXpSMkNoZEROSGpxanloNlRmNkJSRDFpLzRGUTdwT0hRb1ZuWnl5MDgyKzkyblEKeVpFWFpmTnNIYzZmV25yVkdueU5PWFdJdC9zQTdKVCtEb1JaYjY0a3IxTE9VYURodUpSLy9oVWdldXZEcmR4VApWSjVwZi9US3VUOEJJM0ZkdjNKUkdRdy9wZ0FpeFRmVVY0ckpBakNUM2tQWHhsSGlGNTNXVzZSdWhSb3duWkxpCklpbXhTa3dNYUpIaGYyNVVHVlEvMEZPc0R2Sks0L0RrRUhINlg3NnlMcW0yTlVrMkR2VWZzMWdraVlhWmNsK1cKTmR5eDZ0dGU5dmE3cjQzTW83a1h3TktSU3hzV3hIMXpaODBFRW1uNXVXY1FiWDNvL2FzSWd5aEdrOEpWZDE1UQpQdnA0SWVWUXFzNmZZbTk5bUkxd0lUU1VqYkZSS1VDdUpQQTlhMlUwRFVLdzFITFJUZ3Era2VVZm5uUmhSWktmCjE5QnVCeml1RERBbkxVMENBd0VBQWFOVE1GRXdIUVlEVlIwT0JCWUVGS0ZaT09pdXpHclhacnczSE1LcCtvd2wKYlJDaE1COEdBMVVkSXdRWU1CYUFGS0ZaT09pdXpHclhacnczSE1LcCtvd2xiUkNoTUE4R0ExVWRFd0VCL3dRRgpNQU1CQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dHQkFFOVluNEdldmFPS21pZENiM09BYnVaTDlHZGpjdFV1CmxrYzBYRHlMa0tUY3pKcDI1UExNWTNlYjNpM3RUaElPV1pYUFFob090ZFJYUVJFTTFkWmI0cHZUV2c4Z2VFRTMKZE81bXJ6OXAwMUJ0VXQ3aTZ6MnpqV3pJaExDM2lKOURVc01peWZXb044ZzBvYmx5VjE5TEFpWmxKcGF3QmJpawo1ZGxBZTJNWDVyQTZtOHNhWCtFNTlCK3RNZ3RBWm9DYytCQ3NnQ1loalArenpOSVZTa05tdlNRVFJXTmlJUWhHCnV5aDlydUM3dVVKZGxldy92QmFlL0lrQ2E4MlVIMmUxZlpCbFRTN1hHSUhtRjV3RnhrZ2ZDRXh1VDg0NXJROU0KT1B3dzgrb2JRODVKUkR3OU02bTY2aXU0eTJKTTZWWU5rNEdOdENrQ29qckg5bTZnSHpVb2VNODBjRGdpTmpBTQpwWmNBcDFkTWhEZURzczIyb25DblJ4RG1ueExvaFlmVWgrZGR2bEJ3RWg1Z2taYzNzUUVDeE94T3VycU9BcnM1Cno4SEF1VXpUSk0zZlNCRVI3RVRCVUdwalRTWEFoekhOQm5QSnIxemwybzEvUjNXdkxydVg5b2NwczF3WVltN2QKL25YSDB2bmxLd0E0K3RkdWU0NWl2akVpZm9NaWNVanVRUT09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' | base64 -d > "$RUNNER_TEMP/hyperget-recipient.pem"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$apk" -out "$RUNNER_TEMP/hyperget-release-delivery/HyperGet-Android-Release.apk.cms" "$RUNNER_TEMP/hyperget-recipient.pem"
+          sha256sum "$apk" | cut -d' ' -f1 > "$RUNNER_TEMP/hyperget-release-delivery/apk.sha256"
+      - name: Upload encrypted signed candidate only
+        if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperget-signed-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/hyperget-release-delivery/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve test evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperget-android-test-evidence-${{ github.sha }}
+          path: |
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/reports/tests/testDebugUnitTest/
+            ${{ runner.temp }}/hyperget-layout-evidence/
+          if-no-files-found: warn

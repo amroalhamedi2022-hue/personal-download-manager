@@ -194,26 +194,13 @@ private fun RenderResumeSupport(
             visible = canEditDownload && fileInfo != null,
         ) {
             fileInfo?.let { fileInfo ->
-                if (fileInfo.resumeSupport) {
-                    val iconModifier = Modifier
-                        .padding(horizontal = 2.dp)
-                        .size(10.dp)
-                    if (fileInfo.resumeSupport) {
-                        MyIcon(
-                            icon = MyIcons.check,
-                            contentDescription = null,
-                            modifier = iconModifier,
-                            tint = myColors.success
-                        )
-                    } else {
-                        MyIcon(
-                            icon = MyIcons.clear,
-                            contentDescription = null,
-                            modifier = iconModifier,
-                            tint = myColors.error,
-                        )
-                    }
-                }
+                val iconModifier = Modifier.padding(horizontal = 2.dp).size(10.dp)
+                MyIcon(
+                    icon = if (fileInfo.resumeSupport) MyIcons.check else MyIcons.clear,
+                    contentDescription = null,
+                    modifier = iconModifier,
+                    tint = if (fileInfo.resumeSupport) myColors.success else myColors.error,
+                )
             }
         }
         Box(lineModifier)

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -50,17 +51,18 @@ fun DownloadList(
         newSelection(downloadList.map { it.id }, isSelected)
     }
 
-    val isInSelectMode = selectionList.isNotEmpty()
+    val selectedIds = remember(selectionList) { selectionList.toHashSet() }
+    val isInSelectMode = selectedIds.isNotEmpty()
     BackHandler(
         isInSelectMode
     ) {
         changeAllSelection(false)
     }
-    val dividerColor = myColors.onBackground / 0.5f
-    Box {
+    val dividerColor = myColors.onBackground / 0.12f
+    Box(modifier = modifier) {
         LazyColumn(
             state = lazyListState,
-            modifier = modifier,
+            modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding
         ) {
             itemsIndexed(
@@ -75,20 +77,20 @@ fun DownloadList(
                         downloadItem = item,
                         errorReason = downloadErrorReasons[item.id],
                         checked = if (isInSelectMode) {
-                            item.id in selectionList
+                            item.id in selectedIds
                         } else {
                             null
                         },
                         onClick = {
                             if (isInSelectMode) {
-                                val wasInSelections = item.id in selectionList
+                                val wasInSelections = item.id in selectedIds
                                 onItemSelectionChange(item.id, !wasInSelections)
                             } else {
                                 onItemClicked(item)
                             }
                         },
                         onLongClick = {
-                            val wasInSelections = item.id in selectionList
+                            val wasInSelections = item.id in selectedIds
                             onItemSelectionChange(item.id, !wasInSelections)
                         },
                         fileIconProvider = fileIconProvider,

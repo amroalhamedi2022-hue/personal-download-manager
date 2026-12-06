@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import androidx.compose.runtime.*
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -84,7 +85,7 @@ class ABDMServiceNotificationManager(
             IntentFilter().apply {
                 this.addAction(AndroidConstants.Intents.NOTIFICATION_DELETED)
             },
-            ContextCompat.RECEIVER_EXPORTED,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
 
@@ -152,7 +153,8 @@ class ABDMServiceNotificationManager(
                             delay(1.seconds)
                             runCatching {
                                 notificationManagerCompat.notify(
-                                    getNotificationIdForDownloadItem(event.downloadItem.id),
+                                    getNotificationTagForDownloadItem(event.downloadItem.id),
+                                    0,
                                     createFinishedDownloadItemNotification(event.downloadItem)
                                 )
                             }.onFailure {
@@ -170,12 +172,16 @@ class ABDMServiceNotificationManager(
         notificationUpdateJob = null
     }
 
-    private fun getNotificationIdForDownloadItem(downloadId: Long): Int {
-        return AndroidConstants.SERVICE_NOTIFICATION_ID + 1 + downloadId.hashCode()
+    private fun getNotificationTagForDownloadItem(downloadId: Long): String = "download:$downloadId"
+
+    // PendingIntent equality ignores extras. Use the full Long ID as intent data.
+    private fun Intent.forDownload(downloadId: Long): Intent = apply {
+        data = Uri.parse("hyperget-internal://download/$downloadId")
+        setPackage(context.packageName)
     }
 
     private fun dismissDownloadNotification(downloadId: Long) {
-        notificationManagerCompat.cancel(getNotificationIdForDownloadItem(downloadId))
+        notificationManagerCompat.cancel(getNotificationTagForDownloadItem(downloadId), 0)
     }
 
 
@@ -208,6 +214,8 @@ class ABDMServiceNotificationManager(
             .setContentTitle(serviceIsRunningText)
             .setContentText(statusString)
             .setSmallIcon(R.drawable.ic_monochrome)
+            .setColor(0xFF377DDE.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             // group
 //            .setGroupSummary(true)
 //            .setGroup(DOWNLOAD_GROUP_NAME)
@@ -221,7 +229,7 @@ class ABDMServiceNotificationManager(
                 PendingIntent.getBroadcast(
                     context,
                     AndroidConstants.SERVICE_NOTIFICATION_ID,
-                    Intent(AndroidConstants.Intents.NOTIFICATION_DELETED),
+                    Intent(AndroidConstants.Intents.NOTIFICATION_DELETED).setPackage(context.packageName),
                     flagOfPendingIntent,
                 )
             )
@@ -231,7 +239,7 @@ class ABDMServiceNotificationManager(
                 0, exit, PendingIntent.getBroadcast(
                     context,
                     AndroidConstants.SERVICE_NOTIFICATION_ID,
-                    Intent(AndroidConstants.Intents.EXIT_ACTION),
+                    Intent(AndroidConstants.Intents.EXIT_ACTION).setPackage(context.packageName),
                     flagOfPendingIntent,
                 )
             )
@@ -239,7 +247,7 @@ class ABDMServiceNotificationManager(
                 0, stopAll, PendingIntent.getBroadcast(
                     context,
                     AndroidConstants.SERVICE_NOTIFICATION_ID,
-                    Intent(AndroidConstants.Intents.STOP_ALL_ACTION),
+                    Intent(AndroidConstants.Intents.STOP_ALL_ACTION).setPackage(context.packageName),
                     flagOfPendingIntent,
                 )
             )
@@ -254,7 +262,8 @@ class ABDMServiceNotificationManager(
         val title = downloadItemState.name
 
         val speedUnit = sizeAndSpeedUnitProvider.speedUnit.value
-        val percent = downloadItemState.percent?.let { "$it%" }
+        val progressPercent = downloadItemState.percent?.coerceIn(0, 100)
+        val percent = progressPercent?.let { "$it%" }
         val eta = downloadItemState.remainingTime?.let {
             convertTimeRemainingToHumanReadable(it, TimeNames.ShortNames)
         }
@@ -269,7 +278,7 @@ class ABDMServiceNotificationManager(
             AndroidConstants.SERVICE_NOTIFICATION_ID,
             SingleDownloadPageActivity.createIntent(
                 context, downloadItemState.id, true
-            ),
+            ).forDownload(downloadItemState.id),
             flagOfPendingIntent
         )
         val status = downloadItemState.status
@@ -278,9 +287,11 @@ class ABDMServiceNotificationManager(
             .setContentTitle(title)
             .setContentText(statusString)
             .setSubText(percent)
-            .setProgress(100, downloadItemState.percent ?: 0, downloadItemState.percent == null)
+            .setProgress(100, progressPercent ?: 0, progressPercent == null)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setSmallIcon(R.drawable.ic_monochrome)
+            .setColor(0xFF377DDE.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
 //            .setGroup(DOWNLOAD_GROUP_NAME)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -295,7 +306,7 @@ class ABDMServiceNotificationManager(
                         PendingIntent.getBroadcast(
                             context,
                             AndroidConstants.SERVICE_NOTIFICATION_ID,
-                            Intent(AndroidConstants.Intents.STOP_ACTION).apply {
+                            Intent(AndroidConstants.Intents.STOP_ACTION).forDownload(downloadItemState.id).apply {
                                 putExtra(
                                     AndroidConstants.Intents.TOGGLE_DOWNLOAD_ACTION_DOWNLOAD_ID,
                                     downloadItemState.id
@@ -311,7 +322,7 @@ class ABDMServiceNotificationManager(
                         PendingIntent.getBroadcast(
                             context,
                             AndroidConstants.SERVICE_NOTIFICATION_ID,
-                            Intent(AndroidConstants.Intents.RESUME_ACTION).apply {
+                            Intent(AndroidConstants.Intents.RESUME_ACTION).forDownload(downloadItemState.id).apply {
                                 putExtra(
                                     AndroidConstants.Intents.TOGGLE_DOWNLOAD_ACTION_DOWNLOAD_ID,
                                     downloadItemState.id
@@ -339,7 +350,7 @@ class ABDMServiceNotificationManager(
             AndroidConstants.SERVICE_NOTIFICATION_ID,
             SingleDownloadPageActivity.createIntent(
                 context, downloadItemState.id, true
-            ),
+            ).forDownload(downloadItemState.id),
             flagOfPendingIntent
         )
         return NotificationCompat
@@ -348,6 +359,8 @@ class ABDMServiceNotificationManager(
             .setContentText(statusString)
             .setCategory(Notification.CATEGORY_EVENT)
             .setSmallIcon(R.drawable.ic_monochrome)
+            .setColor(0xFF377DDE.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(false)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
@@ -435,7 +448,8 @@ class ABDMServiceNotificationManager(
             @SuppressLint("MissingPermission")
             runCatching {
                 notificationManagerCompat.notify(
-                    getNotificationIdForDownloadItem(iDownloadItemState.id),
+                    getNotificationTagForDownloadItem(iDownloadItemState.id),
+                    0,
                     createDownloadItemNotification(iDownloadItemState)
                 )
             }.onFailure {

@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Drive the real installed Android app through onboarding and capture real UI evidence.
+Only run on a disposable CI emulator; no user data, no debug APK delivery.
+"""
+import argparse
+import hashlib
+import http.server
+import json
+import threading
+import pathlib
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+p = argparse.ArgumentParser()
+p.add_argument("--package", required=True)
+p.add_argument("--output", type=pathlib.Path, required=True)
+args = p.parse_args()
+args.output.mkdir(parents=True, exist_ok=True)
+
+def adb(*cmd, timeout=45):
+    return subprocess.check_output(["adb", *cmd], timeout=timeout)
+
+def tree():
+    adb("shell", "uiautomator", "dump", "/sdcard/hyperget-ui.xml")
+    return ET.fromstring(adb("shell", "cat", "/sdcard/hyperget-ui.xml"))
+
+def nodes(root, text):
+    return [n for n in root.iter("node")
+            if n.attrib.get("package") == args.package
+            and text in (n.attrib.get("text"), n.attrib.get("content-desc"))
+            and n.attrib.get("enabled") != "false"]
+
+def tap(node):
+    vals = list(map(int, re.findall(r"\d+", node.attrib["bounds"])))
+    if len(vals) != 4 or vals[2] <= vals[0] or vals[3] <= vals[1]:
+        raise RuntimeError("Invalid UI bounds")
+    adb("shell", "input", "tap", str((vals[0]+vals[2])//2), str((vals[1]+vals[3])//2))
+    time.sleep(1.2)
+
+def wait_for(label, timeout=60):
+    deadline = time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        try:
+            matches = nodes(tree(), label)
+            if matches:
+                return matches[0]
+        except (subprocess.SubprocessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise RuntimeError(f"UI element not found: {label}")
+
+def capture(name):
+    data = adb("exec-out", "screencap", "-p")
+    assert data.startswith(b"\x89PNG\r\n\x1a\n"), "Not a PNG screenshot"
+    (args.output / (name+".png")).write_bytes(data)
+
+def layout(width, height, density):
+    adb("shell", "wm", "density", str(density))
+    adb("shell", "wm", "size", f"{width}x{height}")
+    time.sleep(3)
+    adb("shell", "pidof", args.package)
+    data = adb("exec-out", "screencap", "-p")
+    w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if (w,h)!=(width,height):
+        raise RuntimeError(f"Unexpected capture size: {w}x{h}; expected {width}x{height}")
+
+
+def real_transfer():
+    # Deterministic, bounded loopback-only fixture. Range support and throttling
+    # keep the original downloader active long enough to capture both screens.
+    name = "hyperget-visual-fixture.bin"
+    payload = bytes(range(256)) * (32 * 1024 * 1024 // 256)
+    expected = hashlib.sha256(payload).hexdigest()
+    received = []
+    throttle = threading.Lock()
+    class Fixture(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.serve(False)
+        def do_GET(self):
+            self.serve(True)
+        def serve(self, body):
+            if self.path != "/" + name:
+                self.send_error(404)
+                return
+            start, end = 0, len(payload)-1
+            raw = self.headers.get("Range")
+            if raw:
+                m = re.fullmatch(r"bytes=(\d+)-(\d*)", raw)
+                if not m:
+                    self.send_error(416)
+                    return
+                start = int(m.group(1))
+                end = min(end, int(m.group(2))) if m.group(2) else end
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{len(payload)}")
+                    self.end_headers()
+                    return
+            self.send_response(206 if raw else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", '"hyperget-visual-v1"')
+            self.send_header("Content-Length", str(end-start+1))
+            if raw:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+            self.end_headers()
+            if body:
+                received.append([start,end])
+                try:
+                    for i in range(start,end+1,16384):
+                        with throttle:
+                            self.wfile.write(payload[i:min(end+1,i+16384)])
+                            time.sleep(0.032)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 8788), Fixture)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        layout(1000,1600,200)
+        adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
+        tap(wait_for("Download"))
+        wait_for("Pause", 90)
+        capture("06-active-download-dialog")
+        adb("shell","input","keyevent","4")
+        time.sleep(2)
+        adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
+        wait_for(name, 60)
+        capture("07-active-home")
+        # Proof of active state, not just the presence of a filename.
+        root = tree()
+        observed = [n.attrib.get("text","") for n in root.iter("node") if n.attrib.get("package")==args.package]
+        (args.output/"active-home-ui.xml").write_text(ET.tostring(root, encoding="unicode"),encoding="utf-8")
+        percentages = [int(t[:-1]) for t in observed if re.fullmatch(r"\d+%",t)]
+        if not received or not any(0 < n < 100 for n in percentages):
+            raise RuntimeError("Active home not proven by a partial percentage and a real HTTP body request")
+        deadline = time.monotonic()+260
+        actual = None
+        while time.monotonic()<deadline:
+            paths = adb("shell","find","/sdcard/Download","-name",name,"-type","f").decode().splitlines()
+            for path in paths:
+                if not path.startswith("/sdcard/Download/") or not path.endswith("/"+name):
+                    continue
+                try:
+                    line=adb("shell","sha256sum",path).decode().split()[0]
+                    if line==expected:
+                        actual=line
+                        break
+                except (subprocess.SubprocessError, IndexError):
+                    pass
+            if actual:
+                break
+            time.sleep(3)
+        if actual != expected:
+            raise RuntimeError("Downloaded fixture SHA-256 did not match")
+        capture("08-completed-transfer")
+        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed},indent=2))
+        print("PASS: real HTTP fixture, download dialog and home captures, SHA-256 verified")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+try:
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    # Same 5:8 aspect and simulated 800x1280 dp as the target tablet.
+    # Avoid the prior emulator's 1920-pixel maximum surface dimension.
+    layout(1000, 1600, 200)
+    capture("01-tablet-welcome")
+    for step in range(10):
+        root = tree()
+        if nodes(root, "Menu") and nodes(root, "List is empty!"):
+            break
+        for label in ("Let's Go", "Next", "Skip"):
+            matches = nodes(root, label)
+            if matches:
+                tap(matches[0])
+                break
+        else:
+            raise RuntimeError("Unrecognized onboarding screen; permissions must be granted by CI")
+    else:
+        raise RuntimeError("Onboarding did not reach home")
+    wait_for("List is empty!")
+    capture("02-tablet-portrait-home")
+    tap(wait_for("Menu"))
+    wait_for("Settings")
+    capture("03-tablet-portrait-drawer")
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
+    wait_for("List is empty!")
+    layout(1600, 1000, 200)
+    wait_for("List is empty!")
+    capture("04-tablet-landscape-home")
+    layout(720, 1600, 320)
+    wait_for("List is empty!")
+    capture("05-phone-portrait-home")
+    print("PASS: real onboarding, empty home, drawer contents, and three exact simulated layouts")
+    real_transfer()
+except Exception:
+    capture("failure-current-screen")
+    try:
+        (args.output / "failure-ui.xml").write_bytes(adb("shell", "cat", "/sdcard/hyperget-ui.xml"))
+    except Exception:
+        pass
+    raise
+finally:
+    adb("shell", "wm", "size", "reset")
+    adb("shell", "wm", "density", "reset")

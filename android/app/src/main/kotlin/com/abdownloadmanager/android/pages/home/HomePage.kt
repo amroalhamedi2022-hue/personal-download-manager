@@ -1,5 +1,18 @@
 package com.abdownloadmanager.android.pages.home
 
+import com.abdownloadmanager.android.ui.LiquidProgressClock
+import ir.amirab.downloader.downloaditem.DownloadJobStatus
+import ir.amirab.downloader.monitor.statusOrFinished
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -167,10 +180,16 @@ fun HomePage(component: HomeComponent) {
         }
     }
     val isOverlayVisible by component.isOverlayVisible.collectAsState()
+    val drawerOpen by component.isMainMenuShowing.collectAsState()
     Box(
         Modifier.fillMaxSize()
     ) {
         PageUi(
+            // Blur only the content behind the modal drawer on API 31+.
+            // No per-row or continuous scroll blur; older Android uses the scrim.
+            modifier = if (drawerOpen && android.os.Build.VERSION.SDK_INT >= 31)
+                Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+            else Modifier,
             header = {
                 val headerAlpha = rememberHeaderAlpha(
                     lazyListState,
@@ -182,21 +201,21 @@ fun HomePage(component: HomeComponent) {
                     modifier = Modifier
                         .background(
                             myColors.background.copy(
-                                alpha = headerAlpha
+                                alpha = (0.94f - headerAlpha * 0.10f).coerceIn(0.84f, 0.94f)
                             )
                         )
                         .statusBarsPadding()
                         .padding(horizontal = mySpacings.largeSpace),
                     leadingIcon = {
                         MyIcon(
-                            MyIcons.appIcon,
-                            null,
-                            Modifier.size(mySpacings.iconSize),
+                            MyIcons.menu,
+                            myStringResource(Res.string.menu),
+                            Modifier.clickable { component.setIsMainMenuShowing(!drawerOpen) }.padding(12.dp).size(mySpacings.iconSize),
                         )
                     },
                     headerTitle = {
                         PageTitle(
-                            myStringResource(Res.string.app_title)
+                            "HyperGet"
                         )
                     }
                 )
@@ -218,6 +237,7 @@ fun HomePage(component: HomeComponent) {
                         .background(myColors.background),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    LiquidProgressClock(downloadList.any { it.statusOrFinished() == DownloadJobStatus.Downloading }) {
                     DownloadList(
                         downloadList = downloadList,
                         selectionList = selectionList,
@@ -233,13 +253,16 @@ fun HomePage(component: HomeComponent) {
                         },
                         lazyListState = lazyListState,
                         modifier = Modifier
+                            .widthIn(max = 920.dp)
+                            .fillMaxWidth()
                             .weight(1f),
                         contentPadding = params.paddingValues,
                         downloadErrorReasons = component.failedDownloads.collectAsState().value,
                     )
+                    }
                 }
                 AnimatedVisibility(
-                    isOverlayVisible,
+                    isOverlayVisible && !drawerOpen,
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
@@ -268,6 +291,35 @@ fun HomePage(component: HomeComponent) {
                                 )
                             )
                         )
+                )
+            }
+        }
+        // The drawer scrim must cover the header and footer too, preventing
+        // accidental download actions behind the open navigation panel.
+        AnimatedVisibility(visible = drawerOpen, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                .silentClickable { component.setIsMainMenuShowing(false) })
+        }
+        AnimatedVisibility(
+            visible = drawerOpen,
+            modifier = Modifier.align(Alignment.CenterStart),
+            enter = slideInHorizontally(tween(220)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeIn(),
+            exit = slideOutHorizontally(tween(180)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeOut(),
+        ) {
+            Column(
+                Modifier.fillMaxWidth(0.78f).widthIn(max = 288.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(myColors.surface)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(12.dp)
+            ) {
+                PageTitle("HyperGet")
+                RenderMenuInSinglePage(
+                    menu = component.mainMenu,
+                    onDismissRequest = { component.setIsMainMenuShowing(false) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -341,7 +393,7 @@ fun Footer(
                 val exit = slideOutVertically(tween()) { it } + fadeOut(tween())
                 enter togetherWith exit
             },
-            modifier = Modifier
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
         ) { hasSelection ->
             val commonModifier = Modifier
                 .navigationBarsPadding()

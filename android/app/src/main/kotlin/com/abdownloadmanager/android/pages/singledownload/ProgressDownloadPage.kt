@@ -1,5 +1,7 @@
 package com.abdownloadmanager.android.pages.singledownload
 
+import com.abdownloadmanager.android.ui.ActiveLiquidProgress
+import com.abdownloadmanager.android.ui.LiquidProgressClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
@@ -223,10 +225,16 @@ private fun RenderProgressBar(itemState: IDownloadItemState) {
             else -> itemState.percent
         }
     }?.let {
-        it / 100f
+        (it / 100f).coerceIn(0f, 1f)
     }
 
     val status = itemState.statusOrFinished()
+    if (status == DownloadJobStatus.Downloading) {
+        LiquidProgressClock(true) {
+            ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(18.dp), compact = false)
+        }
+        return
+    }
     val background = when (status) {
         is DownloadJobStatus.Finished -> myColors.successGradient
         is DownloadJobStatus.Canceled -> if (ExceptionUtils.isNormalCancellation(status.e)) {
