@@ -6,6 +6,9 @@ import ir.amirab.downloader.connection.response.HttpResponseInfo
 import ir.amirab.downloader.connection.response.expectSuccess
 import ir.amirab.downloader.destination.DestWriter
 import ir.amirab.downloader.downloaditem.http.IHttpDownloadCredentials
+import ir.amirab.downloader.downloaditem.http.HttpDownloadItem
+import ir.amirab.downloader.downloaditem.http.isHttpPartResponseAligned
+import ir.amirab.downloader.downloaditem.http.validateRemoteFileIdentity
 import ir.amirab.downloader.exception.ServerPartIsNotTheSameAsWeExpectException
 import ir.amirab.downloader.utils.speedlimiter.SpeedLimiter
 import ir.amirab.downloader.utils.hostlimits.HostLimitRegistry
@@ -122,6 +125,25 @@ class HttpPartDownloader(
                 null
             } else {
                 it
+            }
+        }
+        // A same-length response can still be for the wrong offset. Check
+        // before the writer receives any bytes, regardless of length equality.
+        if (strictMode && !isHttpPartResponseAligned(partCopy.current,
+                conn.responseInfo.statusCode, conn.responseInfo.contentRange?.range, contentLength)) {
+            conn.close()
+            throw ServerPartIsNotTheSameAsWeExpectException(
+                start = partCopy.current, end = partCopy.to,
+                expectedLength = partCopy.remainingLength, actualLength = contentLength)
+        }
+        val item = credentials as? HttpDownloadItem
+        if (strictMode && item?.requireStrongETagOnResume == true) {
+            try {
+                validateRemoteFileIdentity(item.contentLength, item.serverETag,
+                    conn.responseInfo.totalLength, conn.responseInfo.etag, requireStrongETag = true)
+            } catch (failure: Exception) {
+                conn.close()
+                throw failure
             }
         }
         if (contentLength != partCopy.remainingLength) {
