@@ -70,7 +70,9 @@ jobs:
           "$manager" --sdk_root="$sdk_root" "platforms;$platform"
           test -s "$sdk_root/platforms/$platform/android.jar"
       - name: Check Android portrait and visual source contracts
-        run: python3 scripts/source-tests/test_hyperget_android_portrait_visual.py
+        run: |
+          python3 -m py_compile scripts/Run-AndroidPortraitVisualE2E.py
+          python3 scripts/source-tests/test_hyperget_android_portrait_visual.py
       - name: Compile Android and run unit tests
         shell: bash
         run: |
