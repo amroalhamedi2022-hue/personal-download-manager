@@ -349,7 +349,7 @@ private fun RenderPartInfo(
         Column(
             Modifier.weight(1f)
         ) {
-            Box(
+            Column(
                 Modifier.weight(1f)
             ) {
                 val (onlyActiveParts, setOnlyActiveParts) = rememberSaveable {
@@ -375,8 +375,22 @@ private fun RenderPartInfo(
                         .withIndex()
                         .toList()
                 }
+                if (itemState.parts.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPadding, vertical = 8.dp)
+                            .clickable { setOnlyActiveParts(!onlyActiveParts) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(myStringResource(Res.string.hyperget_only_active_parts))
+                        Spacer(Modifier.width(4.dp))
+                        CheckBox(onlyActiveParts, { setOnlyActiveParts(it) })
+                    }
+                }
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier.weight(1f).fillMaxWidth(),
                     state = rememberLazyListState()
                 ) {
                     items(listToShow, key = { it.value.id }) { item ->
@@ -394,19 +408,7 @@ private fun RenderPartInfo(
                         }
                     }
                 }
-                if (itemState.parts.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(bottom = 8.dp, end = 8.dp)
-                            .clickable { setOnlyActiveParts(!onlyActiveParts) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(myStringResource(Res.string.hyperget_only_active_parts))
-                        Spacer(Modifier.width(4.dp))
-                        CheckBox(onlyActiveParts, { setOnlyActiveParts(it) })
-                    }
-                }
+
             }
         }
     }
