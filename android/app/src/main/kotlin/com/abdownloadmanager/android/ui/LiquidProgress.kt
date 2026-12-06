@@ -25,7 +25,6 @@ import com.abdownloadmanager.shared.util.ui.icon.MyIcons
 import com.abdownloadmanager.shared.util.ui.widget.MyIcon
 import kotlin.math.PI
 import kotlin.math.sin
-import androidx.compose.ui.graphics.lerp
 
 // Port of the Windows renderer at 97556dd; share a single draw-phase clock per screen.
 private val LocalLiquidAnimationPhase = compositionLocalOf<State<Float>> { mutableStateOf(0f) }
@@ -85,7 +84,7 @@ internal fun LiquidProgressTrack(
         animationSpec = tween(700, easing = LinearEasing),
     )
     val sharedPhase = LocalLiquidAnimationPhase.current
-    val trackShape = if (compact) RoundedCornerShape(4.dp) else CircleShape
+    val trackShape = CircleShape
     // The approved light window retains its existing pale glass channel.
     // Home passes theme.surface so the unfilled portion is navy on dark mode,
     // rather than a white rectangle sitting alongside the blue liquid.
@@ -109,7 +108,7 @@ internal fun LiquidProgressTrack(
                 )
                 val glassTop = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.48f),
+                        Color.White.copy(alpha = if (active) 0.48f else 0.25f),
                         Color.White.copy(alpha = 0.11f),
                         Color.Transparent,
                     ),
@@ -138,7 +137,7 @@ internal fun LiquidProgressTrack(
                     val fillWidth = size.width * fraction
                     if (fillWidth <= 0f) return@onDrawBehind
 
-                    val radius = (if (compact) 4.dp.toPx() else size.height / 2f)
+                    val radius = (size.height / 2f)
                         .coerceAtMost(fillWidth / 2f)
                     val startX = if (progress == null) {
                         (size.width - fillWidth) * phase.coerceIn(0f, 1f)
@@ -173,7 +172,7 @@ internal fun LiquidProgressTrack(
                             surfaceWave.lineTo(x, y)
                         }
                         surfaceWave.close()
-                        drawPath(surfaceWave, color = Color.White.copy(alpha = 0.20f))
+                        drawPath(surfaceWave, color = Color.White.copy(alpha = if (active) 0.20f else 0.12f))
 
                         secondaryWave.reset()
                         secondaryWave.moveTo(startX, 0f)
@@ -185,7 +184,7 @@ internal fun LiquidProgressTrack(
                             secondaryWave.lineTo(x, y)
                         }
                         secondaryWave.close()
-                        drawPath(secondaryWave, color = Color(0xFFB3FFFF).copy(alpha = 0.15f))
+                        drawPath(secondaryWave, color = Color(0xFFB3FFFF).copy(alpha = if (active) 0.15f else 0.08f))
 
                         // Keep completed/paused parts still and uncluttered. Bubble
                         // density follows the actual filled width, so a narrow part
@@ -202,7 +201,7 @@ internal fun LiquidProgressTrack(
                                     index * 0.618034f + 0.13f +
                                         sin(phase.toDouble() * PI * 2.0 + index).toFloat() * 0.018f
                                 ) % 1f
-                                val lift = (index * 0.371f + phase * (0.58f + index % 3 * 0.13f)) % 1f
+                                val lift = 0.5f + 0.32f * sin((phase * 2.0 * PI + index * 2.1)).toFloat()
                                 val bubbleRadius = size.height * (0.13f + (index % 3) * 0.026f)
                                 val center = Offset(
                                     x = startX + fillWidth * (0.08f + drift * 0.84f),
