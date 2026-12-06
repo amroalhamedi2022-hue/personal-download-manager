@@ -60,6 +60,8 @@ jobs:
           fi
           "$manager" --sdk_root="$sdk_root" "platforms;$platform"
           test -s "$sdk_root/platforms/$platform/android.jar"
+      - name: Check Android portrait and visual source contracts
+        run: python3 scripts/source-tests/test_hyperget_android_portrait_visual.py
       - name: Compile Android and run unit tests
         shell: bash
         run: |
@@ -80,7 +82,7 @@ jobs:
           print('BrowserRequestCacheTest:',suite.attrib)
           PY
           find android/app/build/outputs/apk/debug -name '*.apk' -type f -print -quit | grep -q '\.apk$'
-      - name: Verify and encrypt exact test APK for private delivery
+      - name: Verify internal APK only (never deliver debug)
         shell: bash
         run: |
           set -euo pipefail
@@ -88,22 +90,12 @@ jobs:
           [[ ${#apks[@]} == 1 ]]
           apk="${apks[0]}"
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/apksigner" verify --verbose "$apk"
           package=$("$tools/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
           [[ "$package" =~ ^[a-zA-Z0-9_.]+\.debug$ ]]
           printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
           printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
-          mkdir -p "$RUNNER_TEMP/hyperget-delivery"
-          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVOVENDQXAyZ0F3SUJBZ0lVWGhIM001VUgzRWJGOVg3Q1pmQjZBRXBzbUVnd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0tqRW9NQ1lHQTFVRUF3d2ZTSGx3WlhKSFpYUWdjMmx1WjJ4bExXSjFhV3hrSUhSeVlXNXpjRzl5ZERBZQpGdzB5TmpFeU1EVXhNekV5TXpWYUZ3MHlOakV5TWpBeE16RXlNelZhTUNveEtEQW1CZ05WQkFNTUgwaDVjR1Z5ClIyVjBJSE5wYm1kc1pTMWlkV2xzWkNCMGNtRnVjM0J2Y25Rd2dnR2lNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUIKandBd2dnR0tBb0lCZ1FDd3dsT3JLN2l5aDRmY3JwTE03bHpzREJTa1h6aFJqQzFhZE1KRkJaSXlxUkFGVDNwQQpjTmRqTUp4a1FLSGtrcmxNb2Y3aFBSU3A5NkRHeGF0NlIxK0k1dTBzNkFSc2xUd0EzcWk1ZTE4MXZCZGFnTXpzCkIvMjhCaVZ5NmlaQ2dOcmNhSXpSMkNoZEROSGpxanloNlRmNkJSRDFpLzRGUTdwT0hRb1ZuWnl5MDgyKzkyblEKeVpFWFpmTnNIYzZmV25yVkdueU5PWFdJdC9zQTdKVCtEb1JaYjY0a3IxTE9VYURodUpSLy9oVWdldXZEcmR4VApWSjVwZi9US3VUOEJJM0ZkdjNKUkdRdy9wZ0FpeFRmVVY0ckpBakNUM2tQWHhsSGlGNTNXVzZSdWhSb3duWkxpCklpbXhTa3dNYUpIaGYyNVVHVlEvMEZPc0R2Sks0L0RrRUhINlg3NnlMcW0yTlVrMkR2VWZzMWdraVlhWmNsK1cKTmR5eDZ0dGU5dmE3cjQzTW83a1h3TktSU3hzV3hIMXpaODBFRW1uNXVXY1FiWDNvL2FzSWd5aEdrOEpWZDE1UQpQdnA0SWVWUXFzNmZZbTk5bUkxd0lUU1VqYkZSS1VDdUpQQTlhMlUwRFVLdzFITFJUZ3Era2VVZm5uUmhSWktmCjE5QnVCeml1RERBbkxVMENBd0VBQWFOVE1GRXdIUVlEVlIwT0JCWUVGS0ZaT09pdXpHclhacnczSE1LcCtvd2wKYlJDaE1COEdBMVVkSXdRWU1CYUFGS0ZaT09pdXpHclhacnczSE1LcCtvd2xiUkNoTUE4R0ExVWRFd0VCL3dRRgpNQU1CQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dHQkFFOVluNEdldmFPS21pZENiM09BYnVaTDlHZGpjdFV1CmxrYzBYRHlMa0tUY3pKcDI1UExNWTNlYjNpM3RUaElPV1pYUFFob090ZFJYUVJFTTFkWmI0cHZUV2c4Z2VFRTMKZE81bXJ6OXAwMUJ0VXQ3aTZ6MnpqV3pJaExDM2lKOURVc01peWZXb044ZzBvYmx5VjE5TEFpWmxKcGF3QmJpawo1ZGxBZTJNWDVyQTZtOHNhWCtFNTlCK3RNZ3RBWm9DYytCQ3NnQ1loalArenpOSVZTa05tdlNRVFJXTmlJUWhHCnV5aDlydUM3dVVKZGxldy92QmFlL0lrQ2E4MlVIMmUxZlpCbFRTN1hHSUhtRjV3RnhrZ2ZDRXh1VDg0NXJROU0KT1B3dzgrb2JRODVKUkR3OU02bTY2aXU0eTJKTTZWWU5rNEdOdENrQ29qckg5bTZnSHpVb2VNODBjRGdpTmpBTQpwWmNBcDFkTWhEZURzczIyb25DblJ4RG1ueExvaFlmVWgrZGR2bEJ3RWg1Z2taYzNzUUVDeE94T3VycU9BcnM1Cno4SEF1VXpUSk0zZlNCRVI3RVRCVUdwalRTWEFoekhOQm5QSnIxemwybzEvUjNXdkxydVg5b2NwczF3WVltN2QKL25YSDB2bmxLd0E0K3RkdWU0NWl2akVpZm9NaWNVanVRUT09Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K' | base64 -d > "$RUNNER_TEMP/hyperget-recipient.pem"
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$apk" -out "$RUNNER_TEMP/hyperget-delivery/HyperGet-Android-Debug.apk.cms" "$RUNNER_TEMP/hyperget-recipient.pem"
-          sha256sum "$apk" | cut -d' ' -f1 > "$RUNNER_TEMP/hyperget-delivery/apk.sha256"
-      - name: Upload encrypted delivery package only
-        uses: actions/upload-artifact@v4
-        with:
-          name: hyperget-android-encrypted-delivery-${{ github.sha }}
-          path: ${{ runner.temp }}/hyperget-delivery/
-          if-no-files-found: error
-          retention-days: 1
+          sha256sum "$apk"
       - name: Smoke test the exact APK on an Android 13 emulator
         shell: bash
         timeout-minutes: 17
@@ -171,7 +163,23 @@ jobs:
           adb shell pidof "$pkg"
           adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-crash.txt"
           if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-crash.txt"; then cat "$RUNNER_TEMP/hyperget-crash.txt"; exit 1; fi
-          echo 'PASS: Android 13 real install, launch, local WebView HTTP, and restart without app crash.'
+          mkdir -p "$RUNNER_TEMP/hyperget-layout-evidence"
+          adb shell wm density 320
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 0
+          adb shell wm size 1600x2560
+          sleep 3
+          adb shell pidof "$pkg"
+          adb exec-out screencap -p > "$RUNNER_TEMP/hyperget-layout-evidence/tablet-portrait.png"
+          adb shell wm size 2560x1600
+          sleep 3
+          adb shell pidof "$pkg"
+          adb exec-out screencap -p > "$RUNNER_TEMP/hyperget-layout-evidence/tablet-landscape.png"
+          adb shell wm size reset
+          adb shell wm density reset
+          adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
+          if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
+          echo 'PASS: Android 13 install, browser HTTP, restart and simulated tablet size smoke; screenshots require review.'
       - name: Preserve test evidence only
         if: always()
         uses: actions/upload-artifact@v4
@@ -180,4 +188,5 @@ jobs:
           path: |
             android/app/build/test-results/testDebugUnitTest/
             android/app/build/reports/tests/testDebugUnitTest/
+            ${{ runner.temp }}/hyperget-layout-evidence/
           if-no-files-found: warn
