@@ -82,3 +82,13 @@ fun canConfirmHttpResumeLink(
     return supportsRange && canReuseHttpPartialAfterLinkChange(oldUrl, newUrl, oldETag, oldLength) &&
         isStrongHttpETag(checkedETag) && oldETag == checkedETag && oldLength == checkedLength
 }
+
+/** Reject wrong-offset responses even if their byte counts happen to match. */
+fun isHttpPartResponseAligned(requestStart: Long, statusCode: Int,
+                              returnedRange: LongRange?, responseLength: Long?): Boolean {
+    if (requestStart < 0) return false
+    if (statusCode != 206) return statusCode == 200 && requestStart == 0L
+    val range = returnedRange ?: return false
+    if (range.first != requestStart || range.last < range.first || range.last == Long.MAX_VALUE) return false
+    return responseLength == null || responseLength == range.last - range.first + 1
+}
