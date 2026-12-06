@@ -1,6 +1,7 @@
 package com.abdownloadmanager.android.pages.editdownload
 
 import ir.amirab.downloader.downloaditem.http.canConfirmHttpResumeLink
+import ir.amirab.downloader.downloaditem.http.isHttpPartResponseAligned
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,4 +29,11 @@ class HttpResumeLinkPreflightTest {
     @Test fun unknownSize() = assertFalse(check(length = null))
     @Test fun unknownSavedSize() = assertFalse(check(oldLength = -1))
     @Test fun noRangeSupport() = assertFalse(check(range = false))
+    @Test fun alignedPartial() = assertTrue(isHttpPartResponseAligned(4096, 206, 4096L..8191L, 4096))
+    @Test fun wrongOffsetSameLength() = assertFalse(isHttpPartResponseAligned(4096, 206, 8192L..12287L, 4096))
+    @Test fun rangeIgnoredAfterResume() = assertFalse(isHttpPartResponseAligned(4096, 200, null, 4096))
+    @Test fun malformedPartial() = assertFalse(isHttpPartResponseAligned(4096, 206, null, 4096))
+    @Test fun mismatchedRangeLength() = assertFalse(isHttpPartResponseAligned(4096, 206, 4096L..8191L, 2048))
+    @Test fun fullResponseFromZero() = assertTrue(isHttpPartResponseAligned(0, 200, null, 4096))
 }
+
