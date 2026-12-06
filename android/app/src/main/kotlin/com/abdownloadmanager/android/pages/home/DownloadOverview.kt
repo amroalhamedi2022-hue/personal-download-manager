@@ -47,7 +47,7 @@ internal fun DownloadOverviewHeader(items: List<IDownloadItemState>) {
     val size = remember(stats.downloaded, unit) { convertPositiveSizeToHumanReadable(stats.downloaded, unit, true) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OverviewTile(Modifier.weight(1f), MyIcons.resume, stats.active.toString(),
+            OverviewTile(Modifier.weight(1f), MyIcons.download, stats.active.toString(),
                 myStringResource(Res.string.downloading))
             OverviewTile(Modifier.weight(1f), MyIcons.check, stats.completed.toString(),
                 myStringResource(Res.string.finished))
@@ -63,10 +63,10 @@ internal fun DownloadOverviewHeader(items: List<IDownloadItemState>) {
 
 @Composable
 private fun OverviewTile(modifier: Modifier, icon: IconSource, value: String, label: String) {
-    Column(modifier.heightIn(min = 94.dp).hyperGetGlass(18.dp).padding(10.dp),
+    Column(modifier.heightIn(min = 108.dp).hyperGetGlass(22.dp, selected = icon == MyIcons.download).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        MyIcon(icon, null, Modifier.size(20.dp), tint = myColors.primary)
-        Text(value, fontSize = myTextSizes.lg, fontWeight = FontWeight.Bold,
+        MyIcon(icon, null, Modifier.size(30.dp).hyperGetGlass(12.dp).padding(5.dp), tint = myColors.secondary)
+        Text(value, fontSize = myTextSizes.x2l, fontWeight = FontWeight.Bold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(label, color = myColors.onSurface.copy(alpha = .8f), fontSize = myTextSizes.sm,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
