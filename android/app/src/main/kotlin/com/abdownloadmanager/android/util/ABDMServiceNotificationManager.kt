@@ -214,6 +214,8 @@ class ABDMServiceNotificationManager(
             .setContentTitle(serviceIsRunningText)
             .setContentText(statusString)
             .setSmallIcon(R.drawable.ic_monochrome)
+            .setColor(0xFF377DDE.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             // group
 //            .setGroupSummary(true)
 //            .setGroup(DOWNLOAD_GROUP_NAME)
@@ -260,7 +262,8 @@ class ABDMServiceNotificationManager(
         val title = downloadItemState.name
 
         val speedUnit = sizeAndSpeedUnitProvider.speedUnit.value
-        val percent = downloadItemState.percent?.let { "$it%" }
+        val progressPercent = downloadItemState.percent?.coerceIn(0, 100)
+        val percent = progressPercent?.let { "$it%" }
         val eta = downloadItemState.remainingTime?.let {
             convertTimeRemainingToHumanReadable(it, TimeNames.ShortNames)
         }
@@ -284,9 +287,11 @@ class ABDMServiceNotificationManager(
             .setContentTitle(title)
             .setContentText(statusString)
             .setSubText(percent)
-            .setProgress(100, downloadItemState.percent ?: 0, downloadItemState.percent == null)
+            .setProgress(100, progressPercent ?: 0, progressPercent == null)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setSmallIcon(R.drawable.ic_monochrome)
+            .setColor(0xFF377DDE.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
 //            .setGroup(DOWNLOAD_GROUP_NAME)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -354,6 +359,8 @@ class ABDMServiceNotificationManager(
             .setContentText(statusString)
             .setCategory(Notification.CATEGORY_EVENT)
             .setSmallIcon(R.drawable.ic_monochrome)
+            .setColor(0xFF377DDE.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(false)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
