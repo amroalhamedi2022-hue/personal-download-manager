@@ -17,10 +17,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: jetbrains
-          java-version: '25'
+      - name: Fetch pinned previously successful JetBrains JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 \
+            'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' \
+            -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          test -x "$RUNNER_TEMP/hyperget-jbr/bin/java"
+          "$RUNNER_TEMP/hyperget-jbr/bin/java" -version
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
       - name: Install required Android platform
         shell: bash
@@ -93,6 +102,11 @@ jobs:
           assert int(suite.attrib['tests']) == 20, suite.attrib
           assert all(int(suite.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), suite.attrib
           print('HTTP identity and range preflight:', suite.attrib)
+          metadata = list(Path('android/app/build/test-results/testDebugUnitTest').rglob('TEST-*HttpRangeMetadataTest.xml'))
+          assert len(metadata) == 1, metadata
+          result = ET.parse(metadata[0]).getroot()
+          assert int(result.attrib['tests']) == 8 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
+          print('HTTP range metadata:', result.attrib)
           PY
       - name: Verify internal APK only (never deliver debug)
         shell: bash
@@ -226,7 +240,7 @@ jobs:
           python3 scripts/Run-AndroidPortraitVisualE2E.py --package "$pkg" --output "$RUNNER_TEMP/hyperget-layout-evidence"
           adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
           if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
-          echo 'PASS: installed Android 13 home, drawer, three layouts, calm liquid glass, pause/resume, process restart and SHA-256; visual review still required.'
+          echo 'PASS: installed Android 13 home, drawer, three layouts, calm liquid glass, theme switching, drawer swipe, concurrent transfer, pause/resume, process restart and SHA-256; visual review still required.'
       - name: Encrypt tested signed candidate for existing private delivery recipient
         if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
         shell: bash
