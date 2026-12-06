@@ -342,7 +342,7 @@ fun HomePage(component: HomeComponent) {
                 .silentClickable { component.setIsMainMenuShowing(false) })
             Column(
                 Modifier.align(Alignment.CenterStart)
-                    .offset { IntOffset(((fraction - 1f) * drawerPx * sign).roundToInt(), 0) }
+                    .offset { IntOffset(((fraction - 1f) * drawerPx).roundToInt(), 0) }
                     .then(dragModifier)
                     .width(drawerWidth)
                     .fillMaxHeight()
