@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: android-validation-${{ github.ref }}
+  group: android-validation-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   android-validation:
@@ -82,6 +82,18 @@ jobs:
           print('BrowserRequestCacheTest:',suite.attrib)
           PY
           find android/app/build/outputs/apk/debug -name '*.apk' -type f -print -quit | grep -q '\.apk$'
+      - name: Verify HTTP identity and range regression XML
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          paths = list(Path('android/app/build/test-results/testDebugUnitTest').rglob('TEST-*HttpResumeLinkPreflightTest.xml'))
+          assert len(paths) == 1, paths
+          suite = ET.parse(paths[0]).getroot()
+          assert int(suite.attrib['tests']) == 20, suite.attrib
+          assert all(int(suite.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), suite.attrib
+          print('HTTP identity and range preflight:', suite.attrib)
+          PY
       - name: Verify internal APK only (never deliver debug)
         shell: bash
         run: |
@@ -214,7 +226,7 @@ jobs:
           python3 scripts/Run-AndroidPortraitVisualE2E.py --package "$pkg" --output "$RUNNER_TEMP/hyperget-layout-evidence"
           adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
           if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
-          echo 'PASS: installed Android 13 home, drawer, three layouts, pause/resume and SHA-256; visual review still required.'
+          echo 'PASS: installed Android 13 home, drawer, three layouts, pause/resume, process restart and SHA-256; visual review still required.'
       - name: Encrypt tested signed candidate for existing private delivery recipient
         if: steps.release_candidate.outputs.SIGNED_CANDIDATE == 'true'
         shell: bash
