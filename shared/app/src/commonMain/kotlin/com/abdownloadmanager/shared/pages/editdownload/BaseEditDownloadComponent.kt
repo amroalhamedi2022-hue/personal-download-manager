@@ -93,7 +93,7 @@ open class BaseEditDownloadComponent(
         )
     }
 
-    fun onRequestEdit() {
+    open fun onRequestEdit() {
         if (!acceptEdit.value) {
             return
         }
