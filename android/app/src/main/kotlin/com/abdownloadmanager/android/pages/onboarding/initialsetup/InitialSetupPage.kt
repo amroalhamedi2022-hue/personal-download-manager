@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,7 @@ fun InitialSetupPage(
     StartUpPageTemplate(
         header = {
             StartUpPageHeader(
-                title = Res.string.app_title.asStringSource(),
+                title = "HyperGet".asStringSource(),
                 onBackPressed = null
             )
         },
@@ -70,7 +71,7 @@ fun InitialSetupPage(
             }
         },
         content = {
-            Column {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(
                     Modifier
                         .weight(1f)
@@ -104,6 +105,8 @@ fun InitialSetupPage(
                 Column(
                     Modifier
                         .weight(1f)
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
                         .wrapContentHeight(Alignment.Bottom)
                         .padding(vertical = mySpacings.largeSpace),
                     verticalArrangement = Arrangement.spacedBy(mySpacings.largeSpace),
