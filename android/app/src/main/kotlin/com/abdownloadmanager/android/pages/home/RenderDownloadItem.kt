@@ -87,7 +87,7 @@ fun RenderDownloadItem(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     )
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -114,7 +114,7 @@ fun RenderDownloadItem(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             downloadItem.name,
-                            fontSize = myTextSizes.lg,
+                            fontSize = myTextSizes.xl,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -131,10 +131,12 @@ fun RenderDownloadItem(
                             }
                         }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                             RenderProgressBar(
                                 downloadItem, Modifier
                                     .weight(1f)
@@ -157,10 +159,8 @@ fun RenderDownloadItem(
                                 Text("${percent.coerceIn(0, 100)}%", fontSize = myTextSizes.sm,
                                     modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
                             }
-                        }
-                    }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 RenderSubTexts(downloadItem, errorReason)
             }
         }
@@ -358,8 +358,7 @@ private fun RenderFileIcon(
     MyIcon(
         icon = fileIconProvider.rememberIcon(downloadItem.name),
         contentDescription = null,
-        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
-            .background(myColors.surface).padding(4.dp),
+        modifier = Modifier.size(48.dp).hyperGetGlass(14.dp).padding(10.dp),
     )
 }
 
