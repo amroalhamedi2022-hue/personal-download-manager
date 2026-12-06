@@ -1,6 +1,7 @@
 package com.abdownloadmanager.android.pages.editdownload
 
 import com.abdownloadmanager.shared.downloaderinui.DownloaderInUiRegistry
+import com.abdownloadmanager.shared.downloaderinui.http.edit.HttpEditDownloadInputs
 import com.abdownloadmanager.shared.pagemanager.DownloadErrorDialogManager
 import com.abdownloadmanager.shared.pages.editdownload.BaseEditDownloadComponent
 import com.abdownloadmanager.shared.util.mvi.ContainsEffects
@@ -34,6 +35,13 @@ class AndroidEditDownloadComponent(
     downloadErrorDialogManager = downloadErrorDialogManager,
 ),
     ContainsEffects<AndroidEditDownloadComponent.Effects> by supportEffects() {
+    override fun onRequestEdit() {
+        val inputs = editDownloadInputsFlow.value ?: return
+        if (!inputs.canEdit.value) return
+        if (inputs is HttpEditDownloadInputs && !inputs.isSafeRetainedLinkChange()) return
+        super.onRequestEdit()
+    }
+
     sealed interface Effects {
     }
 }
