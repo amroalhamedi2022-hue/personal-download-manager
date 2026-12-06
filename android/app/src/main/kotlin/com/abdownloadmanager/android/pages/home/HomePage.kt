@@ -1,6 +1,14 @@
 package com.abdownloadmanager.android.pages.home
 
 import com.abdownloadmanager.android.ui.LiquidProgressClock
+import com.abdownloadmanager.android.ui.hyperGetGlass
+import com.abdownloadmanager.android.ui.hyperGetBackdrop
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.monitor.statusOrFinished
 import androidx.compose.animation.slideInHorizontally
@@ -187,10 +195,29 @@ fun HomePage(component: HomeComponent) {
         Modifier.fillMaxSize()
     ) {
         val drawerWidth = minOf(maxWidth * 0.78f, 288.dp)
+        val drawerPx = with(density) { drawerWidth.toPx() }
+        val sign = if (direction == LayoutDirection.Ltr) 1f else -1f
+        var dragFraction by remember { mutableStateOf<Float?>(null) }
+        val settledFraction by animateFloatAsState(if (drawerOpen) 1f else 0f, tween(240), label = "drawer")
+        val fraction = dragFraction ?: settledFraction
+        val dragModifier = Modifier.pointerInput(drawerPx, sign, drawerOpen) {
+            detectHorizontalDragGestures(
+                onDragStart = { dragFraction = if (drawerOpen) 1f else 0f },
+                onDragCancel = { dragFraction = null },
+                onDragEnd = {
+                    component.setIsMainMenuShowing((dragFraction ?: 0f) >= .35f)
+                    dragFraction = null
+                },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    dragFraction = ((dragFraction ?: 0f) + amount * sign / drawerPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                }
+            )
+        }
         PageUi(
             // Blur only the content behind the modal drawer on API 31+.
             // No per-row or continuous scroll blur; older Android uses the scrim.
-            modifier = if (drawerOpen && android.os.Build.VERSION.SDK_INT >= 31)
+            modifier = if (drawerOpen && dragFraction == null && android.os.Build.VERSION.SDK_INT >= 31)
                 Modifier.blur(8.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
             else Modifier,
             header = {
@@ -213,7 +240,7 @@ fun HomePage(component: HomeComponent) {
                         MyIcon(
                             MyIcons.menu,
                             myStringResource(Res.string.menu),
-                            Modifier.clickable { component.setIsMainMenuShowing(!drawerOpen) }.padding(12.dp).size(mySpacings.iconSize),
+                            Modifier.then(dragModifier).clickable { component.setIsMainMenuShowing(!drawerOpen) }.padding(12.dp).size(mySpacings.iconSize),
                         )
                     },
                     headerTitle = {
@@ -237,7 +264,7 @@ fun HomePage(component: HomeComponent) {
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .background(myColors.background),
+                        .hyperGetBackdrop(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     LiquidProgressClock(downloadList.any { it.statusOrFinished() == DownloadJobStatus.Downloading }) {
@@ -310,27 +337,22 @@ fun HomePage(component: HomeComponent) {
         )
         // The drawer scrim must cover the header and footer too, preventing
         // accidental download actions behind the open navigation panel.
-        AnimatedVisibility(visible = drawerOpen, enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+        if (fraction > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f * fraction))
                 .silentClickable { component.setIsMainMenuShowing(false) })
-        }
-        AnimatedVisibility(
-            visible = drawerOpen,
-            modifier = Modifier.align(Alignment.CenterStart),
-            enter = slideInHorizontally(tween(220)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeIn(),
-            exit = slideOutHorizontally(tween(180)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeOut(),
-        ) {
             Column(
-                Modifier.width(drawerWidth)
+                Modifier.align(Alignment.CenterStart)
+                    .offset { IntOffset(((fraction - 1f) * drawerPx * sign).roundToInt(), 0) }
+                    .then(dragModifier)
+                    .width(drawerWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(myColors.surface)
+                    .hyperGetGlass(28.dp)
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.weight(1f)) { PageTitle("HyperGet") }
+                    Box(Modifier.weight(1f).padding(vertical = 16.dp)) { PageTitle("HyperGet") }
                     MyIcon(MyIcons.clear, myStringResource(Res.string.close),
                         Modifier.clickable { component.setIsMainMenuShowing(false) }.padding(12.dp).size(24.dp))
                 }
