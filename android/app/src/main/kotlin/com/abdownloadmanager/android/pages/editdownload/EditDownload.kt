@@ -27,6 +27,7 @@ import com.abdownloadmanager.shared.downloaderinui.edit.CanEditDownloadResult
 import com.abdownloadmanager.shared.downloaderinui.edit.CanEditWarnings
 import com.abdownloadmanager.shared.downloaderinui.edit.EditDownloadInputs
 import com.abdownloadmanager.shared.downloaderinui.edit.TAEditDownloadInputs
+import com.abdownloadmanager.shared.downloaderinui.http.edit.HttpEditDownloadInputs
 import com.abdownloadmanager.shared.pages.editdownload.BaseEditDownloadComponent
 import com.abdownloadmanager.shared.ui.widget.*
 import com.abdownloadmanager.shared.util.*
@@ -282,13 +283,27 @@ private fun MainActionButtons(
     component: AndroidEditDownloadComponent,
     editDownloadUiChecker: TAEditDownloadInputs,
 ) {
-    Row {
+    Column(Modifier.fillMaxWidth()) {
+        val safeLink = if (editDownloadUiChecker is HttpEditDownloadInputs) {
+            // Read all dependencies as Compose state before evaluating the synchronous guard.
+            val current = editDownloadUiChecker.currentDownloadItem.collectAsState().value
+            val edited = editDownloadUiChecker.editedDownloadItem.collectAsState().value
+            val checked = editDownloadUiChecker.checkedCredentials.collectAsState().value
+            val response = editDownloadUiChecker.responseInfo.collectAsState().value
+            val loading = editDownloadUiChecker.isLinkLoading.collectAsState().value
+            remember(current, edited, checked, response, loading) { editDownloadUiChecker.isSafeRetainedLinkChange() }
+        } else true
+        if (!safeLink) {
+            Text(myStringResource(Res.string.hyperget_resume_link_not_verified), color = myColors.warning,
+                modifier = Modifier.padding(bottom = 8.dp))
+        }
+        Row {
         val canEditResult by editDownloadUiChecker.canEditDownloadResult.collectAsState()
 
         val canEdit = run {
             val canBeEdited = editDownloadUiChecker.canEdit.collectAsState().value
             val componentAllowsEdit = component.acceptEdit.collectAsState().value
-            canBeEdited && componentAllowsEdit
+            canBeEdited && componentAllowsEdit && safeLink
         }
         val warnings = (canEditResult as? CanEditDownloadResult.CanEdit)?.warnings.orEmpty()
         Spacer(Modifier.width(8.dp))
@@ -330,6 +345,7 @@ private fun MainActionButtons(
                 },
             )
         }
+    }
     }
 }
 
