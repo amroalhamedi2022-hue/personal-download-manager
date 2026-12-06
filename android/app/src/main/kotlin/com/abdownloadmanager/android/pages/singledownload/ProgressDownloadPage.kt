@@ -19,6 +19,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -74,7 +78,7 @@ fun ProgressDownloadPage(
     singleDownloadComponent: AndroidSingleDownloadComponent,
     itemState: ProcessingDownloadItemState
 ) {
-    var selectedTab by remember { mutableStateOf(SingleDownloadPageSections.Info) }
+    var selectedTab by rememberSaveable { mutableStateOf(SingleDownloadPageSections.Info) }
     val showPartInfo by singleDownloadComponent.showPartInfo.collectAsState()
     val setShowPartInfo = singleDownloadComponent::setShowPartInfo
     val horizontalPadding = 16.dp
@@ -148,12 +152,20 @@ fun ProgressDownloadPage(
                     .padding(horizontal = horizontalPadding)
             ) {
                 Spacer(Modifier.size(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(myStringResource(Res.string.downloading), fontSize = myTextSizes.base,
+                        color = LocalContentColor.current.copy(alpha = 0.75f))
+                    Text(itemState.percent?.let { "${it.coerceIn(0, 100)}%" } ?: "—",
+                        fontSize = myTextSizes.xl, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
                 RenderProgressBar(itemState)
                 Spacer(Modifier.size(8.dp))
                 RenderParts(
                     itemState.parts,
                     Modifier
-                        .height(4.dp)
+                        .height(8.dp)
                         .clip(myShapes.defaultRounded)
                         .background(myColors.onBackground / 15)
                 )
@@ -231,7 +243,10 @@ private fun RenderProgressBar(itemState: IDownloadItemState) {
     val status = itemState.statusOrFinished()
     if (status == DownloadJobStatus.Downloading) {
         LiquidProgressClock(true) {
-            ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(18.dp), compact = false)
+            ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(22.dp).semantics {
+                progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
+                    ?: ProgressBarRangeInfo.Indeterminate
+            }, compact = false)
         }
         return
     }
@@ -296,7 +311,7 @@ private fun RenderProgressBar(itemState: IDownloadItemState) {
                 infiniteRepeatable(tween(l), RepeatMode.Restart)
             )
             val width by anim.animateFloat(
-                6f, 16f, infiniteRepeatable(
+                0f, 1f, infiniteRepeatable(
                     keyframes {
                         durationMillis = l
                         0f atFraction 0f
@@ -337,7 +352,7 @@ private fun RenderPartInfo(
                 Modifier.weight(1f)
             ) {
                 val (onlyActiveParts, setOnlyActiveParts) = rememberSaveable {
-                    mutableStateOf(true)
+                    mutableStateOf(false)
                 }
                 val listToShow = remember(itemState, onlyActiveParts) {
                     itemState.parts
@@ -378,7 +393,7 @@ private fun RenderPartInfo(
                         }
                     }
                 }
-                if (useIsInDebugMode()) {
+                if (itemState.parts.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -386,7 +401,7 @@ private fun RenderPartInfo(
                             .clickable { setOnlyActiveParts(!onlyActiveParts) },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Only Actives")
+                        Text(myStringResource(Res.string.hyperget_only_active_parts))
                         Spacer(Modifier.width(4.dp))
                         CheckBox(onlyActiveParts, { setOnlyActiveParts(it) })
                     }
@@ -463,7 +478,7 @@ private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem) {
                 text = value.rememberString(),
                 modifier = Modifier
                     .basicMarquee(
-                        iterations = Int.MAX_VALUE
+                        iterations = 2
                     )
                     .weight(0.7f),
                 maxLines = 1,
@@ -724,13 +739,14 @@ private fun RenderParts(parts: List<UiPart>, modifier: Modifier) {
             }
             for (p in sortedParts) {
                 val partSpace = p.partSpace
-                if (partSpace <= 0f) continue
+                if (!partSpace.isFinite() || partSpace <= 0f) continue
                 key(p.id) {
                     RenderPart(
                         p,
                         Modifier
                             .fillMaxHeight()
                             .weight(partSpace)
+                            .padding(horizontal = 1.dp)
                     )
                 }
             }
@@ -741,7 +757,7 @@ private fun RenderParts(parts: List<UiPart>, modifier: Modifier) {
 @Composable
 private fun RenderPart(part: UiPart, modifier: Modifier) {
     val partProgress = part.percent?.let {
-        it / 100f
+        (it / 100f).coerceIn(0f, 1f)
     } ?: 0f
 
     val foregroundColor = when (part.status) {
