@@ -65,6 +65,7 @@ fun DownloadList(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding
         ) {
+            item(key = "hyperget-overview") { DownloadOverviewHeader(downloadList) }
             itemsIndexed(
                 items = downloadList,
                 key = { _, item -> item.id }
@@ -116,13 +117,13 @@ fun DownloadList(
         if (downloadList.isEmpty()) {
             Box(
                 Modifier
-                    .padding()
+                    .padding(contentPadding)
                     .fillMaxSize()
             ) {
                 WithContentAlpha(0.75f) {
                     Text(
                         myStringResource(Res.string.list_is_empty),
-                        Modifier.align(Alignment.Center),
+                        Modifier.align(Alignment.Center).padding(top = androidx.compose.ui.unit.Dp(100f)),
                         maxLines = 1,
                     )
                 }
