@@ -357,7 +357,7 @@ fun HomePage(component: HomeComponent) {
                     .then(dragModifier)
                     .width(drawerWidth)
                     .fillMaxHeight()
-                    .hyperGetGlass(28.dp)
+                    .hyperGetGlass(34.dp)
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(12.dp)
@@ -371,8 +371,10 @@ fun HomePage(component: HomeComponent) {
                     MyIcon(MyIcons.clear, myStringResource(Res.string.close),
                         Modifier.clickable { component.setIsMainMenuShowing(false) }.padding(12.dp).size(24.dp))
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth().hyperGetGlass(14.dp, selected = true)
+                Spacer(Modifier.height(8.dp))
+                MyIcon(MyIcons.download, null, Modifier.padding(start = 12.dp).size(64.dp).hyperGetGlass(19.dp, selected = true).padding(15.dp))
+                Spacer(Modifier.height(24.dp))
+                Row(Modifier.fillMaxWidth().hyperGetGlass(18.dp, selected = true)
                     .clickable { component.setIsMainMenuShowing(false) }.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     MyIcon(MyIcons.check, null, Modifier.size(22.dp))
