@@ -25,6 +25,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -181,9 +183,10 @@ fun HomePage(component: HomeComponent) {
     }
     val isOverlayVisible by component.isOverlayVisible.collectAsState()
     val drawerOpen by component.isMainMenuShowing.collectAsState()
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize()
     ) {
+        val drawerWidth = minOf(maxWidth * 0.78f, 288.dp)
         PageUi(
             // Blur only the content behind the modal drawer on API 31+.
             // No per-row or continuous scroll blur; older Android uses the scrim.
@@ -294,6 +297,17 @@ fun HomePage(component: HomeComponent) {
                 )
             }
         }
+        RenderAboveBottonNavigation(
+            component, Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    start = contentPaddingValues.calculateLeftPadding(direction),
+                    end = contentPaddingValues.calculateRightPadding(direction),
+                )
+                .padding(horizontal = 16.dp)
+                .statusBarsPadding()
+                .padding(bottom = bottomPaddingInDp)
+        )
         // The drawer scrim must cover the header and footer too, preventing
         // accidental download actions behind the open navigation panel.
         AnimatedVisibility(visible = drawerOpen, enter = fadeIn(), exit = fadeOut()) {
@@ -307,7 +321,7 @@ fun HomePage(component: HomeComponent) {
             exit = slideOutHorizontally(tween(180)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxWidth(0.78f).widthIn(max = 288.dp)
+                Modifier.width(drawerWidth)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(20.dp))
                     .background(myColors.surface)
@@ -315,7 +329,11 @@ fun HomePage(component: HomeComponent) {
                     .navigationBarsPadding()
                     .padding(12.dp)
             ) {
-                PageTitle("HyperGet")
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.weight(1f)) { PageTitle("HyperGet") }
+                    MyIcon(MyIcons.clear, myStringResource(Res.string.close),
+                        Modifier.clickable { component.setIsMainMenuShowing(false) }.padding(12.dp).size(24.dp))
+                }
                 RenderMenuInSinglePage(
                     menu = component.mainMenu,
                     onDismissRequest = { component.setIsMainMenuShowing(false) },
@@ -323,17 +341,7 @@ fun HomePage(component: HomeComponent) {
                 )
             }
         }
-        RenderAboveBottonNavigation(
-            component, Modifier
-                .align(Alignment.BottomCenter)
-                .padding(
-                    start = contentPaddingValues.calculateLeftPadding(direction),
-                    end = contentPaddingValues.calculateRightPadding(direction),
-                )
-                .padding(horizontal = 16.dp)
-                .statusBarsPadding()
-                .padding(bottom = bottomPaddingInDp)
-        )
+
     }
 
     val enterNewURLComponent = component.enterNewLinkSlot.rememberChild()
