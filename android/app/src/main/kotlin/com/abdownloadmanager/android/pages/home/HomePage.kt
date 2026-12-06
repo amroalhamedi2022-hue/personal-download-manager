@@ -1,5 +1,8 @@
 package com.abdownloadmanager.android.pages.home
 
+import com.abdownloadmanager.android.ui.LiquidProgressClock
+import ir.amirab.downloader.downloaditem.DownloadJobStatus
+import ir.amirab.downloader.monitor.statusOrFinished
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -218,6 +221,7 @@ fun HomePage(component: HomeComponent) {
                         .background(myColors.background),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    LiquidProgressClock(downloadList.any { it.statusOrFinished() == DownloadJobStatus.Downloading }) {
                     DownloadList(
                         downloadList = downloadList,
                         selectionList = selectionList,
@@ -237,6 +241,7 @@ fun HomePage(component: HomeComponent) {
                         contentPadding = params.paddingValues,
                         downloadErrorReasons = component.failedDownloads.collectAsState().value,
                     )
+                    }
                 }
                 AnimatedVisibility(
                     isOverlayVisible,
