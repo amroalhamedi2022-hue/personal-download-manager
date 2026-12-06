@@ -67,6 +67,7 @@ class AndroidDownloadActions(
         +pauseAction
         +deleteAction
         +openDownloadDialogAction
+        +editDownloadAction
     }
     private val extraMenu = buildMenu {
         +openFileAction
@@ -83,7 +84,6 @@ class AndroidDownloadActions(
             +(copyDownloadCredentialsAsJsonAction)
             +(copyDownloadCredentialsAsCurlAction)
         }
-        +editDownloadAction
         +fileChecksumAction
     }
     val androidMenu = buildMenu {
