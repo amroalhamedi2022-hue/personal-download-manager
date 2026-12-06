@@ -20,6 +20,8 @@ import ir.amirab.downloader.connection.response.HttpResponseInfo
 import ir.amirab.downloader.downloaditem.DownloadJobExtraConfig
 import ir.amirab.downloader.downloaditem.http.HttpDownloadCredentials
 import ir.amirab.downloader.downloaditem.http.HttpDownloadItem
+import ir.amirab.downloader.downloaditem.DownloadStatus
+import ir.amirab.downloader.downloaditem.http.canConfirmHttpResumeLink
 import ir.amirab.util.compose.StringSource
 import ir.amirab.util.compose.asStringSource
 import ir.amirab.util.compose.asStringSourceWithARgs
@@ -169,6 +171,20 @@ class HttpEditDownloadInputs(
             }
         ),
     )
+    val checkedCredentials = linkChecker.checkedCredentials
+    // Treat a started or previously completed item conservatively, even if
+    // its partial byte count is not available in the edit dialog.
+    fun isSafeRetainedLinkChange(): Boolean {
+        val original = currentDownloadItem.value
+        val edited = editedDownloadItem.value
+        if (original.link.substringBefore('#') == edited.link.substringBefore('#')) return true
+        if (original.startTime == null && original.status == DownloadStatus.Added) return true
+        if (linkChecker.isLoading.value || checkedCredentials.value != HttpDownloadCredentials.from(edited)) return false
+        val response = linkChecker.responseInfo.value?.takeIf { it.isSuccessFul && !it.isWebPage } ?: return false
+        return canConfirmHttpResumeLink(original.link, edited.link, original.serverETag, original.contentLength,
+            response.etag, response.totalLength, response.resumeSupport)
+    }
+
     val length = linkChecker.downloadSize
     override val downloadJobConfig: MutableStateFlow<DownloadJobExtraConfig?> = MutableStateFlow(null)
 
