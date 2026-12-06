@@ -361,89 +361,9 @@ private fun RenderProgressBar(
     }
 
     val status = itemState.statusOrFinished()
-    if (status == DownloadJobStatus.Downloading) {
-        ActiveLiquidProgress(progress, modifier, compact = true)
-        return
-    }
-    val background = when (status) {
-        is DownloadJobStatus.Finished -> myColors.successGradient
-        is DownloadJobStatus.Canceled -> if (ExceptionUtils.isNormalCancellation(status.e)) {
-            myColors.warningGradient
-        } else {
-            myColors.errorGradient
-        }
-
-        DownloadJobStatus.IDLE -> myColors.warningGradient
-        is DownloadJobStatus.Retrying -> myColors.errorGradient
-        DownloadJobStatus.Finished -> myColors.successGradient
-        is DownloadJobStatus.PreparingFile -> myColors.infoGradient
-        DownloadJobStatus.Resuming,
-        DownloadJobStatus.Downloading,
-            -> myColors.primaryGradient
-    }
-
-    Box(
-        modifier
-            .fillMaxSize()
-            .clip(myShapes.defaultRounded)
-            .background(myColors.onBackground / 15)
-    ) {
-        progress?.let { progress ->
-            Box(
-                Modifier
-                    .clip(myShapes.defaultRounded)
-                    .background(background)
-                    .fillMaxHeight()
-                    .fillMaxWidth(
-                        animateFloatAsState(
-                            progress,
-                            tween(100, easing = LinearEasing)
-                        ).value
-                    )
-            ) {
-//                if (status is DownloadJobStatus.Downloading) {
-//                    JetFade(
-//                        Modifier
-//                            .fillMaxSize()
-//                            .padding(end = 1.dp)
-//                    )
-//                }
-            }
-        }
-        if (progress == null && status is DownloadJobStatus.IsActive) {
-            val anim = rememberInfiniteTransition()
-            val l = 2000
-            val endPos by anim.animateFloat(
-                0f,
-                1f,
-                infiniteRepeatable(tween(l), RepeatMode.Restart)
-            )
-            val width by anim.animateFloat(
-                6f, 16f, infiniteRepeatable(
-                    keyframes {
-                        durationMillis = l
-                        0f atFraction 0f
-                        0.75f atFraction 0.25f
-                        0f atFraction 1f
-                    },
-                    repeatMode = RepeatMode.Restart
-                )
-            )
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(endPos)
-            ) {
-                Box(
-                    Modifier
-                        .background(background)
-                        .fillMaxHeight()
-                        .align(Alignment.CenterEnd)
-                        .fillMaxWidth(width)
-                )
-            }
-        }
-    }
+    ActiveLiquidProgress(progress, modifier, compact = true,
+        active = status == DownloadJobStatus.Downloading,
+        completed = status == DownloadJobStatus.Finished)
 }
 
 @Composable
