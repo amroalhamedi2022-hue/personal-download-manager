@@ -148,23 +148,15 @@ fun ProgressDownloadPage(
         )
         Column(
             Modifier
-                .hyperGetGlass(18.dp)
+                .fillMaxWidth()
         ) {
             Column(
                 Modifier
                     .padding(horizontal = horizontalPadding)
             ) {
-                Spacer(Modifier.size(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(createStatusStringWithReason(itemState, singleDownloadComponent.lastError.collectAsState().value).rememberString(), fontSize = myTextSizes.base,
-                        color = LocalContentColor.current.copy(alpha = 0.75f))
-                    Text(itemState.percent?.let { "${it.coerceIn(0, 100)}%" } ?: "—",
-                        fontSize = myTextSizes.xl, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.size(14.dp))
                 RenderProgressBar(itemState)
-                Spacer(Modifier.size(8.dp))
+                Spacer(Modifier.size(14.dp))
                 RenderParts(
                     itemState.parts,
                     itemState.status == DownloadJobStatus.Downloading,
@@ -511,7 +503,7 @@ private fun SingleDownloadPageButton(
     modifier: Modifier,
 ) {
     ActionButton(
-        modifier = modifier.hyperGetGlass(14.dp),
+        modifier = modifier.heightIn(min = 48.dp).hyperGetGlass(16.dp, selected = icon == MyIcons.pause || icon == MyIcons.resume),
         text = text,
         start = {
             icon?.let {
@@ -521,7 +513,7 @@ private fun SingleDownloadPageButton(
                 }
             }
         },
-        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 12.dp),
+        contentPadding = PaddingValues(vertical = 14.dp, horizontal = 16.dp),
         contentColor = color,
         onClick = onClick,
     )
