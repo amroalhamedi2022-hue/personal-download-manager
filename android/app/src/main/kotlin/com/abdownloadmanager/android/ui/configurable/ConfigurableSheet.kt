@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.abdownloadmanager.android.ui.SheetHeader
 import com.abdownloadmanager.android.ui.SheetTitle
+import com.abdownloadmanager.android.ui.SheetTitleWithDescription
 import com.abdownloadmanager.android.ui.SheetUI
 import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.OnFullyDismissed
@@ -18,6 +19,8 @@ fun ConfigurableSheet(
     isOpened: Boolean,
     onDismiss: () -> Unit,
     headerActions: @Composable RowScope.() -> Unit = {},
+    glass: Boolean = false,
+    description: StringSource? = null,
     content: @Composable () -> Unit,
 ) {
     val dialogState = rememberResponsiveDialogState(isOpened)
@@ -35,12 +38,12 @@ fun ConfigurableSheet(
         onDismiss = dialogState::hide,
     ) {
         SheetUI(
+            glass = glass,
             header = {
                 SheetHeader(
                     headerTitle = {
-                        SheetTitle(
-                            title.rememberString()
-                        )
+                        if (description == null) SheetTitle(title.rememberString())
+                        else SheetTitleWithDescription(title.rememberString(), description.rememberString())
                     },
                     headerActions = headerActions,
                 )
