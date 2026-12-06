@@ -53,6 +53,7 @@ internal fun Modifier.hyperGetGlass(
         val h = size.height.coerceAtLeast(1f)
         val r = radius.toPx().coerceAtMost(minOf(w, h) / 2f)
         val outline = shape.createOutline(size, layoutDirection, this)
+        val mirrorDrawer = layoutDirection == LayoutDirection.Rtl
         val contrast = if (light) Color.White else Color(0xFF050D1B)
         val quiet = surface == GlassSurface.Row && !selected
         val separation = if (quiet) .17f else if (selected) .63f else .43f
@@ -129,7 +130,7 @@ internal fun Modifier.hyperGetGlass(
             }
             if (surface == GlassSurface.Drawer) {
                 withTransform({
-                    if (layoutDirection == LayoutDirection.Rtl) scale(-1f, 1f)
+                    if (mirrorDrawer) scale(-1f, 1f)
                 }) {
                     drawPath(drawerSheet, drawerRefraction)
                     drawPath(drawerCurve, brush = drawerRefraction, style = Stroke(px))

@@ -298,9 +298,11 @@ def visual_layout():
     wait_for("Settings")
     capture("03a-tablet-drawer-drag-open")
     item = wait_for("Settings")
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", item.attrib["bounds"]))
-    x, y = (x1 + x2) // 2, (y1 + y2) // 2
-    adb("shell", "input", "swipe", str(x), str(y), "4", str(y), "650")
+    _, y1, _, y2 = map(int, re.findall(r"\d+", item.attrib["bounds"]))
+    y = (y1 + y2) // 2
+    # At the fixed 1000px viewport, start near the drawer's inside edge
+    # so the drag crosses its settling threshold even on a slow emulator.
+    adb("shell", "input", "swipe", "288", str(y), "4", str(y), "650")
     deadline = time.monotonic() + 15
     time.sleep(1)
     while time.monotonic() < deadline and nodes(tree(), "Settings"):

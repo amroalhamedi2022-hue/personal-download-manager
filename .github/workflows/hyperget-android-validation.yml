@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/hyperget-android-validation.yml'
       - 'scripts/Run-AndroidPortraitVisualE2E.py'
+      - 'android/app/src/main/**'
 permissions:
   contents: read
 concurrency:
