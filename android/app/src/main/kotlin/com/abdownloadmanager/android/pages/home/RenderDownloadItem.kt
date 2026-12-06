@@ -270,9 +270,13 @@ fun RenderTextStatus(
     errorReason: DownloadErrorReason?,
     modifier: Modifier,
 ) {
-    val status = createStatusStringWithReason(itemState, errorReason)
+    val restoredPartial = itemState is ProcessingDownloadItemState &&
+        itemState.status == DownloadJobStatus.IDLE && itemState.hasProgress &&
+        itemState.canBeResumed() && errorReason == null
+    val status = if (restoredPartial) myStringResource(Res.string.paused)
+        else createStatusStringWithReason(itemState, errorReason).rememberString()
     Text(
-        status.rememberString(),
+        status,
         color = if (errorReason != null) {
             myColors.error
         } else {

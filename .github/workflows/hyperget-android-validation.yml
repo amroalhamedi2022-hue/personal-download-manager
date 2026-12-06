@@ -253,6 +253,14 @@ jobs:
             set -e
           fi
           printf '%s\n' "$transfer_result" > "$evidence/transfer-exit.txt"
+          matrix_result=125
+          if [[ -s "$evidence/onboarding-passed.txt" ]]; then
+            set +e
+            timeout 300 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase matrix --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/range-matrix-test.log"
+            matrix_result=${PIPESTATUS[0]}
+            set -e
+          fi
+          printf '%s\n' "$matrix_result" > "$evidence/range-matrix-exit.txt"
           # Browser smoke is independent and comes after screenshots.
           mkdir -p "$RUNNER_TEMP/hyperget-fixture"
           printf '<title>HyperGet smoke fixture</title><h1>HyperGet smoke fixture</h1>' > "$RUNNER_TEMP/hyperget-fixture/hyperget-smoke.html"
@@ -267,7 +275,7 @@ jobs:
           fi
           printf '%s\n' "$browser_result" > "$evidence/browser-exit.txt"
           collect
-          [[ "$layout_result" == 0 && "$transfer_result" == 0 && "$browser_result" == 0 ]]
+          [[ "$layout_result" == 0 && "$transfer_result" == 0 && "$matrix_result" == 0 && "$browser_result" == 0 ]]
           ! grep -Fq "Process: $pkg," "$evidence/crash-log-$backend.txt"
           echo 'PASS: actual visual, transfer and browser checks; owner visual acceptance still required.'
       - name: Preserve test evidence only

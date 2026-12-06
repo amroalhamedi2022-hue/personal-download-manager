@@ -126,7 +126,7 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                     Spacer(Modifier.width(if (wide) 18.dp else 12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(cfg.describe(it).rememberString(), fontWeight = FontWeight.Medium,
-                            fontSize = if (wide) myTextSizes.lg else myTextSizes.base,
+                            fontSize = if (wide) myTextSizes.lg * 1.08f else myTextSizes.base,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val description = when (it.id) {
                             "system" -> Res.string.hyperget_theme_system
@@ -141,7 +141,7 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                             "light_gray" -> Res.string.hyperget_theme_light_gray
                             else -> Res.string.hyperget_theme_description
                         }
-                        Text(myStringResource(description), fontSize = myTextSizes.sm,
+                        Text(myStringResource(description), fontSize = if (wide) myTextSizes.base else myTextSizes.sm,
                             color = myColors.onSurface.copy(alpha = .78f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -156,7 +156,11 @@ private fun ThemePreview(info: ThemeInfo, wide: Boolean = false) {
     val colors = remember(info.id) { DefaultThemes.getAll().firstOrNull { it.id == info.id } }
     val thumbnail = Modifier.size(if (wide) 134.dp else 88.dp, if (wide) 40.dp else 34.dp)
     if (colors == null) {
-        SystemPreview(thumbnail)
+        if (info.id == "system") {
+            SystemPreview(thumbnail)
+        } else {
+            Box(thumbnail.clip(RoundedCornerShape(10.dp)).background(info.color))
+        }
         return
     }
     CompositionLocalProvider(LocalMyColors provides colors) {

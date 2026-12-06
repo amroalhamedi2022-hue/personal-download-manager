@@ -83,7 +83,8 @@ private val tabs = SingleDownloadPageSections.entries.toList()
 @Composable
 fun ProgressDownloadPage(
     singleDownloadComponent: AndroidSingleDownloadComponent,
-    itemState: ProcessingDownloadItemState
+    itemState: ProcessingDownloadItemState,
+    spacious: Boolean,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(SingleDownloadPageSections.Info) }
     val showPartInfo by singleDownloadComponent.showPartInfo.collectAsState()
@@ -114,6 +115,7 @@ fun ProgressDownloadPage(
                             tabContentModifier,
                             horizontalPadding,
                             singleDownloadComponent,
+                            spacious,
                         )
 
                         SingleDownloadPageSections.Settings -> RenderSettings(
@@ -149,7 +151,7 @@ fun ProgressDownloadPage(
                 ) {
                     MyIcon(tab.icon, null, Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(tab.title.rememberString(), fontSize = myTextSizes.base,
+                    Text(tab.title.rememberString(), fontSize = if (spacious) myTextSizes.lg else myTextSizes.base,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -177,9 +179,9 @@ fun ProgressDownloadPage(
                     Modifier
                         .height(8.dp)
                 )
-                Spacer(Modifier.height(19.dp))
+                Spacer(Modifier.height(if (spacious) 20.dp else 19.dp))
                 RenderActions(itemState, singleDownloadComponent, showPartInfo, setShowPartInfo)
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(if (spacious) 24.dp else 18.dp))
             }
             AnimatedVisibility(showPartInfo) {
                 RenderPartInfo(
@@ -371,19 +373,19 @@ private fun prettifyStatus(status: PartDownloadStatus): StringSource {
 
 
 @Composable
-private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem) {
+private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem, spacious: Boolean) {
     val title = propertyItem.name
     val value = propertyItem.value
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        modifier = Modifier.fillMaxWidth().padding(vertical = if (spacious) 3.dp else 2.dp)
     ) {
         WithContentAlpha(0.75f) {
             Text(
                 text = "${title.rememberString()}:",
                 modifier = Modifier.weight(0.30f),
                 maxLines = 1,
-                fontSize = myTextSizes.base
+                fontSize = if (spacious) myTextSizes.lg else myTextSizes.base
             )
         }
         WithContentAlpha(1f) {
@@ -395,7 +397,7 @@ private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem) {
                     )
                     .weight(0.70f),
                 maxLines = 1,
-                fontSize = myTextSizes.base,
+                fontSize = if (spacious) myTextSizes.lg else myTextSizes.base,
                 color = when (propertyItem.valueState) {
                     SingleDownloadPagePropertyItem.ValueType.Normal -> LocalContentColor.current
                     SingleDownloadPagePropertyItem.ValueType.Error -> myColors.error
@@ -411,6 +413,7 @@ private fun RenderInfo(
     modifier: Modifier,
     horizontalPadding: Dp,
     singleDownloadComponent: AndroidSingleDownloadComponent,
+    spacious: Boolean,
 ) {
     Column(
         modifier
@@ -418,7 +421,7 @@ private fun RenderInfo(
             .padding(top = 8.dp)
     ) {
         for (propertyItem in singleDownloadComponent.extraDownloadProgressInfo.collectAsState().value) {
-            RenderPropertyItem(propertyItem)
+            RenderPropertyItem(propertyItem, spacious)
         }
     }
 }

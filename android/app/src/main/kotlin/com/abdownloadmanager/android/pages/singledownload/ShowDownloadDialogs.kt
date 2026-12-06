@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
@@ -56,7 +57,9 @@ fun ShowDownloadDialog(
         dialogState, closeDialog
     ) {
         itemState?.let { downloadItemState ->
-            SheetUI(glass = true, header = {
+            val spacious = isBottomStartFree && LocalConfiguration.current.screenHeightDp >= 800
+            val runningDialog = spacious && downloadItemState is ProcessingDownloadItemState
+            SheetUI(glass = true, floatingOffset = if (runningDialog) (-12).dp else 0.dp, header = {
                 SheetHeader(
                     headerTitle = {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
@@ -73,7 +76,7 @@ fun ShowDownloadDialog(
                                     }
                                 }
                                 append(status)
-                            }, fontSize = myTextSizes.x2l, maxLines = 2)
+                            }, fontSize = if (spacious) myTextSizes.x3l else myTextSizes.x2l, maxLines = 2)
                         }
                     },
                     headerActions = {
@@ -108,6 +111,7 @@ fun ShowDownloadDialog(
                             ProgressDownloadPage(
                                 singleDownloadComponent,
                                 downloadItemState,
+                                spacious,
                             )
                         }
                     }

@@ -288,7 +288,7 @@ fun HomePage(component: HomeComponent) {
                             .background(myColors.background.copy(alpha = headerAlpha * .88f))
                             .statusBarsPadding()
                             .padding(horizontal = if (tabletDock) 12.dp else 4.dp)
-                            .padding(top = if (tabletDock) 28.dp else 6.dp, bottom = 12.dp),
+                            .padding(top = if (tabletDock) 32.dp else 6.dp, bottom = 12.dp),
                         leadingIcon = {
                             MyIcon(
                                 MyIcons.menu, myStringResource(Res.string.menu),

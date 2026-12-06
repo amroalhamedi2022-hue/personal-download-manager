@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.abdownloadmanager.android.ui.GlassSurface
 import com.abdownloadmanager.android.ui.hyperGetGlass
@@ -51,7 +52,7 @@ fun ConfigurableSheet(
     ) {
         SheetUI(
             glass = glass,
-            floatingOffset = if (glass) (-42).dp else 0.dp,
+            floatingOffset = if (glass && LocalConfiguration.current.screenHeightDp >= 800) (-46).dp else 0.dp,
             header = {
                 SheetHeader(
                     headerTitle = {

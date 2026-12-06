@@ -20,7 +20,7 @@ import zipfile
 p = argparse.ArgumentParser()
 p.add_argument("--package", required=True)
 p.add_argument("--output", type=pathlib.Path, required=True)
-p.add_argument("--phase", choices=["layout","transfer","all"], default="all")
+p.add_argument("--phase", choices=["layout", "transfer", "matrix", "all"], default="all")
 args = p.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 
@@ -176,17 +176,15 @@ def real_transfer():
         tap(wait_for("Download"))
         if not first_capture.wait(55):
             raise RuntimeError("The real HTTP transfer did not reach the active screenshot checkpoint")
-        time.sleep(1)
-        capture("06-active-download-dialog-initial")
-        wait_for("Pause", 14)
+        capture("06-active-download-dialog")
+        pause_at_checkpoint = wait_for("Pause", 14)
         if not nodes(tree(), "Yes"):
             raise RuntimeError("Fixture did not establish resume support")
-        capture("06-active-download-dialog")
         distinct_starts = sorted(set(start for start, end in received))
         if len(distinct_starts) < 2:
             raise RuntimeError("Multi-connection transfer not established before pause")
         (args.output/"initial-range-requests.json").write_text(json.dumps(received, indent=2))
-        tap(wait_for("Pause", 30))
+        tap(pause_at_checkpoint)
         wait_for("Resume", 30)
         capture("06a-paused-download-dialog")
         time.sleep(2)
@@ -215,6 +213,7 @@ def real_transfer():
         adb("shell","am","force-stop",args.package)
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
         wait_for(name, 60)
+        wait_for("Paused", 30)
         capture("06c-restored-paused-home")
         tap(wait_for("Menu"))
         wait_for("Settings")
@@ -270,6 +269,148 @@ def real_transfer():
     finally:
         server.shutdown()
         server.server_close()
+
+def range_matrix():
+    payload = random.Random(0x31463136).randbytes(16 * 1024 * 1024)
+    expected_hash = hashlib.sha256(payload).hexdigest()
+    peak_counts = {}
+    requested_offsets = {}
+    inflight = {}
+    ready = {}
+    lock = threading.Lock()
+
+    class MatrixServer(http.server.ThreadingHTTPServer):
+        request_queue_size = 32
+        daemon_threads = True
+
+    class MatrixHandler(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.serve(False)
+
+        def do_GET(self):
+            self.serve(True)
+
+        def serve(self, body):
+            route = re.fullmatch(r"/matrix-(1|4|16)\.bin", self.path)
+            if not route:
+                self.send_error(404)
+                return
+            count = int(route.group(1))
+            end = len(payload) - 1
+            start = 0
+            raw = self.headers.get("Range")
+            if raw:
+                bounds = re.fullmatch(r"bytes=(\d+)-(\d*)", raw)
+                if not bounds:
+                    self.send_error(400)
+                    return
+                start = int(bounds.group(1))
+                if bounds.group(2):
+                    end = min(int(bounds.group(2)), end)
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{len(payload)}")
+                    self.end_headers()
+                    return
+            self.send_response(206 if raw else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="matrix-{count}.bin"')
+            self.send_header("ETag", f'"hyperget-matrix-{count}-v1"')
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            if raw:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+            self.end_headers()
+            if not body:
+                return
+            if end - start + 1 <= 256:
+                self.wfile.write(payload[start:end + 1])
+                return
+            with lock:
+                inflight[count] += 1
+                peak_counts[count] = max(peak_counts[count], inflight[count])
+                requested_offsets[count].add(start)
+                if inflight[count] >= count:
+                    ready[count].set()
+            try:
+                # Keep the real bodies open long enough to observe concurrent GETs.
+                # The bounded wait also lets a lower connection ceiling complete and fail clearly.
+                ready[count].wait(6)
+                for offset in range(start, end + 1, 65536):
+                    self.wfile.write(payload[offset:min(offset + 65536, end + 1)])
+                    time.sleep(.018)
+            except (ConnectionError, TimeoutError):
+                pass
+            finally:
+                with lock:
+                    inflight[count] -= 1
+
+    server = MatrixServer(("127.0.0.1", 8789), MatrixHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    observations = {}
+    try:
+        layout(1000, 1600, 200)
+        adb("shell", "am", "force-stop", args.package)
+        adb("shell", "am", "start", "-W", "-n",
+            args.package + "/com.abdownloadmanager.android.ui.MainActivity")
+        wait_for("Menu")
+        for count in (1, 4, 16):
+            inflight[count] = 0
+            peak_counts[count] = 0
+            requested_offsets[count] = set()
+            ready[count] = threading.Event()
+            name = f"matrix-{count}.bin"
+            adb("shell", "am", "start", "-W",
+                "-n", args.package + "/com.abdownloadmanager.android.pages.add.AddDownloadActivity",
+                "-a", "android.intent.action.VIEW", "-d", "http://10.0.2.2:8789/" + name)
+            wait_for("Download", 40)
+            tap(wait_for("Settings"))
+            tap(wait_for("Thread Count"))
+            wait_for("OK")
+            adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+            adb("shell", "input", "keyevent", "KEYCODE_DEL", "KEYCODE_DEL", "KEYCODE_DEL")
+            adb("shell", "input", "text", str(count))
+            tap(wait_for("OK"))
+            wait_for("Extra Config")
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            if nodes(tree(), "Extra Config"):
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            tap(wait_for("Download"))
+
+            actual_hash = None
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                paths = adb("shell", "find", "/sdcard/Download", "-name", name, "-type", "f").decode().splitlines()
+                for path in paths:
+                    if not path.startswith("/sdcard/Download/") or not path.endswith("/" + name):
+                        continue
+                    output = adb("shell", "sha256sum", path).decode().split()
+                    if output and output[0] == expected_hash:
+                        actual_hash = output[0]
+                        break
+                if actual_hash:
+                    break
+                time.sleep(1)
+            observations[count] = {
+                "requested_connections": count,
+                "peak_overlapping_http_bodies": peak_counts[count],
+                "request_offsets": sorted(requested_offsets[count]),
+                "expected_sha256": expected_hash,
+                "actual_sha256": actual_hash,
+            }
+            (args.output / "range-matrix.json").write_text(json.dumps(observations, indent=2))
+            if (actual_hash != expected_hash or peak_counts[count] != count
+                    or len(requested_offsets[count]) < count):
+                raise RuntimeError(f"Unexpected Android range matrix result: {observations[count]}")
+
+            # Return to the launcher activity without restarting the application.
+            adb("shell", "am", "start", "-W", "-n",
+                args.package + "/com.abdownloadmanager.android.ui.MainActivity")
+        print("PASS: 1, 4 and 16 overlapping HTTP bodies and matching published SHA-256")
+    finally:
+        server.shutdown()
+        server.server_close()
+
 
 def visual_layout():
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
@@ -350,6 +491,8 @@ try:
         visual_layout()
     if args.phase in ("transfer", "all"):
         real_transfer()
+    if args.phase in ("matrix", "all"):
+        range_matrix()
 except Exception:
     try:
         capture("failure-" + args.phase + "-screen")

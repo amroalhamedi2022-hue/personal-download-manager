@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -68,7 +69,9 @@ fun <T> RenderSpinnerInSheet(
     description: StringSource? = null,
     render: @Composable (T) -> Unit,
 ) {
-    val verticalPadding = 4.dp
+    val screen = LocalConfiguration.current
+    val spaciousGlass = glass && screen.screenWidthDp >= 650 && screen.screenHeightDp >= 800
+    val verticalPadding = if (spaciousGlass) 6.dp else 4.dp
     val horizontalPadding = 16.dp
 
     val shape = myShapes.defaultRounded
