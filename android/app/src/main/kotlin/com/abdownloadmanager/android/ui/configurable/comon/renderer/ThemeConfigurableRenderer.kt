@@ -1,6 +1,19 @@
 package com.abdownloadmanager.android.ui.configurable.comon.renderer
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import com.abdownloadmanager.android.ui.GlassSurface
+import com.abdownloadmanager.shared.util.ui.icon.MyIcons
+import com.abdownloadmanager.shared.util.ui.widget.MyIcon
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -101,16 +114,19 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
             glass = true,
             description = Res.string.hyperget_theme_description.asStringSource(),
             render = {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 400.dp
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.ifThen(!enabled) {
                         alpha(0.5f)
                     }
                 ) {
-                    ThemePreview(it)
-                    Spacer(Modifier.width(16.dp))
+                    ThemePreview(it, wide)
+                    Spacer(Modifier.width(if (wide) 18.dp else 12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(cfg.describe(it).rememberString(), fontWeight = FontWeight.Medium,
+                            fontSize = if (wide) myTextSizes.lg else myTextSizes.base,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val description = when (it.id) {
                             "system" -> Res.string.hyperget_theme_system
@@ -129,25 +145,58 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                             color = myColors.onSurface.copy(alpha = .78f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                }
             })
     }
 
 }
 
 @Composable
-private fun ThemePreview(info: ThemeInfo) {
-    val colors = DefaultThemes.getAll().firstOrNull { it.id == info.id }
+private fun ThemePreview(info: ThemeInfo, wide: Boolean = false) {
+    val colors = remember(info.id) { DefaultThemes.getAll().firstOrNull { it.id == info.id } }
+    val thumbnail = Modifier.size(if (wide) 134.dp else 88.dp, if (wide) 40.dp else 34.dp)
     if (colors == null) {
-        Box(Modifier.size(88.dp, 40.dp).clip(RoundedCornerShape(9.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFFE7EEF6), Color(0xFF101D32)))))
+        SystemPreview(thumbnail)
         return
     }
     CompositionLocalProvider(LocalMyColors provides colors) {
-        Column(Modifier.size(88.dp, 44.dp).hyperGetGlass(9.dp).padding(7.dp)) {
-            Box(Modifier.width(27.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
-                .background(colors.onSurface.copy(alpha = .75f)))
-            Spacer(Modifier.height(6.dp))
-            ActiveLiquidProgress(.65f, Modifier.fillMaxWidth().height(9.dp), compact = true, active = false, completed = true)
+        Row(
+            thumbnail.hyperGetGlass(10.dp, surface = GlassSurface.Preview).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            MyIcon(MyIcons.pause, null, Modifier.padding(bottom = 11.dp).size(13.dp), tint = colors.onSurface)
+            Spacer(Modifier.width(if (wide) 12.dp else 7.dp))
+            ActiveLiquidProgress(.60f, Modifier.weight(1f).padding(bottom = 10.dp).height(5.dp),
+                compact = true, active = false, completed = true)
         }
+    }
+}
+
+@Composable
+private fun SystemPreview(modifier: Modifier) {
+    Canvas(modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, Color(0xFF547297), RoundedCornerShape(10.dp))) {
+        val w = size.width
+        val h = size.height
+        drawRect(Brush.horizontalGradient(listOf(Color(0xFF243D55), Color(0xFF071629))))
+        val day = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w * .59f, 0f)
+            lineTo(w * .47f, h)
+            lineTo(0f, h)
+            close()
+        }
+        clipPath(day) { drawRect(Brush.verticalGradient(listOf(Color(0xFF7993AE), Color(0xFF394F6A)))) }
+        val sun = Offset(w * .30f, h * .49f)
+        val moon = Offset(w * .73f, h * .49f)
+        val luminance = Color(0xFFE4EEFF)
+        val radius = h * .12f
+        drawCircle(luminance, radius, sun)
+        for (index in 0 until 8) {
+            val angle = index * PI / 4.0
+            val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
+            drawLine(luminance, sun + direction * (radius * 1.42f), sun + direction * (radius * 1.90f), 1.dp.toPx())
+        }
+        drawCircle(luminance, radius * 1.55f, moon)
+        drawCircle(Color(0xFF0F2035), radius * 1.43f, moon + Offset(radius * .66f, -radius * .49f))
     }
 }

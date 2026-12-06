@@ -12,12 +12,22 @@
 ## Work implemented on this branch, pending actual validation
 - Real drawer width cap based on available dp, modal layering, explicit close control; keep RTL and existing menu actions.
 - Single download dialog: real percentage and status, thicker liquid track, accessibility progress, bounded segment fractions/weights, visible segment separation, save tab selection, production filter of active versus all connections, localized Arabic/English, non-overlapping filter and rows.
-- E2E: deterministic real 32 MiB HTTP transfer, pause, resume, nonzero range request after resume, final SHA-256; screenshots for paused/resumed state.
+- E2E: deterministic real HTTP transfer, pause, resume, nonzero range request after resume, final SHA-256; screenshots for paused/resumed state.
 - Existing first-run, browser, notification identity, adaptive icon, dark/light palettes, home/landscape/phone checks retained.
+
+## Android validation evidence
+
+| Source | Reproducible result | Scope |
+| --- | --- | --- |
+| `ce976ec` / [run 47661886181](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47661886181) | Build and Android unit checks passed. Emulator failed before launch because `libpulse.so.0` was missing. | No app screenshots or device transfer result from this run. |
+| `8eb0ab3` / [run 47662721593](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47662721593) | Added the missing runner dependency. Real Android 13 layout, transfer and browser checks passed. | Previous UI baseline. This run is separate from validation of the redesigned UI and from owner approval. |
+
+- The visual harness captures the 3:4 reference framing separately from the 5:8 target tablet layout. Use the original images for overlays. Compare the in-app regions independently of system bars, browser page content, transfer timestamps and measured speeds.
+- Owner approval of the four in-app views and validation of the approved commit are open release gates.
 
 ## Mandatory remaining acceptance (do not mark done without evidence)
 1. Compare real screenshots with approved UI, portrait tablet first (Xiaomi Pad 5, 120 Hz), phone and landscape adaptive; scroll and sidebar gestures, typography, focus, RTL, reduced motion, contrast; preserve usable fallback for older devices.
-2. Single-download floating window: close/minimize/reopen, speed/ETA/size, completion options, segment states and accessible controls. Match approved Windows reference, optimize liquid animation and scrolling without unnecessary renders. Test actual frame pacing on physical tablet.
+2. Single-download floating window: close/minimize/reopen, speed/ETA/size, completion options, segment states and accessible controls. Compare with the approved active and paused Android references. Test actual frame pacing on physical tablet.
 3. Download engine: deterministic pause/resume across process death and restart; single/multi-connection Range tests (1/4/16), hash equality, rate limits, retries, cancellation, low storage, network interruption, queues, duplicates, integrity, error messages. Preserve existing Windows identity and partial-data policy.
 4. Expiring URL update: verify exact resource identity (strong ETag, size, response range); prevent retaining partial bytes for mismatched or missing validators; prove with positive and negative cases, including browser credential flow. Do not leak authorization/cookie data or silently overwrite partials.
 5. Browser capture, share/clipboard/batch, link extraction and file types, notifications incl. actions, storage/access permissions, background behavior, persistence and recovery on Android. Privacy and offline functionality where applicable.

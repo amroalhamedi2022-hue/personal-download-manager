@@ -73,7 +73,7 @@ fun RenderStatusFilterMenu(
             ActionButton(
                 text = myStringResource(Res.string.ok),
                 onClick = {
-                    component.setIsSortMenuShowing(false)
+                    component.setIsCategoryFilterShowing(false)
                 },
                 modifier = Modifier
                     .fillMaxWidth()

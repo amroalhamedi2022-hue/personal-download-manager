@@ -97,10 +97,10 @@ class HomeComponent(
     queueManager: QueueManager,
     openSourceLibrariesPageManager: OpenSourceLibrariesPageManager,
     translatorsPageManager: TranslatorsPageManager,
-    settingsPageManager: SettingsPageManager,
+    private val settingsPageManager: SettingsPageManager,
     perHostSettingsPageManager: PerHostSettingsPageManager,
-    browserPageManager: IBrowserPageManager,
-    aboutPageManager: AboutPageManager,
+    private val browserPageManager: IBrowserPageManager,
+    private val aboutPageManager: AboutPageManager,
     batchDownloadPageManager: BatchDownloadPageManager,
     defaultCategories: DefaultCategories,
     fileIconProvider: FileIconProvider,
@@ -183,6 +183,27 @@ class HomeComponent(
             sendEffect(Effects.ShareFiles(it))
         }
 
+    }
+
+    fun openBrowser() = browserPageManager.openBrowser(null)
+
+    fun openSettings() = settingsPageManager.openSettings()
+
+    fun openAbout() = aboutPageManager.openAboutPage()
+
+    fun showDownloadDetails(item: IDownloadItemState) {
+        if (item is ProcessingDownloadItemState) {
+            downloadDialogManager.openDownloadDialog(item.id)
+        } else {
+            onItemClicked(item)
+        }
+    }
+
+    fun showDownloads(status: DownloadStatusCategoryFilter) {
+        filterState.queueFilter = null
+        filterState.typeCategoryFilter = null
+        filterState.statusFilter = status
+        setIsShowingSearch(false)
     }
 
     fun onItemClicked(itemState: IDownloadItemState) {
@@ -329,6 +350,17 @@ class HomeComponent(
 
     val activeQueuesFlow = queueManager.activeQueuesFlow()
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val helpMenu = buildMenu {
+        +supportActionGroup
+        separator()
+        +createOpenOpenSourceThirdPartyLibrariesPage(openSourceLibrariesPageManager = openSourceLibrariesPageManager)
+        +createOpenTranslatorsPageAction(opeTranslatorsPageManager = translatorsPageManager)
+        +donate
+        separator()
+        +createCheckForUpdateAction(updateComponent)
+        +createOpenAboutPage(aboutPageManager)
+    }
+
     val mainMenu = buildMenu {
         +createOpenBrowserAction(browserPageManager = browserPageManager)
         separator()
@@ -363,10 +395,7 @@ class HomeComponent(
         +createPerHostSettingsPage(perHostSettingsPageManager = perHostSettingsPageManager)
         +createOpenSettingsAction(settingsPageManager = settingsPageManager)
         separator()
-        subMenu(
-            Res.string.help.asStringSource(),
-            MyIcons.question,
-        ) {
+        subMenu(Res.string.help.asStringSource(), MyIcons.question) {
             +supportActionGroup
             separator()
             +createOpenOpenSourceThirdPartyLibrariesPage(openSourceLibrariesPageManager = openSourceLibrariesPageManager)

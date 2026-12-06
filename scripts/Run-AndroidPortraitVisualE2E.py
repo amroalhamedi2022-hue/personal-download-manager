@@ -5,6 +5,7 @@ Only run on a disposable CI emulator; no user data, no debug APK delivery.
 import argparse
 import hashlib
 import http.server
+import io
 import json
 import threading
 import pathlib
@@ -14,6 +15,7 @@ import urllib.request
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 
 p = argparse.ArgumentParser()
 p.add_argument("--package", required=True)
@@ -73,8 +75,13 @@ def layout(width, height, density):
 def real_transfer():
     # Deterministic, bounded loopback-only fixture. Range support and throttling
     # keep the original downloader active long enough to capture both screens.
-    name = "hyperget-visual-fixture.bin"
-    payload = random.Random(0x48594745).randbytes(64 * 1024 * 1024)
+    name = "10MB.zip"
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as zip_file:
+        # Fix metadata as well as bytes so expected and observed hashes are repeatable.
+        entry = zipfile.ZipInfo("fixture.bin", (2026, 1, 1, 0, 0, 0))
+        zip_file.writestr(entry, random.Random(0x48594745).randbytes(10 * 1024 * 1024 - 120))
+    payload = archive.getvalue()
     expected = hashlib.sha256(payload).hexdigest()
     received = []
     throttle = threading.Lock()
@@ -125,7 +132,7 @@ def real_transfer():
                     for i in range(start,end+1,16384):
                         with throttle:
                             self.wfile.write(payload[i:min(end+1,i+16384)])
-                            time.sleep(0.032)
+                            time.sleep(0.09)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8788), Fixture)
@@ -135,17 +142,28 @@ def real_transfer():
         with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8788/"+name, headers={"Range":"bytes=0-255"}), timeout=5) as probe:
             assert probe.status == 206 and probe.headers["Content-Range"] == f"bytes 0-255/{len(payload)}"
             assert len(probe.read()) == 256
-        layout(1000,1600,200)
+        # The originals are 3:4. Phone and the target tablet's native 5:8 ratio are tested separately.
+        layout(1086, 1448, 217)
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
         tap(wait_for("Download"))
         wait_for("Pause", 90)
-        capture("06-active-download-dialog")
-        root = tree()
-        if not nodes(root, "Yes"):
+        capture("06-active-download-dialog-initial")
+        if not nodes(tree(), "Yes"):
             raise RuntimeError("Fixture did not establish resume support; refusing to claim pause/resume coverage")
-        # Pause only after bytes have actually arrived. Require the real Resume
-        # action and a subsequent HTTP request with nonzero byte offset.
-        time.sleep(5)
+        # Approach the approved screenshot's progress using acknowledged fixture bytes.
+        deadline = time.monotonic() + 105
+        while time.monotonic() < deadline:
+            current = tree()
+            percentages = [int(m.group(1)) for n in current.iter("node")
+                           if (m := re.match(r"^(\d+)% Downloading$", n.attrib.get("text", "")))]
+            if any(48 <= value < 86 for value in percentages):
+                break
+            if any(value >= 86 for value in percentages):
+                raise RuntimeError("Active transfer passed the visual capture window")
+            time.sleep(1)
+        else:
+            raise RuntimeError("Actual transfer did not reach the visual capture window")
+        capture("06-active-download-dialog")
         distinct_starts = sorted(set(start for start, end in received))
         if len(distinct_starts) < 2:
             raise RuntimeError("Multi-connection transfer not established before pause")
@@ -176,8 +194,15 @@ def real_transfer():
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
         wait_for(name, 60)
         capture("06c-restored-paused-home")
+        tap(wait_for("Menu"))
+        wait_for("Settings")
+        capture("06d-reference-home-and-sidebar")
+        tap(wait_for("Close"))
+        layout(1000, 1600, 200)
+        wait_for(name, 60)
+        capture("06e-paused-home-xiaomi-geometry")
         persisted_request_count = len(received)
-        tap(wait_for(name))
+        tap(wait_for("Resume"))
         deadline_restart = time.monotonic() + 45
         while time.monotonic() < deadline_restart:
             if any(start > 0 for start, end in received[persisted_request_count:]):
@@ -228,6 +253,7 @@ def visual_layout():
     layout(1000, 1600, 200)
     capture("01-tablet-welcome")
     if nodes(tree(), "Theme"):
+        layout(1086, 1448, 217)
         tap(wait_for("Theme"))
         wait_for("HyperGet · Frost")
         capture("01a-theme-picker-midnight")
@@ -240,6 +266,7 @@ def visual_layout():
         time.sleep(1)
         if nodes(tree(), "Close"):
             tap(wait_for("Close"))
+        layout(1000, 1600, 200)
     else:
         raise RuntimeError("First-run theme selector unavailable")
     for step in range(10):
@@ -270,7 +297,17 @@ def visual_layout():
     adb("shell","input","swipe",str(x),str(y),str(x+300),str(y),"600")
     wait_for("Settings")
     capture("03a-tablet-drawer-drag-open")
-    tap(wait_for("Close"))
+    item = wait_for("Settings")
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", item.attrib["bounds"]))
+    x, y = (x1 + x2) // 2, (y1 + y2) // 2
+    adb("shell", "input", "swipe", str(x), str(y), "4", str(y), "650")
+    deadline = time.monotonic() + 15
+    time.sleep(1)
+    while time.monotonic() < deadline and nodes(tree(), "Settings"):
+        time.sleep(1)
+    if nodes(tree(), "Settings"):
+        raise RuntimeError("Drawer stayed open after dragging it closed")
+    capture("03b-tablet-drawer-drag-closed")
     layout(1600, 1000, 200)
     wait_for("List is empty!")
     capture("04-tablet-landscape-home")

@@ -8,33 +8,32 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import com.abdownloadmanager.resources.Res
 import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.FileIconProvider
-import com.abdownloadmanager.shared.util.div
 import com.abdownloadmanager.shared.util.downloaderror.DownloadErrorReason
 import com.abdownloadmanager.shared.util.ui.WithContentAlpha
-import com.abdownloadmanager.shared.util.ui.myColors
 import ir.amirab.downloader.monitor.IDownloadItemState
 import ir.amirab.util.compose.resources.myStringResource
-import ir.amirab.util.ifThen
 
 
 @Composable
-fun DownloadList(
+internal fun DownloadList(
     downloadList: List<IDownloadItemState>,
     selectionList: List<Long>,
     onItemSelectionChange: (Long, Boolean) -> Unit,
     onItemClicked: (IDownloadItemState) -> Unit,
+    onQuickAction: (IDownloadItemState) -> Unit,
+    overview: DownloadOverview,
+    tablet: Boolean,
+    filterTitle: String,
+    onFilterClick: () -> Unit,
     fileIconProvider: FileIconProvider,
     onNewSelection: (List<Long>) -> Unit,
     lazyListState: LazyListState,
@@ -58,19 +57,19 @@ fun DownloadList(
     ) {
         changeAllSelection(false)
     }
-    val dividerColor = myColors.onBackground / 0.12f
     Box(modifier = modifier) {
         LazyColumn(
             state = lazyListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding
         ) {
-            item(key = "hyperget-overview") { DownloadOverviewHeader(downloadList) }
-            itemsIndexed(
+            item(key = "hyperget-overview") {
+                DownloadOverviewHeader(overview, tablet, filterTitle, onFilterClick)
+            }
+            items(
                 items = downloadList,
-                key = { _, item -> item.id }
-            ) { index, item ->
-                val isFirstItem = index == 0
+                key = { it.id },
+            ) { item ->
                 Column(
                     modifier = Modifier.animateItem()
                 ) {
@@ -95,21 +94,9 @@ fun DownloadList(
                             onItemSelectionChange(item.id, !wasInSelections)
                         },
                         fileIconProvider = fileIconProvider,
-                        modifier = Modifier.ifThen(!isFirstItem) {
-                            drawBehind {
-                                drawLine(
-                                    brush = Brush.horizontalGradient(
-                                        listOf(
-                                            Color.Transparent,
-                                            dividerColor,
-                                            Color.Transparent,
-                                        )
-                                    ),
-                                    start = Offset.Zero,
-                                    end = Offset(size.width, 0f)
-                                )
-                            }
-                        },
+                        onQuickAction = { onQuickAction(item) },
+                        tablet = tablet,
+                        modifier = Modifier,
                     )
                 }
             }
@@ -123,7 +110,7 @@ fun DownloadList(
                 WithContentAlpha(0.75f) {
                     Text(
                         myStringResource(Res.string.list_is_empty),
-                        Modifier.align(Alignment.Center).padding(top = androidx.compose.ui.unit.Dp(100f)),
+                        Modifier.align(Alignment.Center).padding(top = 100.dp),
                         maxLines = 1,
                     )
                 }

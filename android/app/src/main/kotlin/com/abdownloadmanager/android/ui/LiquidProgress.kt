@@ -5,10 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -23,30 +23,73 @@ import androidx.compose.ui.unit.dp
 import com.abdownloadmanager.shared.util.ui.myColors
 import com.abdownloadmanager.shared.util.ui.icon.MyIcons
 import com.abdownloadmanager.shared.util.ui.widget.MyIcon
+import ir.amirab.downloader.monitor.CompletedDownloadItemState
+import ir.amirab.downloader.monitor.IDownloadItemState
+import ir.amirab.downloader.monitor.ProcessingDownloadItemState
+import ir.amirab.downloader.monitor.UiPart
+import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.sin
 
-// Port of the Windows renderer at 97556dd; share a single draw-phase clock per screen.
-private val LocalLiquidAnimationPhase = compositionLocalOf<State<Float>> { mutableStateOf(0f) }
+// The Windows renderer supplies the blue-to-cyan palette and layered liquid treatment.
+private const val LiquidCycleNanos = 12_000_000_000.0
+private val LocalLiquidAnimationPhase = compositionLocalOf<State<Float>> { mutableFloatStateOf(0f) }
 private val referenceLiquidColors = listOf(
     Color(0xFF122AEF), Color(0xFF143CF5), Color(0xFF0766FC),
     Color(0xFF0795FB), Color(0xFF00C5F5), Color(0xFF00DFEB),
 )
 
-@Composable
-internal fun LiquidProgressClock(active: Boolean, content: @Composable () -> Unit) {
-    val phase = if (active) {
-        rememberInfiniteTransition(label = "liquid-screen").animateFloat(
-            initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(12000, easing = LinearEasing)),
-            label = "liquid-phase",
-        )
-    } else remember { mutableStateOf(0f) }
-    CompositionLocalProvider(LocalLiquidAnimationPhase provides phase, content = content)
+internal fun IDownloadItemState.downloadFraction(): Float? = when (this) {
+    is CompletedDownloadItemState -> 1f
+    is ProcessingDownloadItemState -> bytesFraction(progress, contentLength)
+}
+
+internal fun UiPart.downloadFraction(): Float? = bytesFraction(howMuchProceed, length)
+
+private fun bytesFraction(downloaded: Long, total: Long?): Float? {
+    if (total == null || total <= 0L) return null
+    return (downloaded.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
 }
 
 @Composable
-internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact: Boolean, active: Boolean = true, completed: Boolean = false) {
+internal fun LiquidProgressClock(active: Boolean, content: @Composable () -> Unit) {
+    val phase = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        val durationScale = coroutineContext[MotionDurationScale]
+        var previous = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                val scale = durationScale?.scaleFactor ?: 1f
+                if (scale > 0f) {
+                    val elapsed = (now - previous) / (LiquidCycleNanos * scale)
+                    phase.floatValue = ((phase.floatValue + elapsed) % 1.0).toFloat()
+                }
+                previous = now
+            }
+        }
+    }
+    CompositionLocalProvider(LocalLiquidAnimationPhase provides phase, content = content)
+}
+
+// Instance-local draw state preserves a connection's wave even if its neighbours are still active.
+private class TrackPhase {
+    private var lastClock: Float? = null
+    private var value = 0f
+
+    fun sample(clock: Float?): Float {
+        val previous = lastClock
+        if (clock != null && previous != null) {
+            value = (value + (clock - previous + 1f) % 1f) % 1f
+        }
+        lastClock = clock
+        return value
+    }
+}
+
+@Composable
+internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact: Boolean, active: Boolean = true, completed: Boolean = false,
+) {
     val colors = myColors
     val palette = when (colors.id) {
         "hyperget_dark" -> referenceLiquidColors
@@ -54,7 +97,11 @@ internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact:
     }
     LiquidProgressTrack(
         progress = progress,
-        colors = if (active || completed) palette else palette.map { lerp(it, colors.surface, 0.58f) },
+        colors = palette,
+        mutedColors = if (colors.id == "hyperget_dark") {
+            listOf(Color(0xFF183252), Color(0xFF203C62), Color(0xFF2A4E79), Color(0xFF4B82B4))
+        } else palette.map { lerp(it, colors.surface, 0.58f) },
+        vivid = active || completed,
         active = active,
         modifier = modifier,
         bubbleCount = if (compact) 2 else 3,
@@ -68,6 +115,8 @@ internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact:
 internal fun LiquidProgressTrack(
     progress: Float?,
     colors: List<Color>,
+    mutedColors: List<Color>,
+    vivid: Boolean,
     active: Boolean,
     modifier: Modifier,
     bubbleCount: Int,
@@ -83,13 +132,17 @@ internal fun LiquidProgressTrack(
         targetValue = progress?.coerceIn(0f, 1f) ?: 0f,
         animationSpec = tween(700, easing = LinearEasing),
     )
+    val brightness = animateFloatAsState(if (vivid) 1f else 0f, tween(260))
     val sharedPhase = LocalLiquidAnimationPhase.current
+    val trackPhase = remember { TrackPhase() }
     val trackShape = CircleShape
     // The approved light window retains its existing pale glass channel.
     // Home passes theme.surface so the unfilled portion is navy on dark mode,
     // rather than a white rectangle sitting alongside the blue liquid.
-    val trackBrush = unfilledTrackColor?.let { SolidColor(it) }
-        ?: Brush.horizontalGradient(listOf(Color(0xFFEAF0F7), Color(0xFFDDE5F0)))
+    val channel = unfilledTrackColor ?: Color(0xFFE4EBF5)
+    val trackBrush = Brush.verticalGradient(
+        listOf(lerp(channel, Color.White, .055f), channel, lerp(channel, Color.White, .045f)),
+    )
 
     Box(
         modifier
@@ -101,24 +154,31 @@ internal fun LiquidProgressTrack(
             Modifier.fillMaxSize().drawWithCache {
                 // All brushes and mutable paths are created on cache invalidation,
                 // not on each phase tick. All tracks share the outer animation clock.
-                val liquidBrush = Brush.horizontalGradient(
-                    colors = colors,
-                    startX = 0f,
-                    endX = size.width.coerceAtLeast(1f),
-                )
+                val gradientEnd = size.width.coerceAtLeast(1f)
+                val liquidBrush = Brush.horizontalGradient(colors, startX = 0f, endX = gradientEnd)
+                val mutedBrush = Brush.horizontalGradient(mutedColors, startX = 0f, endX = gradientEnd)
                 val glassTop = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (active) 0.48f else 0.25f),
-                        Color.White.copy(alpha = 0.11f),
-                        Color.Transparent,
-                    ),
-                    startY = 0f,
-                    endY = size.height * 0.34f,
+                    0f to Color.White.copy(alpha = .70f),
+                    .18f to Color.White.copy(alpha = .21f),
+                    .55f to Color.Transparent,
+                    1f to Color.Transparent,
+                    endY = size.height.coerceAtLeast(1f),
                 )
                 val glassDepth = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color(0xFF06265C).copy(alpha = 0.24f)),
-                    startY = size.height * 0.4f,
-                    endY = size.height,
+                    0f to Color.Transparent,
+                    .47f to Color.Transparent,
+                    .92f to Color(0xFF021C61).copy(alpha = .24f),
+                    1f to Color(0xFF68C9FF).copy(alpha = .24f),
+                    endY = size.height.coerceAtLeast(1f),
+                )
+                val reflection = Brush.verticalGradient(
+                    listOf(Color(0xFFBDFAFF).copy(alpha = .38f), Color(0xFF62C6FF).copy(alpha = .08f), Color.Transparent),
+                    endY = size.height.coerceAtLeast(1f),
+                )
+                val bubble = Brush.radialGradient(
+                    listOf(Color(0xFFCCF9FF).copy(alpha = .82f), Color(0xFF8BCDFF).copy(alpha = .52f),
+                        Color(0xFF5899D9).copy(alpha = .20f)),
+                    center = Offset(-.28f, -.38f), radius = 1.55f,
                 )
                 val fillClip = Path()
                 val surfaceWave = Path()
@@ -128,19 +188,20 @@ internal fun LiquidProgressTrack(
                     if (size.width <= 0f || size.height <= 0f || (progress == null && !active)) {
                         return@onDrawBehind
                     }
-                    val phase = if (active) sharedPhase.value else 0.34f
+                    val phase = trackPhase.sample(if (active) sharedPhase.value else null)
+                    val light = brightness.value
                     val fraction = if (progress == null) {
                         // An unknown-size transfer uses a traveling capsule.
                         // Known-size transfers never use this animation for progress.
                         0.32f
-                    } else animatedProgress.value.coerceIn(0f, 1f)
+                    } else if (active || vivid) animatedProgress.value.coerceIn(0f, 1f) else progress.coerceIn(0f, 1f)
                     val fillWidth = size.width * fraction
                     if (fillWidth <= 0f) return@onDrawBehind
 
                     val radius = (size.height / 2f)
                         .coerceAtMost(fillWidth / 2f)
                     val startX = if (progress == null) {
-                        (size.width - fillWidth) * phase.coerceIn(0f, 1f)
+                        (size.width - fillWidth) * ((1f - kotlin.math.cos(phase * 2 * PI).toFloat()) / 2f)
                     } else 0f
                     val finishX = startX + fillWidth
                     fillClip.reset()
@@ -154,78 +215,59 @@ internal fun LiquidProgressTrack(
                             translate(left = startX, top = 0f)
                             scale(scaleX = fraction, scaleY = 1f, pivot = Offset.Zero)
                         }) {
-                            drawRect(brush = liquidBrush, size = Size(size.width, size.height))
+                            if (light < 1f) drawRect(brush = mutedBrush)
+                            if (light > 0f) drawRect(brush = liquidBrush, alpha = light)
                         }
                         drawRect(brush = glassDepth)
                         drawRect(brush = glassTop)
 
-                        // Two traveling crests inside the fluid, matching the
-                        // brighter rolling surface visible in the approved image.
-                        // The geometry is clipped to the real downloaded fraction.
+                        val angle = phase * 2.0 * PI
+                        val crest = sin(angle).toFloat()
                         surfaceWave.reset()
                         surfaceWave.moveTo(startX, 0f)
                         surfaceWave.lineTo(finishX, 0f)
-                        for (step in 24 downTo 0) {
-                            val x = startX + fillWidth * step / 24f
-                            val angle = (step / 24f * PI * 2.0 + phase * PI * 2.0)
-                            val y = size.height * (0.19f + sin(angle).toFloat() * 0.09f)
-                            surfaceWave.lineTo(x, y)
-                        }
+                        surfaceWave.lineTo(finishX, size.height * (.13f + crest * .10f))
+                        surfaceWave.cubicTo(
+                            startX + fillWidth * .76f, size.height * (.06f - crest * .16f),
+                            startX + fillWidth * .71f, size.height * (.86f - crest * .14f),
+                            startX + fillWidth * .45f, size.height * (.62f + crest * .10f),
+                        )
+                        surfaceWave.cubicTo(
+                            startX + fillWidth * .24f, size.height * (.46f + crest * .12f),
+                            startX + fillWidth * .16f, size.height * (.08f - crest * .10f),
+                            startX, size.height * (.12f + crest * .10f),
+                        )
                         surfaceWave.close()
-                        drawPath(surfaceWave, color = Color.White.copy(alpha = if (active) 0.20f else 0.12f))
+                        drawPath(surfaceWave, reflection, alpha = .53f + .47f * light)
 
                         secondaryWave.reset()
-                        secondaryWave.moveTo(startX, 0f)
-                        secondaryWave.lineTo(finishX, 0f)
-                        for (step in 24 downTo 0) {
-                            val x = startX + fillWidth * step / 24f
-                            val angle = (step / 24f * PI * 2.0 - phase * PI * 2.0)
-                            val y = size.height * (0.27f + sin(angle).toFloat() * 0.08f)
-                            secondaryWave.lineTo(x, y)
-                        }
-                        secondaryWave.close()
-                        drawPath(secondaryWave, color = Color(0xFFB3FFFF).copy(alpha = if (active) 0.15f else 0.08f))
+                        secondaryWave.moveTo(startX, size.height * .69f)
+                        secondaryWave.cubicTo(startX + fillWidth * .36f, size.height * (.93f - crest * .12f),
+                            startX + fillWidth * .63f, size.height * (.53f + crest * .14f),
+                            finishX, size.height * .72f)
+                        drawPath(secondaryWave, Color(0xFF55D8FF).copy(alpha = .10f + .16f * light),
+                            style = Stroke(width = size.height * .07f))
 
-                        // Keep completed/paused parts still and uncluttered. Bubble
-                        // density follows the actual filled width, so a narrow part
-                        // never receives the same number as the full-size track.
                         if (fillWidth > size.height * 1.1f) {
-                            val visibleBubbleCount = bubbleCount.coerceAtMost(
-                                (fillWidth / (size.height * if (compact) 0.50f else 0.60f))
-                                    .toInt().coerceAtLeast(0)
-                            )
-                            repeat(visibleBubbleCount) { index ->
-                                // Golden-ratio spacing avoids obvious rows or clumps.
-                                // The small sinusoidal drift is continuous at phase wrap.
-                                val drift = (
-                                    index * 0.618034f + 0.13f +
-                                        sin(phase.toDouble() * PI * 2.0 + index).toFloat() * 0.018f
-                                ) % 1f
-                                val lift = 0.5f + 0.32f * sin((phase * 2.0 * PI + index * 2.1)).toFloat()
-                                val bubbleRadius = size.height * (0.13f + (index % 3) * 0.026f)
-                                val center = Offset(
-                                    x = startX + fillWidth * (0.08f + drift * 0.84f),
-                                    y = size.height * (0.88f - lift * 0.74f),
-                                )
-                                drawCircle(Color.White.copy(alpha = 0.11f), bubbleRadius * 1.6f, center)
-                                drawCircle(Color(0xFFB1F9FF).copy(alpha = 0.12f), bubbleRadius * 0.95f, center)
-                                drawCircle(
-                                    color = Color.White.copy(alpha = if (index % 3 == 0) 0.66f else 0.43f),
-                                    radius = bubbleRadius,
-                                    center = center,
-                                    style = Stroke(width = (bubbleRadius * 0.13f).coerceAtLeast(0.6f)),
-                                )
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.86f),
-                                    radius = bubbleRadius * 0.11f,
-                                    center = Offset(center.x - bubbleRadius * 0.31f, center.y - bubbleRadius * 0.33f),
-                                )
+                            val visibleBubbleCount = bubbleCount.coerceAtMost((fillWidth / size.height).toInt())
+                            for (index in 0 until visibleBubbleCount) {
+                                val drift = sin(angle + index * 2.1).toFloat()
+                                val x = startX + fillWidth * ((index + .68f) / visibleBubbleCount + drift * .025f)
+                                val y = size.height * (.53f + drift * .12f)
+                                val radiusInPixels = size.height * (if (compact) .21f else .25f)
+                                withTransform({
+                                    translate(x, y)
+                                    scale(radiusInPixels, radiusInPixels, Offset.Zero)
+                                }) {
+                                    drawCircle(brush = bubble, radius = 1f, center = Offset.Zero,
+                                        alpha = .58f + light * .42f)
+                                }
                             }
                         }
                     }
                     // A thin glass edge helps the fluid stand out on light backgrounds.
                     drawRoundRect(
-                        color = Color.White.copy(alpha = if (active) 0.48f else 0.22f),
+                        color = Color(0xFFA5DFFF).copy(alpha = .31f + light * .43f),
                         topLeft = Offset(startX, 0f),
                         size = Size(fillWidth, size.height),
                         cornerRadius = CornerRadius(radius),

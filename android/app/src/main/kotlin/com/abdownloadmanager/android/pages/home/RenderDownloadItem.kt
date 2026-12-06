@@ -1,6 +1,14 @@
 package com.abdownloadmanager.android.pages.home
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
 import com.abdownloadmanager.android.ui.ActiveLiquidProgress
+import com.abdownloadmanager.android.ui.GlassSurface
+import com.abdownloadmanager.android.ui.downloadFraction
+import com.abdownloadmanager.resources.Res
+import ir.amirab.util.compose.resources.myStringResource
 import com.abdownloadmanager.android.ui.hyperGetGlass
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
@@ -23,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import com.abdownloadmanager.shared.singledownloadpage.createStatusStringWithReason
@@ -52,116 +61,87 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-private const val PROGRESS_HEIGHT = 18
-
 @Composable
 fun RenderDownloadItem(
     checked: Boolean?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onQuickAction: () -> Unit,
+    tablet: Boolean,
     downloadItem: IDownloadItemState,
     errorReason: DownloadErrorReason?,
     fileIconProvider: FileIconProvider,
     modifier: Modifier,
 ) {
-    Row(
-        modifier
-    ) {
-        WithContentColor(
-            myColors.onSurface,
+    WithContentColor(myColors.onSurface) {
+        Column(
+            modifier.fillMaxWidth()
+                .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 6.dp)
+                .hyperGetGlass(radius = if (tablet) 24.dp else 18.dp, selected = checked == true)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = if (tablet) 20.dp else 12.dp, vertical = if (tablet) 17.dp else 12.dp),
         ) {
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                    .hyperGetGlass(selected = checked == true)
-                    .let {
-                        if (checked == true) {
-                            val selectionColor = myColors.onBackground
-                            it.background(myColors.selectionGradient(0.15f, 0.03f, selectionColor))
-                        } else {
-                            it.border(1.dp, Color.Transparent)
-                        }
-                    }
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = onLongClick,
-                    )
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AnimatedVisibility(
-                        checked != null
-                    ) {
-                        Row {
-                            val isChecked = checked ?: false
-                            CheckBox(
-                                value = isChecked,
-                                onValueChange = { onLongClick() },
-                                size = 18.dp,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                        }
-                    }
-                    RenderFileIcon(
-                        downloadItem = downloadItem,
-                        fileIconProvider = fileIconProvider,
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (checked != null) {
+                    CheckBox(value = checked, onValueChange = { onLongClick() }, size = 18.dp)
                     Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            downloadItem.name,
-                            fontSize = myTextSizes.xl,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                }
+                RenderFileIcon(downloadItem, fileIconProvider, if (tablet) 52.dp else 42.dp)
+                Spacer(Modifier.width(if (tablet) 14.dp else 8.dp))
+                Text(downloadItem.name, fontSize = if (tablet) myTextSizes.xl else myTextSizes.lg,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                if (checked == null) {
+                    val state = downloadItem as? ProcessingDownloadItemState
+                    val canPause = state?.canBePaused() == true
+                    if (canPause || state?.canBeResumed() == true) {
+                        Spacer(Modifier.width(8.dp))
+                        MyIcon(
+                            if (canPause) MyIcons.pause else MyIcons.resume,
+                            myStringResource(if (canPause) Res.string.pause else Res.string.resume),
+                            Modifier.hyperGetGlass(13.dp, surface = GlassSurface.Control)
+                                .clickable(onClick = onQuickAction).padding(12.dp).size(20.dp),
                         )
-                        if (checked == null && downloadItem is ProcessingDownloadItemState) {
-                            val canPause = downloadItem.canBePaused()
-                            if (canPause || downloadItem.canBeResumed()) {
-                                MyIcon(if (canPause) MyIcons.pause else MyIcons.resume,
-                                    ir.amirab.util.compose.resources.myStringResource(if (canPause) com.abdownloadmanager.resources.Res.string.pause else com.abdownloadmanager.resources.Res.string.resume),
-                                    Modifier.hyperGetGlass(12.dp, selected = true)
-                                        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                                        .padding(12.dp).size(20.dp))
-                            }
-                        }
-                        }
                     }
+                    Spacer(Modifier.width(8.dp))
+                    HomeOverflow(onClick = onLongClick)
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                            RenderProgressBar(
-                                downloadItem, Modifier
-                                    .weight(1f)
-                                    .height(PROGRESS_HEIGHT.dp)
-                                    .semantics {
-                                        val percent = (downloadItem as? ProcessingDownloadItemState)?.percent
-                                        progressBarRangeInfo = when {
-                                            downloadItem is CompletedDownloadItemState -> ProgressBarRangeInfo(1f, 0f..1f)
-                                            percent != null -> ProgressBarRangeInfo((percent / 100f).coerceIn(0f, 1f), 0f..1f)
-                                            else -> ProgressBarRangeInfo.Indeterminate
-                                        }
-                                    }
-                            )
-                            val percent = when (downloadItem) {
-                                is CompletedDownloadItemState -> 100
-                                is ProcessingDownloadItemState -> downloadItem.percent
-                            }
-                            if (percent != null) {
-                                Spacer(Modifier.width(8.dp))
-                                Text("${percent.coerceIn(0, 100)}%", fontSize = myTextSizes.sm,
-                                    modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
-                            }
+            }
+            val progress = downloadItem.downloadFraction()
+            Spacer(Modifier.height(if (tablet) 18.dp else 12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RenderProgressBar(
+                    downloadItem,
+                    Modifier.weight(1f).height(if (tablet) 26.dp else 18.dp).semantics {
+                        progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
+                            ?: ProgressBarRangeInfo.Indeterminate
+                    },
+                )
+                if (progress != null) {
+                    Spacer(Modifier.width(10.dp))
+                    Text("${(progress * 100).toInt()}%", fontSize = myTextSizes.base,
+                        modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
                 }
-                Spacer(Modifier.height(10.dp))
-                RenderSubTexts(downloadItem, errorReason)
+            }
+            Spacer(Modifier.height(10.dp))
+            RenderSubTexts(downloadItem, errorReason)
+        }
+    }
+}
+
+@Composable
+internal fun HomeOverflow(onClick: () -> Unit) {
+    val label = myStringResource(Res.string.hyperget_download_actions)
+    val color = myColors.onSurface
+    Box(
+        Modifier.size(46.dp).hyperGetGlass(13.dp, surface = GlassSurface.Control)
+            .clickable(onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(18.dp)) {
+            for (index in 0..2) {
+                drawCircle(color, radius = 1.55.dp.toPx(),
+                    center = Offset(size.width / 2, size.height * (.2f + .3f * index)))
             }
         }
     }
@@ -188,7 +168,7 @@ fun RenderProgressLight(itemState: IDownloadItemState) {
     }
     Box(
         modifier = Modifier
-            .size((PROGRESS_HEIGHT).dp)
+            .size(18.dp)
             .background(color, CircleShape),
     )
 }
@@ -207,8 +187,13 @@ fun RenderSubTexts(itemState: IDownloadItemState, errorReason: DownloadErrorReas
             Box(Modifier.weight(1.25f)) {
                 RenderLeftSubText(itemState, Modifier.fillMaxWidth())
             }
-            Box(Modifier.weight(1f).hyperGetGlass(9.dp).padding(horizontal = 4.dp, vertical = 3.dp)) {
-                RenderCenterSubText(itemState, errorReason, Modifier.fillMaxWidth())
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.hyperGetGlass(14.dp, surface = GlassSurface.Control)
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    RenderCenterSubText(itemState, errorReason, Modifier)
+                }
             }
             Box(Modifier.weight(1f)) {
                 RenderRightSubText(itemState, Modifier.fillMaxWidth())
@@ -327,7 +312,7 @@ fun RenderLeftSubText(itemState: IDownloadItemState, modifier: Modifier) {
             buildString {
                 progressStringOrNull?.let {
                     append(it.rememberString())
-                    append("/")
+                    append(" / ")
                 }
                 append(totalSizeString.rememberString())
             }
@@ -354,11 +339,12 @@ fun RenderLeftSubText(itemState: IDownloadItemState, modifier: Modifier) {
 private fun RenderFileIcon(
     downloadItem: IDownloadItemState,
     fileIconProvider: FileIconProvider,
+    badgeSize: Dp,
 ) {
     MyIcon(
         icon = fileIconProvider.rememberIcon(downloadItem.name),
         contentDescription = null,
-        modifier = Modifier.size(48.dp).hyperGetGlass(14.dp).padding(10.dp),
+        modifier = Modifier.size(badgeSize).hyperGetGlass(15.dp, surface = GlassSurface.Control).padding(11.dp),
     )
 }
 
@@ -367,18 +353,10 @@ private fun RenderProgressBar(
     itemState: IDownloadItemState,
     modifier: Modifier,
 ) {
-    val progress = when (itemState) {
-        is CompletedDownloadItemState -> 100
-        is ProcessingDownloadItemState -> when (val status = itemState.status) {
-            is DownloadJobStatus.PreparingFile -> status.percent
-            else -> itemState.percent
-        }
-    }?.let {
-        (it / 100f).coerceIn(0f, 1f)
-    }
+    val progress = itemState.downloadFraction()
 
     val status = itemState.statusOrFinished()
-    ActiveLiquidProgress(progress, modifier, compact = true,
+    ActiveLiquidProgress(progress, modifier, compact = false,
         active = status == DownloadJobStatus.Downloading,
         completed = status == DownloadJobStatus.Finished)
 }

@@ -1,6 +1,8 @@
 package com.abdownloadmanager.android.pages.singledownload
 
 import com.abdownloadmanager.android.ui.ActiveLiquidProgress
+import com.abdownloadmanager.android.ui.GlassSurface
+import com.abdownloadmanager.android.ui.downloadFraction
 import com.abdownloadmanager.android.ui.LiquidProgressClock
 import com.abdownloadmanager.android.ui.hyperGetGlass
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +23,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -83,10 +88,10 @@ fun ProgressDownloadPage(
     var selectedTab by rememberSaveable { mutableStateOf(SingleDownloadPageSections.Info) }
     val showPartInfo by singleDownloadComponent.showPartInfo.collectAsState()
     val setShowPartInfo = singleDownloadComponent::setShowPartInfo
-    val horizontalPadding = 16.dp
+    val horizontalPadding = 18.dp
 
     LiquidProgressClock(itemState.status == DownloadJobStatus.Downloading) {
-    Column {
+    Column(Modifier.padding(horizontal = 6.dp)) {
         Column(
             Modifier
                 .clip(myShapes.defaultRounded)
@@ -126,18 +131,27 @@ fun ProgressDownloadPage(
                 }
             }
         }
-        //tabs
-        MyTabRow {
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.padding(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             for (tab in tabs) {
-                MyTab(
-                    selected = tab == selectedTab,
-                    onClick = {
-                        selectedTab = tab
-                    },
-                    icon = tab.icon,
-                    title = tab.title,
-                    selectionBackground = myColors.primary.copy(alpha = .18f)
-                )
+                val selected = tab == selectedTab
+                Row(
+                    Modifier.weight(1f, fill = false).heightIn(min = 42.dp)
+                        .then(if (selected) Modifier.hyperGetGlass(16.dp, selected = true, surface = GlassSurface.Control)
+                            else Modifier)
+                        .selectable(selected = selected, role = Role.Tab) { selectedTab = tab }
+                        .padding(horizontal = 9.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MyIcon(tab.icon, null, Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tab.title.rememberString(), fontSize = myTextSizes.base,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Spacer(
@@ -154,20 +168,18 @@ fun ProgressDownloadPage(
                 Modifier
                     .padding(horizontal = horizontalPadding)
             ) {
-                Spacer(Modifier.size(14.dp))
+                Spacer(Modifier.height(18.dp))
                 RenderProgressBar(itemState)
-                Spacer(Modifier.size(14.dp))
+                Spacer(Modifier.height(15.dp))
                 RenderParts(
                     itemState.parts,
                     itemState.status == DownloadJobStatus.Downloading,
                     Modifier
                         .height(8.dp)
-                        .clip(myShapes.defaultRounded)
-                        .background(myColors.onBackground / 15)
                 )
-                Spacer(Modifier.size(mySpacings.largeSpace))
+                Spacer(Modifier.height(19.dp))
                 RenderActions(itemState, singleDownloadComponent, showPartInfo, setShowPartInfo)
-                Spacer(Modifier.size(mySpacings.largeSpace))
+                Spacer(Modifier.height(18.dp))
             }
             AnimatedVisibility(showPartInfo) {
                 RenderPartInfo(
@@ -227,18 +239,10 @@ private fun RenderOnCompletion(
 
 @Composable
 private fun RenderProgressBar(itemState: IDownloadItemState) {
-    val progress = when (itemState) {
-        is CompletedDownloadItemState -> 100
-        is ProcessingDownloadItemState -> when (val status = itemState.status) {
-            is DownloadJobStatus.PreparingFile -> status.percent
-            else -> itemState.percent
-        }
-    }?.let {
-        (it / 100f).coerceIn(0f, 1f)
-    }
+    val progress = itemState.downloadFraction()
 
     val status = itemState.statusOrFinished()
-    ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(22.dp).semantics {
+    ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(30.dp).semantics {
         progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
             ?: ProgressBarRangeInfo.Indeterminate
     }, compact = false, active = status == DownloadJobStatus.Downloading,
@@ -372,12 +376,12 @@ private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem) {
     val value = propertyItem.value
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
     ) {
         WithContentAlpha(0.75f) {
             Text(
                 text = "${title.rememberString()}:",
-                modifier = Modifier.weight(0.38f),
+                modifier = Modifier.weight(0.30f),
                 maxLines = 1,
                 fontSize = myTextSizes.base
             )
@@ -389,7 +393,7 @@ private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem) {
                     .basicMarquee(
                         iterations = 2
                     )
-                    .weight(0.62f),
+                    .weight(0.70f),
                 maxLines = 1,
                 fontSize = myTextSizes.base,
                 color = when (propertyItem.valueState) {
@@ -414,7 +418,6 @@ private fun RenderInfo(
             .padding(top = 8.dp)
     ) {
         for (propertyItem in singleDownloadComponent.extraDownloadProgressInfo.collectAsState().value) {
-            Spacer(Modifier.height(2.dp))
             RenderPropertyItem(propertyItem)
         }
     }
@@ -480,17 +483,13 @@ private fun PartInfoButton(
 ) {
     val partsInfoTitle = Res.string.parts_info.asStringSource()
     Tooltip(partsInfoTitle) {
-        IconActionButton(
-            onClick = {
-                onClick(!showing)
-            },
-            contentDescription = partsInfoTitle,
-            icon = if (showing) {
-                MyIcons.up
-            } else {
-                MyIcons.down
-            }
-        )
+        Box(
+            Modifier.size(50.dp).hyperGetGlass(15.dp, surface = GlassSurface.Control)
+                .clickable { onClick(!showing) },
+            contentAlignment = Alignment.Center,
+        ) {
+            MyIcon(if (showing) MyIcons.up else MyIcons.down, partsInfoTitle.rememberString(), Modifier.size(22.dp))
+        }
     }
 }
 
@@ -502,21 +501,21 @@ private fun SingleDownloadPageButton(
     icon: IconSource? = null,
     modifier: Modifier,
 ) {
-    ActionButton(
-        modifier = modifier.heightIn(min = 48.dp).hyperGetGlass(16.dp, selected = icon == MyIcons.pause || icon == MyIcons.resume),
-        text = text,
-        start = {
-            icon?.let {
-                Row {
-                    MyIcon(it, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                }
-            }
-        },
-        contentPadding = PaddingValues(vertical = 14.dp, horizontal = 16.dp),
-        contentColor = color,
-        onClick = onClick,
-    )
+    val primary = icon == MyIcons.pause || icon == MyIcons.resume
+    Row(
+        modifier.heightIn(min = 50.dp)
+            .hyperGetGlass(15.dp, selected = primary, surface = GlassSurface.Control)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        icon?.let {
+            MyIcon(it, null, Modifier.size(18.dp), tint = color)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, color = color, fontSize = myTextSizes.base, fontWeight = FontWeight.Medium)
+    }
 }
 
 @Composable
@@ -665,7 +664,7 @@ private fun RenderParts(parts: List<UiPart>, active: Boolean, modifier: Modifier
 
 @Composable
 private fun RenderPart(part: UiPart, active: Boolean, modifier: Modifier) {
-    val partProgress = part.percent?.let { (it / 100f).coerceIn(0f, 1f) } ?: 0f
+    val partProgress = part.downloadFraction()
     ActiveLiquidProgress(partProgress, modifier, compact = true,
         active = active && part.status == PartDownloadStatus.ReceivingData,
         completed = active && part.status == PartDownloadStatus.Completed)

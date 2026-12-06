@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: ['feature/hyperget-android-1.0.2']
-    paths: ['.github/workflows/hyperget-android-validation.yml']
+    paths:
+      - '.github/workflows/hyperget-android-validation.yml'
+      - 'scripts/Run-AndroidPortraitVisualE2E.py'
 permissions:
   contents: read
 concurrency:
@@ -202,6 +204,7 @@ jobs:
             [[ "$(timeout 8 adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || return 1
             [[ "$(timeout 8 adb shell getprop ro.build.version.sdk | tr -d '\r')" == 33 ]] || return 1
             timeout 20 adb shell input keyevent 82 || return 1
+            timeout 15 adb shell cmd overlay enable --user 0 com.android.internal.systemui.navbar.gestural || return 1
             timeout 90 adb install -g "$apk" | tee "$evidence/install-$backend.txt" | grep -x Success || return 1
             timeout 15 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || return 1
             timeout 10 adb logcat -b crash -c || return 1
@@ -219,7 +222,7 @@ jobs:
             return 1
           }
           ready=false
-          for gpu in swiftshader lavapipe; do
+          for gpu in lavapipe swiftshader; do
             echo "Attempting supported renderer: $gpu"
             if boot "$gpu"; then ready=true; break; fi
             collect

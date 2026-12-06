@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import com.abdownloadmanager.android.ui.hyperGetGlass
+import com.abdownloadmanager.android.ui.GlassSurface
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import com.abdownloadmanager.resources.Res
 import com.abdownloadmanager.shared.ui.configurable.defaultValueToString
 import com.abdownloadmanager.shared.ui.widget.TransparentIconActionButton
 import com.abdownloadmanager.shared.util.div
+import com.abdownloadmanager.shared.util.ui.LocalContentColor
 import com.abdownloadmanager.shared.util.ui.VerticalScrollableContent
 import com.abdownloadmanager.shared.util.ui.WithContentAlpha
 import com.abdownloadmanager.shared.util.ui.WithContentColor
@@ -119,7 +121,7 @@ fun <T> RenderSpinnerInSheet(
                                         )
                                     }
                                     .then(if (glass) Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        .hyperGetGlass(14.dp, selected) else Modifier)
+                                        .hyperGetGlass(13.dp, selected, GlassSurface.Row) else Modifier)
                                     .clickable(onClick = {
                                         onSelect(p)
                                     })
@@ -142,8 +144,13 @@ fun <T> RenderSpinnerInSheet(
                                 if (selected) {
                                     MyIcon(
                                         MyIcons.check, null, Modifier
-                                            .padding(4.dp)
-                                            .size(16.dp)
+                                            .padding(2.dp)
+                                            .size(19.dp)
+                                            .then(if (glass) Modifier
+                                                .border(1.5.dp, myColors.secondary, CircleShape)
+                                                .background(myColors.primary.copy(alpha = .35f), CircleShape)
+                                                .padding(3.dp) else Modifier),
+                                        tint = if (glass) myColors.onSurface else LocalContentColor.current,
                                     )
                                 } else if (glass) {
                                     Box(Modifier.padding(4.dp).size(16.dp).border(1.dp, myColors.onSurface.copy(alpha = .5f), CircleShape))

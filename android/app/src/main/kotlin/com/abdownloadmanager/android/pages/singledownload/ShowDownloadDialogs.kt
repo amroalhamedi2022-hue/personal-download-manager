@@ -8,6 +8,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.abdownloadmanager.android.ui.GlassSurface
+import com.abdownloadmanager.android.ui.downloadFraction
 import com.abdownloadmanager.android.ui.hyperGetGlass
 import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
@@ -29,18 +34,6 @@ import ir.amirab.downloader.monitor.ProcessingDownloadItemState
 import ir.amirab.util.compose.asStringSource
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
-
-@Composable
-private fun getDownloadTitle(itemState: IDownloadItemState): String {
-    return buildString {
-        if (itemState is ProcessingDownloadItemState && itemState.percent != null) {
-            append("${itemState.percent}%")
-            append(" ")
-        }
-        append(createStatusString(itemState).rememberString())
-    }
-}
-
 
 @Composable
 fun ShowDownloadDialog(
@@ -67,20 +60,30 @@ fun ShowDownloadDialog(
                 SheetHeader(
                     headerTitle = {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
-                            MyIcon(MyIcons.file, null, Modifier.size(52.dp).hyperGetGlass(15.dp).padding(12.dp))
-                            Spacer(Modifier.width(14.dp))
-                            Text(getDownloadTitle(downloadItemState), fontSize = myTextSizes.x2l,
-                                fontWeight = FontWeight.Medium, maxLines = 2)
+                            MyIcon(singleDownloadComponent.fileIconProvider.rememberIcon(downloadItemState.name),
+                                null, Modifier.size(53.dp).hyperGetGlass(15.dp, surface = GlassSurface.Control).padding(12.dp))
+                            Spacer(Modifier.width(16.dp))
+                            val status = createStatusString(downloadItemState).rememberString()
+                            Text(buildAnnotatedString {
+                                if (downloadItemState is ProcessingDownloadItemState) {
+                                    downloadItemState.downloadFraction()?.let { fraction ->
+                                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                            append("${(fraction * 100).toInt()}% ")
+                                        }
+                                    }
+                                }
+                                append(status)
+                            }, fontSize = myTextSizes.x2l, maxLines = 2)
                         }
                     },
                     headerActions = {
                         if (singleDownloadComponent.comesFromExternalApplication) {
                             MyIcon(MyIcons.externalLink, myStringResource(Res.string.show_downloads),
-                                Modifier.hyperGetGlass(13.dp).clickable(onClick = onRequestShowInDownloads).padding(12.dp).size(22.dp))
+                                Modifier.hyperGetGlass(13.dp, surface = GlassSurface.Control).clickable(onClick = onRequestShowInDownloads).padding(12.dp).size(22.dp))
                             Spacer(Modifier.width(8.dp))
                         }
                         MyIcon(MyIcons.close, myStringResource(Res.string.close),
-                            Modifier.hyperGetGlass(13.dp).clickable(onClick = closeDialog).padding(12.dp).size(22.dp))
+                            Modifier.hyperGetGlass(13.dp, surface = GlassSurface.Control).clickable(onClick = closeDialog).padding(12.dp).size(22.dp))
                     }
                 )
             }) {
