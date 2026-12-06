@@ -111,13 +111,26 @@ fun RenderDownloadItem(
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             downloadItem.name,
                             fontSize = myTextSizes.lg,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (checked == null && downloadItem is ProcessingDownloadItemState) {
+                            val canPause = downloadItem.canBePaused()
+                            if (canPause || downloadItem.canBeResumed()) {
+                                MyIcon(if (canPause) MyIcons.pause else MyIcons.resume,
+                                    ir.amirab.util.compose.resources.myStringResource(if (canPause) com.abdownloadmanager.resources.Res.string.pause else com.abdownloadmanager.resources.Res.string.resume),
+                                    Modifier.hyperGetGlass(12.dp, selected = true)
+                                        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                                        .padding(12.dp).size(20.dp))
+                            }
+                        }
+                        }
                         Spacer(Modifier.height(8.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically
@@ -194,7 +207,7 @@ fun RenderSubTexts(itemState: IDownloadItemState, errorReason: DownloadErrorReas
             Box(Modifier.weight(1.25f)) {
                 RenderLeftSubText(itemState, Modifier.fillMaxWidth())
             }
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).hyperGetGlass(9.dp).padding(horizontal = 4.dp, vertical = 3.dp)) {
                 RenderCenterSubText(itemState, errorReason, Modifier.fillMaxWidth())
             }
             Box(Modifier.weight(1f)) {
@@ -255,7 +268,9 @@ fun RenderRightSubText(itemState: IDownloadItemState, modifier: Modifier) {
 
 @Composable
 fun RenderCenterSubText(itemState: IDownloadItemState, errorReason: DownloadErrorReason?, modifier: Modifier) {
-    if (itemState is ProcessingDownloadItemState) {
+    if (itemState is CompletedDownloadItemState) {
+        RenderTextStatus(itemState, errorReason, modifier)
+    } else if (itemState is ProcessingDownloadItemState) {
         if (itemState.status is DownloadJobStatus.IsActive) {
             RenderSpeed(itemState.speed, modifier)
         } else {
