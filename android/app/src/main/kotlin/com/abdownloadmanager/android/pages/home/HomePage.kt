@@ -3,12 +3,9 @@ package com.abdownloadmanager.android.pages.home
 import com.abdownloadmanager.android.ui.LiquidProgressClock
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.monitor.statusOrFinished
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.draw.clip
@@ -182,7 +179,6 @@ fun HomePage(component: HomeComponent) {
     }
     val isOverlayVisible by component.isOverlayVisible.collectAsState()
     val drawerOpen by component.isMainMenuShowing.collectAsState()
-    BackHandler(drawerOpen) { component.setIsMainMenuShowing(false) }
     Box(
         Modifier.fillMaxSize()
     ) {
@@ -304,7 +300,6 @@ fun HomePage(component: HomeComponent) {
                     .background(myColors.surface)
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
                     .padding(12.dp)
             ) {
                 PageTitle(myStringResource(Res.string.app_title))
