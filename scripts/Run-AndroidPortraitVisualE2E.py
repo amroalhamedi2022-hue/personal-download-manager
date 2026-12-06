@@ -56,6 +56,27 @@ def wait_for(label, timeout=60):
         time.sleep(1)
     raise RuntimeError(f"UI element not found: {label}")
 
+def open_theme_picker():
+    for attempt in range(3):
+        root = tree()
+        if nodes(root, "HyperGet · Frost") and nodes(root, "HyperGet · Midnight"):
+            return
+        matches = nodes(root, "Theme")
+        if matches:
+            parents = {child: parent for parent in root.iter("node") for child in parent}
+            label = matches[0]
+            while label.attrib.get("clickable") != "true" and label in parents:
+                label = parents[label]
+            if label.attrib.get("clickable") == "true":
+                print(f"Open theme picker, attempt {attempt + 1}, bounds={label.attrib['bounds']}")
+                tap(label)
+        try:
+            wait_for("HyperGet · Frost", 7)
+            return
+        except RuntimeError:
+            pass
+    raise RuntimeError("The first-run theme picker did not open from its actionable row")
+
 def capture(name):
     data = adb("exec-out", "screencap", "-p")
     assert data.startswith(b"\x89PNG\r\n\x1a\n"), "Not a PNG screenshot"
@@ -427,23 +448,27 @@ def visual_layout():
     # Avoid the prior emulator's 1920-pixel maximum surface dimension.
     layout(1000, 1600, 200)
     capture("01-tablet-welcome")
-    if nodes(tree(), "Theme"):
+    theme_failure = None
+    try:
+        wait_for("Theme", 20)
         layout(1086, 1448, 217)
-        tap(wait_for("Theme"))
+        open_theme_picker()
         wait_for("HyperGet · Frost")
         capture("01a-theme-picker-midnight")
         tap(wait_for("HyperGet · Frost"))
         time.sleep(2)
         capture("01b-theme-picker-frost")
-        if not nodes(tree(), "HyperGet · Midnight"):
-            tap(wait_for("Theme"))
+        open_theme_picker()
         tap(wait_for("HyperGet · Midnight"))
         time.sleep(1)
+    except (RuntimeError, subprocess.SubprocessError, ET.ParseError) as error:
+        theme_failure = error
+        print(f"Theme check failed: {error}", flush=True)
+        capture("failure-theme-screen")
+    finally:
         if nodes(tree(), "Close"):
             tap(wait_for("Close"))
         layout(1000, 1600, 200)
-    else:
-        raise RuntimeError("First-run theme selector unavailable")
     for step in range(10):
         root = tree()
         if nodes(root, "Menu") and nodes(root, "List is empty!"):
@@ -464,13 +489,22 @@ def visual_layout():
     wait_for("Settings")
     capture("03-tablet-portrait-drawer")
     adb("shell", "input", "keyevent", "4")
-    time.sleep(1)
-    wait_for("List is empty!")
+    deadline = time.monotonic() + 16
+    previous_bounds = None
+    while time.monotonic() < deadline:
+        root = tree()
+        menus = nodes(root, "Menu")
+        bounds = menus[0].attrib["bounds"] if menus and not nodes(root, "Settings") else None
+        if bounds is not None and bounds == previous_bounds:
+            break
+        previous_bounds = bounds
+    else:
+        raise RuntimeError("The closed drawer and its menu control did not settle")
     # Real horizontal drag beginning on the menu control, not a tap.
-    menu = wait_for("Menu")
-    x1,y1,x2,y2 = map(int,re.findall(r"\d+",menu.attrib["bounds"]))
+    x1,y1,x2,y2 = map(int,re.findall(r"\d+",bounds))
     x,y=(x1+x2)//2,(y1+y2)//2
-    adb("shell","input","swipe",str(x),str(y),str(x+300),str(y),"600")
+    print(f"Drag drawer open from {x},{y}", flush=True)
+    adb("shell","input","swipe",str(x),str(y),str(x+380),str(y),"650")
     wait_for("Settings")
     capture("03a-tablet-drawer-drag-open")
     item = wait_for("Settings")
@@ -492,6 +526,8 @@ def visual_layout():
     layout(720, 1600, 320)
     wait_for("List is empty!")
     capture("05-phone-portrait-home")
+    if theme_failure is not None:
+        raise theme_failure
     print("PASS: real onboarding, empty home, drawer contents, and three exact simulated layouts")
 
 try:

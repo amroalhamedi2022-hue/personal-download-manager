@@ -250,14 +250,14 @@ fun HomePage(component: HomeComponent) {
                     while (true) {
                         val change = awaitPointerEvent(PointerEventPass.Initial).changes
                             .firstOrNull { it.id == down.id } ?: break
+                        val delta = change.position - down.position
                         if (!change.pressed) {
-                            if (horizontal) {
+                            if (horizontal || abs(delta.x) > maxOf(touchSlop, abs(delta.y))) {
                                 change.consume()
-                                component.setIsMainMenuShowing((dragFraction ?: opening) >= .5f)
+                                component.setIsMainMenuShowing(opening + delta.x * sign / width >= .5f)
                             }
                             break
                         }
-                        val delta = change.position - down.position
                         if (!horizontal) {
                             if (abs(delta.y) > touchSlop && abs(delta.y) >= abs(delta.x)) break
                             horizontal = abs(delta.x) > touchSlop
