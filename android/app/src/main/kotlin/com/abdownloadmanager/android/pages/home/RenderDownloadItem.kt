@@ -1,5 +1,6 @@
 package com.abdownloadmanager.android.pages.home
 
+import com.abdownloadmanager.android.ui.ActiveLiquidProgress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -43,7 +44,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-private const val PROGRESS_HEIGHT = 6
+private const val PROGRESS_HEIGHT = 10
 
 @Composable
 fun RenderDownloadItem(
@@ -76,7 +77,7 @@ fun RenderDownloadItem(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     )
-                    .padding(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +200,7 @@ private fun RenderAddedTime(itemState: IDownloadItemState, modifier: Modifier) {
                 val period = now.periodUntil(instant, TimeZone.UTC)
                 val relativeTime = prettifyRelativeTime(period)
                 dateAddedString = relativeTime
-                delay(1.seconds)
+                delay(30.seconds)
             }
         } else {
             val dateTime = instant.toLocalDateTime(TimeZone.currentSystemDefault())
@@ -250,7 +251,7 @@ fun RenderTextStatus(
 @Composable
 fun RenderSpeed(speed: Long, modifier: Modifier) {
     val target = LocalSpeedUnit.current
-    val speedString = remember(speed) {
+    val speedString = remember(speed, target) {
         convertPositiveSpeedToHumanReadable(speed, target)
     }
     Text(speedString, modifier)
@@ -321,10 +322,14 @@ private fun RenderProgressBar(
             else -> itemState.percent
         }
     }?.let {
-        it / 100f
+        (it / 100f).coerceIn(0f, 1f)
     }
 
     val status = itemState.statusOrFinished()
+    if (status == DownloadJobStatus.Downloading) {
+        ActiveLiquidProgress(progress, modifier, compact = true)
+        return
+    }
     val background = when (status) {
         is DownloadJobStatus.Finished -> myColors.successGradient
         is DownloadJobStatus.Canceled -> if (ExceptionUtils.isNormalCancellation(status.e)) {
