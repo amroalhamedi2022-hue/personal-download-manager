@@ -4,6 +4,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import com.abdownloadmanager.shared.ui.theme.DefaultThemes
+import com.abdownloadmanager.shared.ui.theme.ThemeInfo
+import com.abdownloadmanager.shared.util.ui.LocalMyColors
+import androidx.compose.runtime.CompositionLocalProvider
+import com.abdownloadmanager.android.ui.hyperGetGlass
+import com.abdownloadmanager.android.ui.ActiveLiquidProgress
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,20 +76,7 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                         alpha(0.5f)
                     }
                 ) {
-                    Spacer(
-                        Modifier
-                            .clip(CircleShape)
-                            .border(
-                                1.dp,
-                                Brush.verticalGradient(myColors.primaryGradientColors),
-                                CircleShape
-                            )
-                            .padding(1.dp)
-                            .background(
-                                value.color,
-                            )
-                            .size(16.dp)
-                    )
+                    ThemePreview(value)
                     Spacer(Modifier.width(16.dp))
                     NextIcon()
                 }
@@ -100,24 +99,29 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                         alpha(0.5f)
                     }
                 ) {
-                    Spacer(
-                        Modifier
-                            .clip(CircleShape)
-                            .border(
-                                1.dp,
-                                Brush.verticalGradient(myColors.primaryGradientColors),
-                                CircleShape
-                            )
-                            .padding(1.dp)
-                            .background(
-                                it.color,
-                            )
-                            .size(16.dp)
-                    )
+                    ThemePreview(it)
                     Spacer(Modifier.width(16.dp))
-                    Text(cfg.describe(it).rememberString())
+                    Text(cfg.describe(it).rememberString(), modifier = Modifier.weight(1f))
                 }
             })
     }
 
+}
+
+@Composable
+private fun ThemePreview(info: ThemeInfo) {
+    val colors = DefaultThemes.getAll().firstOrNull { it.id == info.id }
+    if (colors == null) {
+        Box(Modifier.size(88.dp, 40.dp).clip(RoundedCornerShape(9.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFFE7EEF6), Color(0xFF101D32)))))
+        return
+    }
+    CompositionLocalProvider(LocalMyColors provides colors) {
+        Column(Modifier.size(88.dp, 40.dp).hyperGetGlass(9.dp).padding(7.dp)) {
+            Box(Modifier.width(27.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
+                .background(colors.onSurface.copy(alpha = .75f)))
+            Spacer(Modifier.height(6.dp))
+            ActiveLiquidProgress(.65f, Modifier.fillMaxWidth().height(9.dp), compact = true, active = false, completed = true)
+        }
+    }
 }
