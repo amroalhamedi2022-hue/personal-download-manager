@@ -787,7 +787,7 @@ class HttpDownloadJob(
                 actualETag = newServerETag,
                 requireStrongETag = downloadItem.requireStrongETagOnResume,
             )
-            downloadItem.requireStrongETagOnResume = false
+            // Retain the rotated-link validator for every part and subsequent resume.
         }
 //            thisLogger().info("fetchDownloadInfoAndValidate :${response.code},${response.headers} ")
         saveState()
