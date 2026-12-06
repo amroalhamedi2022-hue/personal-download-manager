@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 
 abstract class LinkChecker<
         Credentials : IDownloadCredentials,
@@ -29,6 +30,9 @@ abstract class LinkChecker<
     val responseInfo = _responseResult.mapStateFlow {
         it?.getOrNull()
     }
+
+    private val _checkedCredentials = MutableStateFlow<Credentials?>(null)
+    val checkedCredentials = _checkedCredentials.asStateFlow()
 
     private val _isValid = MutableStateFlow(false)
     private val isValid = _isValid.asStateFlow()
@@ -58,15 +62,27 @@ abstract class LinkChecker<
         val downloadCredentials = credentials.value
         val link = downloadCredentials.link
         val isValidUrl = HttpUrlUtils.isValidUrl(link)
+        _checkedCredentials.value = null
         setResult(null)
         if (link.isBlank() || !isValidUrl) {
             return
         }
         _isLoading.update { true }
-        val result = runCatching {
-            actualCheck(downloadCredentials)
+        try {
+            val result = try {
+                Result.success(actualCheck(downloadCredentials))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            // Discard a response if the input changed while the check ran.
+            if (credentials.value == downloadCredentials) {
+                setResult(result)
+                _checkedCredentials.value = downloadCredentials.takeIf { result.isSuccess }
+            }
+        } finally {
+            _isLoading.update { false }
         }
-        _isLoading.update { false }
-        setResult(result)
     }
 }
