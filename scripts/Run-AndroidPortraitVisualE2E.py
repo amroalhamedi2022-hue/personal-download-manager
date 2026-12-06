@@ -125,6 +125,24 @@ def real_transfer():
         tap(wait_for("Download"))
         wait_for("Pause", 90)
         capture("06-active-download-dialog")
+        # Pause only after bytes have actually arrived. Require the real Resume
+        # action and a subsequent HTTP request with nonzero byte offset.
+        time.sleep(5)
+        tap(wait_for("Pause", 30))
+        wait_for("Resume", 30)
+        capture("06a-paused-download-dialog")
+        time.sleep(2)
+        requests_at_pause = len(received)
+        tap(wait_for("Resume", 30))
+        wait_for("Pause", 45)
+        deadline_resume = time.monotonic() + 25
+        while time.monotonic() < deadline_resume:
+            if any(start > 0 for start, end in received[requests_at_pause:]):
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("Resume did not issue a nonzero-offset range request")
+        capture("06b-resumed-download-dialog")
         adb("shell","input","keyevent","4")
         time.sleep(2)
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
@@ -157,8 +175,8 @@ def real_transfer():
         if actual != expected:
             raise RuntimeError("Downloaded fixture SHA-256 did not match")
         capture("08-completed-transfer")
-        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed},indent=2))
-        print("PASS: real HTTP fixture, download dialog and home captures, SHA-256 verified")
+        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed,"pause_resume_passed":True,"resume_http_requests":received[requests_at_pause:]},indent=2))
+        print("PASS: real HTTP fixture, pause/resume, nonzero-offset range request, download dialog and home captures, SHA-256 verified")
     finally:
         server.shutdown()
         server.server_close()
