@@ -3,6 +3,10 @@
 Only run on a disposable CI emulator; no user data, no debug APK delivery.
 """
 import argparse
+import hashlib
+import http.server
+import json
+import threading
 import pathlib
 import re
 import subprocess
@@ -25,7 +29,8 @@ def tree():
 def nodes(root, text):
     return [n for n in root.iter("node")
             if n.attrib.get("package") == args.package
-            and text in (n.attrib.get("text"), n.attrib.get("content-desc"))]
+            and text in (n.attrib.get("text"), n.attrib.get("content-desc"))
+            and n.attrib.get("enabled") != "false"]
 
 def tap(node):
     vals = list(map(int, re.findall(r"\d+", node.attrib["bounds"])))
@@ -60,6 +65,100 @@ def layout(width, height, density):
     w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
     if (w,h)!=(width,height):
         raise RuntimeError(f"Unexpected capture size: {w}x{h}; expected {width}x{height}")
+
+
+def real_transfer():
+    # Deterministic, bounded loopback-only fixture. Range support and throttling
+    # keep the original downloader active long enough to capture both screens.
+    name = "hyperget-visual-fixture.bin"
+    payload = bytes(range(256)) * (32 * 1024 * 1024 // 256)
+    expected = hashlib.sha256(payload).hexdigest()
+    received = []
+    class Fixture(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.serve(False)
+        def do_GET(self):
+            self.serve(True)
+        def serve(self, body):
+            if self.path != "/" + name:
+                self.send_error(404)
+                return
+            start, end = 0, len(payload)-1
+            raw = self.headers.get("Range")
+            if raw:
+                m = re.fullmatch(r"bytes=(\d+)-(\d*)", raw)
+                if not m:
+                    self.send_error(416)
+                    return
+                start = int(m.group(1))
+                end = min(end, int(m.group(2))) if m.group(2) else end
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{len(payload)}")
+                    self.end_headers()
+                    return
+            self.send_response(206 if raw else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", '"hyperget-visual-v1"')
+            self.send_header("Content-Length", str(end-start+1))
+            if raw:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+            self.end_headers()
+            if body:
+                received.append([start,end])
+                try:
+                    for i in range(start,end+1,16384):
+                        self.wfile.write(payload[i:min(end+1,i+16384)])
+                        time.sleep(0.11)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 8788), Fixture)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        layout(1000,1600,200)
+        adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
+        tap(wait_for("Download"))
+        wait_for("Pause", 90)
+        capture("06-active-download-dialog")
+        adb("shell","input","keyevent","4")
+        time.sleep(2)
+        adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
+        wait_for(name, 60)
+        capture("07-active-home")
+        # Proof of active state, not just the presence of a filename.
+        root = tree()
+        observed = [n.attrib.get("text","") for n in root.iter("node") if n.attrib.get("package")==args.package]
+        (args.output/"active-home-ui.xml").write_text(ET.tostring(root, encoding="unicode"),encoding="utf-8")
+        if not received:
+            raise RuntimeError("No real HTTP body requested")
+        deadline = time.monotonic()+260
+        actual = None
+        while time.monotonic()<deadline:
+            paths = adb("shell","find","/sdcard/Download","-name",name,"-type","f").decode().splitlines()
+            for path in paths:
+                if not path.startswith("/sdcard/Download/") or not path.endswith("/"+name):
+                    continue
+                try:
+                    line=adb("shell","sha256sum",path).decode().split()[0]
+                    if line==expected:
+                        actual=line
+                        break
+                except (subprocess.SubprocessError, IndexError):
+                    pass
+            if actual:
+                break
+            time.sleep(3)
+        if actual != expected:
+            raise RuntimeError("Downloaded fixture SHA-256 did not match")
+        capture("08-completed-transfer")
+        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed},indent=2))
+        print("PASS: real HTTP fixture, download dialog and home captures, SHA-256 verified")
+    finally:
+        server.shutdown()
+        server.server_close()
 
 try:
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
@@ -96,6 +195,7 @@ try:
     wait_for("List is empty!")
     capture("05-phone-portrait-home")
     print("PASS: real onboarding, empty home, drawer contents, and three exact simulated layouts")
+    real_transfer()
 except Exception:
     capture("failure-current-screen")
     try:
