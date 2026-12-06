@@ -208,7 +208,7 @@ fun HomePage(component: HomeComponent) {
                     },
                     headerTitle = {
                         PageTitle(
-                            myStringResource(Res.string.app_title)
+                            "HyperGet"
                         )
                     }
                 )
@@ -255,7 +255,7 @@ fun HomePage(component: HomeComponent) {
                     }
                 }
                 AnimatedVisibility(
-                    isOverlayVisible,
+                    isOverlayVisible && !drawerOpen,
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
@@ -287,6 +287,12 @@ fun HomePage(component: HomeComponent) {
                 )
             }
         }
+        // The drawer scrim must cover the header and footer too, preventing
+        // accidental download actions behind the open navigation panel.
+        AnimatedVisibility(visible = drawerOpen, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                .silentClickable { component.setIsMainMenuShowing(false) })
+        }
         AnimatedVisibility(
             visible = drawerOpen,
             modifier = Modifier.align(Alignment.CenterStart),
@@ -294,7 +300,7 @@ fun HomePage(component: HomeComponent) {
             exit = slideOutHorizontally(tween(180)) { if (direction == LayoutDirection.Ltr) -it else it } + fadeOut(),
         ) {
             Column(
-                Modifier.widthIn(max = 320.dp).fillMaxWidth(0.84f)
+                Modifier.fillMaxWidth(0.84f).widthIn(max = 320.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(20.dp))
                     .background(myColors.surface)
@@ -302,7 +308,7 @@ fun HomePage(component: HomeComponent) {
                     .navigationBarsPadding()
                     .padding(12.dp)
             ) {
-                PageTitle(myStringResource(Res.string.app_title))
+                PageTitle("HyperGet")
                 RenderMenuInSinglePage(
                     menu = component.mainMenu,
                     onDismissRequest = { component.setIsMainMenuShowing(false) },
