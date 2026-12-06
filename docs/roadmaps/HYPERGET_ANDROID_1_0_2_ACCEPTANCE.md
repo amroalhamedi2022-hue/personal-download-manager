@@ -21,6 +21,7 @@
 | --- | --- | --- |
 | `ce976ec` / [run 47661886181](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47661886181) | Build and Android unit checks passed. Emulator failed before launch because `libpulse.so.0` was missing. | No app screenshots or device transfer result from this run. |
 | `8eb0ab3` / [run 47662721593](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47662721593) | Added the missing runner dependency. Real Android 13 layout, transfer and browser checks passed. | Previous UI baseline. This run is separate from validation of the redesigned UI and from owner approval. |
+| `7c41e5e` / [run 47665021561](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47665021561) | Android build and 34 unit tests passed. Actual Home, open drawer, Midnight, and Frost screenshots were captured. | The drawer rejected the close drag. This run stopped the transfer phase before it could capture the active and paused redesign. |
 
 - The visual harness captures the 3:4 reference framing separately from the 5:8 target tablet layout. Use the original images for overlays. Compare the in-app regions independently of system bars, browser page content, transfer timestamps and measured speeds.
 - Owner approval of the four in-app views and validation of the approved commit are open release gates.

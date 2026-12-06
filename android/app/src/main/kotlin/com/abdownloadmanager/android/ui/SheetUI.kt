@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -25,8 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.ResponsiveDialogScope
@@ -44,8 +47,16 @@ import ir.amirab.util.compose.IconSource
 fun ResponsiveDialogScope.SheetUI(
     header: @Composable () -> Unit,
     glass: Boolean = false,
+    floatingOffset: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
+    val floatingGlass = glass && isBottomStartFree && isBottomEndFree
+    val sheetShape = myShapes.createSheetWithCustomEdges(
+        topStart = isTopStartFree,
+        bottomStart = isBottomStartFree,
+        topEnd = isTopEndFree,
+        bottomEnd = isBottomEndFree,
+    )
     WithContentColor(myColors.onSurface) {
         Column(
             Modifier
@@ -55,23 +66,18 @@ fun ResponsiveDialogScope.SheetUI(
                         .asPaddingValues()
                 )
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .clip(
-                    myShapes.createSheetWithCustomEdges(
-                        topStart = isTopStartFree,
-                        bottomStart = isBottomStartFree,
-                        topEnd = isTopEndFree,
-                        bottomEnd = isBottomEndFree,
-                    )
-                )
+                .let { modifier ->
+                    if (floatingGlass) {
+                        modifier.offset(y = floatingOffset).shadow(18.dp, sheetShape)
+                    } else modifier.statusBarsPadding()
+                }
+                .clip(sheetShape)
                 .let { if (glass) it.hyperGetGlass(26.dp) else it.background(myColors.surface) }
                 .let { modifier ->
-                    val verticalNavigationBarPaddingValues = WindowInsets.navigationBars
-                        .only(WindowInsetsSides.Vertical)
-                        .asPaddingValues()
-                    modifier
-                        .padding(verticalNavigationBarPaddingValues)
-                        .consumeWindowInsets(verticalNavigationBarPaddingValues)
+                    if (floatingGlass) modifier else {
+                        val insets = WindowInsets.navigationBars.only(WindowInsetsSides.Vertical).asPaddingValues()
+                        modifier.padding(insets).consumeWindowInsets(insets)
+                    }
                 }
                 .imePadding()
                 .padding(mySpacings.smallSpace)

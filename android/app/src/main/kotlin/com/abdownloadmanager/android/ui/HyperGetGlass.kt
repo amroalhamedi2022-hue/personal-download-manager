@@ -88,8 +88,8 @@ internal fun Modifier.hyperGetGlass(
             close()
         }
         val waveWash = Brush.radialGradient(
-            listOf(rim.copy(alpha = if (light) .55f else .76f), lens.copy(alpha = .35f), Color.Transparent),
-            center = Offset(w * .63f, 0f), radius = maxOf(w * .42f, h * .22f, 1f),
+            listOf(rim.copy(alpha = if (light) .44f else .42f), lens.copy(alpha = .16f), Color.Transparent),
+            center = Offset(w * .63f, 0f), radius = maxOf(w * .40f, h * .21f, 1f),
         )
         val drawerCurve = Path().apply {
             moveTo(0f, h * .95f)
@@ -121,10 +121,11 @@ internal fun Modifier.hyperGetGlass(
                 drawRect(topGlow)
                 drawRect(lowerGlow)
                 if (surface != GlassSurface.Control && surface != GlassSurface.Row) {
-                    drawPath(wave, waveWash)
+                    drawRect(waveWash, alpha = .20f)
+                    drawPath(wave, waveWash, alpha = .64f)
                     drawPath(waveEdge, brush = waveWash, style = Stroke(px))
                     clipPath(wave) {
-                        drawPath(waveEdge, brush = waveWash, style = Stroke(px * 6))
+                        drawPath(waveEdge, brush = waveWash, alpha = .38f, style = Stroke(px * 5))
                     }
                 }
             }
@@ -200,7 +201,8 @@ internal fun Modifier.hyperGetBackdrop(): Modifier {
             drawRect(base)
             drawRect(lowerWash)
             drawRect(caustic)
-            drawPath(upperSheet, upperWash)
+            drawRect(upperWash, alpha = .52f)
+            drawPath(upperSheet, upperWash, alpha = .34f)
             drawPath(upperCurve, upperWash, style = Stroke(1.4.dp.toPx()))
             drawPath(lowerSheet, lowerWash)
             drawPath(lowerCurve, edge, style = Stroke(.85.dp.toPx()))

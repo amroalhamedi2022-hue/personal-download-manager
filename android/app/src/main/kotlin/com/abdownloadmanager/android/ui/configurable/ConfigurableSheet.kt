@@ -51,6 +51,7 @@ fun ConfigurableSheet(
     ) {
         SheetUI(
             glass = glass,
+            floatingOffset = if (glass) (-42).dp else 0.dp,
             header = {
                 SheetHeader(
                     headerTitle = {

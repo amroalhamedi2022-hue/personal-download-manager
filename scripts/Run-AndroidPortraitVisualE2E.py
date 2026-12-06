@@ -144,6 +144,9 @@ def real_transfer():
             assert len(probe.read()) == 256
         # The originals are 3:4. Phone and the target tablet's native 5:8 ratio are tested separately.
         layout(1086, 1448, 217)
+        adb("shell", "am", "start", "-W", "-n", args.package + "/com.abdownloadmanager.android.ui.MainActivity")
+        if nodes(tree(), "Close"):
+            tap(wait_for("Close"))
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
         tap(wait_for("Download"))
         wait_for("Pause", 90)
@@ -283,6 +286,7 @@ def visual_layout():
     else:
         raise RuntimeError("Onboarding did not reach home")
     wait_for("List is empty!")
+    (args.output / "onboarding-passed.txt").write_text("Home reached through onboarding\n")
     capture("02-tablet-portrait-home")
     tap(wait_for("Menu"))
     wait_for("Settings")
