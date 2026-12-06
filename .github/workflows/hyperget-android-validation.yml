@@ -131,6 +131,13 @@ jobs:
           set -euo pipefail
           evidence="$RUNNER_TEMP/hyperget-layout-evidence"
           mkdir -p "$evidence"
+          # The current emulator links PulseAudio at startup even with -no-audio.
+          # Install it before emulator -version so a missing library cannot bypass diagnostics.
+          if ! ldconfig -p | grep -F 'libpulse.so.0' > "$evidence/pulseaudio.txt"; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends libpulse0
+            ldconfig -p | grep -F 'libpulse.so.0' > "$evidence/pulseaudio.txt"
+          fi
           sdk="$ANDROID_HOME"
           manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
           if [[ ! -x "$manager" ]]; then
@@ -146,8 +153,8 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
           export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
-          emulator -version | tee "$evidence/emulator-version.txt"
-          emulator -accel-check | tee "$evidence/acceleration.txt"
+          timeout 15 emulator -version 2>&1 | tee "$evidence/emulator-version.txt"
+          timeout 15 emulator -accel-check 2>&1 | tee "$evidence/acceleration.txt"
           apk="$(cat "$RUNNER_TEMP/hyperget-apk")"
           pkg="$(cat "$RUNNER_TEMP/hyperget-package")"
           component="$pkg/com.abdownloadmanager.android"
