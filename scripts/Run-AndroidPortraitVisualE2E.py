@@ -102,7 +102,8 @@ def real_transfer():
             gate = stage
             hold = gate is not None and gate["remaining"] <= 0
         if hold:
-            gate["release"].wait(25)
+            # Keep every TCP body progressing below the client's read timeout.
+            gate["release"].wait(4)
         with throttle:
             output.write(chunk)
             if stage is not None and stage["remaining"] > 0:
@@ -110,6 +111,12 @@ def real_transfer():
                 if stage["remaining"] <= 0:
                     stage["reached"].set()
             time.sleep(.035)
+
+    def pause_visible_dialog():
+        # Centre of the primary action verified in the 1086×1448 app capture.
+        # UIAutomator can wait indefinitely for idle while live progress changes.
+        adb("shell", "input", "tap", "543", "972")
+        wait_for("Resume", 30)
 
     first_capture, release_first = arm_capture(int(len(payload) * .56))
     class Fixture(http.server.BaseHTTPRequestHandler):
@@ -176,16 +183,15 @@ def real_transfer():
         tap(wait_for("Download"))
         if not first_capture.wait(55):
             raise RuntimeError("The real HTTP transfer did not reach the active screenshot checkpoint")
+        time.sleep(.75)
         capture("06-active-download-dialog")
-        pause_at_checkpoint = wait_for("Pause", 14)
+        pause_visible_dialog()
         if not nodes(tree(), "Yes"):
             raise RuntimeError("Fixture did not establish resume support")
         distinct_starts = sorted(set(start for start, end in received))
         if len(distinct_starts) < 2:
             raise RuntimeError("Multi-connection transfer not established before pause")
         (args.output/"initial-range-requests.json").write_text(json.dumps(received, indent=2))
-        tap(pause_at_checkpoint)
-        wait_for("Resume", 30)
         capture("06a-paused-download-dialog")
         time.sleep(2)
         capture("06a-paused-download-dialog-static")
@@ -195,7 +201,6 @@ def real_transfer():
         tap(wait_for("Resume", 16))
         if not second_capture.wait(22):
             raise RuntimeError("Resumed transfer did not reach the second capture checkpoint")
-        wait_for("Pause", 14)
         deadline_resume = time.monotonic() + 25
         while time.monotonic() < deadline_resume:
             if any(start > 0 for start, end in received[requests_at_pause:]):
@@ -206,8 +211,7 @@ def real_transfer():
         capture("06b-resumed-download-dialog")
         # A second pause followed by a real process stop verifies durable
         # download history and resume state, not merely in-memory recovery.
-        tap(wait_for("Pause", 30))
-        wait_for("Resume", 30)
+        pause_visible_dialog()
         release_second.set()
         time.sleep(1)
         adb("shell","am","force-stop",args.package)
@@ -224,7 +228,8 @@ def real_transfer():
         capture("06e-paused-home-xiaomi-geometry")
         persisted_request_count = len(received)
         home_capture, release_home = arm_capture(768 * 1024)
-        tap(wait_for("Resume"))
+        home_toggle = wait_for("Resume")
+        tap(home_toggle)
         if not home_capture.wait(25):
             raise RuntimeError("Restarted transfer did not reach the active Home checkpoint")
         deadline_restart = time.monotonic() + 45
@@ -234,9 +239,11 @@ def real_transfer():
             time.sleep(0.5)
         else:
             raise RuntimeError("Process restart did not resume from stored partial data")
-        wait_for(name, 60)
         capture("07-active-home")
-        # Proof of active state, not just the presence of a filename.
+        # The same card control pauses the running download. Inspect its
+        # partial percentage after the UI stops emitting progress events.
+        tap(home_toggle)
+        stopped_home_toggle = wait_for("Resume", 30)
         root = tree()
         observed = [n.attrib.get("text","") for n in root.iter("node") if n.attrib.get("package")==args.package]
         (args.output/"active-home-ui.xml").write_text(ET.tostring(root, encoding="unicode"),encoding="utf-8")
@@ -244,6 +251,7 @@ def real_transfer():
         if not received or not any(0 < n < 100 for n in percentages):
             raise RuntimeError("Active home not proven by a partial percentage and a real HTTP body request")
         release_home.set()
+        tap(stopped_home_toggle)
         deadline = time.monotonic()+260
         actual = None
         while time.monotonic()<deadline:
