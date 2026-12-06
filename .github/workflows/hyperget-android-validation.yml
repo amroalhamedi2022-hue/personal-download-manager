@@ -163,23 +163,10 @@ jobs:
           adb shell pidof "$pkg"
           adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-crash.txt"
           if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-crash.txt"; then cat "$RUNNER_TEMP/hyperget-crash.txt"; exit 1; fi
-          mkdir -p "$RUNNER_TEMP/hyperget-layout-evidence"
-          adb shell wm density 320
-          adb shell settings put system accelerometer_rotation 0
-          adb shell settings put system user_rotation 0
-          adb shell wm size 1600x2560
-          sleep 3
-          adb shell pidof "$pkg"
-          adb exec-out screencap -p > "$RUNNER_TEMP/hyperget-layout-evidence/tablet-portrait.png"
-          adb shell wm size 2560x1600
-          sleep 3
-          adb shell pidof "$pkg"
-          adb exec-out screencap -p > "$RUNNER_TEMP/hyperget-layout-evidence/tablet-landscape.png"
-          adb shell wm size reset
-          adb shell wm density reset
+          python3 scripts/Run-AndroidPortraitVisualE2E.py --package "$pkg" --output "$RUNNER_TEMP/hyperget-layout-evidence"
           adb logcat -b crash -d > "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"
           if grep -Fq "Process: $pkg," "$RUNNER_TEMP/hyperget-layout-evidence/crash-log.txt"; then exit 1; fi
-          echo 'PASS: Android 13 install, browser HTTP, restart and simulated tablet size smoke; screenshots require review.'
+          echo 'PASS: installed Android 13 home, drawer and three simulated layouts; visual review still required.'
       - name: Preserve test evidence only
         if: always()
         uses: actions/upload-artifact@v4
