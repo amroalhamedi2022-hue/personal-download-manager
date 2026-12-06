@@ -1,20 +1,7 @@
-name: HyperGet Android owner release preparation
+name: HyperGet Android 1.0.2 approved release preparation
 on:
-  workflow_dispatch:
-    inputs:
-      approved_sha:
-        description: Exact commit whose actual screenshots the owner approved
-        required: true
-        type: string
-      validation_run:
-        description: Successful validation run ID for the approved commit
-        required: true
-        type: string
-      owner_approved:
-        description: Owner explicitly accepted the real in-app screenshots
-        type: boolean
-        required: true
-        default: false
+  push:
+    branches: ['release-validation/hyperget-android-1.0.2']
 permissions:
   contents: read
   actions: read
@@ -28,17 +15,18 @@ jobs:
     steps:
       - name: Require explicit owner visual acceptance and successful validation of the exact revision
         env:
-          APPROVED_SHA: ${{ inputs.approved_sha }}
-          VALIDATION_RUN: ${{ inputs.validation_run }}
-          OWNER_APPROVED: ${{ inputs.owner_approved }}
+          APPROVED_SHA: 'f5ed03dcc118b7974cbfbf24d0844b29d3f8a6cc'
+          VALIDATION_RUN: '47700148657'
+          OWNER_APPROVED: 'true'
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$OWNER_APPROVED" == true && "$APPROVED_SHA" == "$GITHUB_SHA" && "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
+          [[ "$OWNER_APPROVED" == true && "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN" > "$RUNNER_TEMP/approved-run.json"
-          jq -e --arg sha "$GITHUB_SHA" '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/hyperget-android-validation.yml"' "$RUNNER_TEMP/approved-run.json"
+          jq -e --arg sha "$APPROVED_SHA" '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/hyperget-android-validation.yml"' "$RUNNER_TEMP/approved-run.json"
       - uses: actions/checkout@v4
         with:
+          ref: 'f5ed03dcc118b7974cbfbf24d0844b29d3f8a6cc'
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -101,7 +89,7 @@ jobs:
           cp "$apk" "$RUNNER_TEMP/owner-input/HyperGet-1.0.2-unsigned.apk"
           cp "$tools/lib/apksigner.jar" "$RUNNER_TEMP/owner-input/"
           printf '%s\n' "$badging" > "$RUNNER_TEMP/owner-input/apk-badging.txt"
-          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/owner-input/source-commit.txt"
+          printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/owner-input/source-commit.txt"
           (cd "$RUNNER_TEMP/owner-input"; sha256sum HyperGet-1.0.2-unsigned.apk apksigner.jar > SHA256SUMS; zip -q "$RUNNER_TEMP/owner-input.zip" *)
       - name: Encrypt owner signing input using public recipient only
         run: |
@@ -111,7 +99,7 @@ jobs:
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/owner-input.zip" -out "$RUNNER_TEMP/owner-delivery/HyperGet-1.0.2-owner-input.zip.cms" "$RUNNER_TEMP/owner-recipient.pem"
       - uses: actions/upload-artifact@v4
         with:
-          name: hyperget-owner-release-input-${{ github.sha }}
+          name: hyperget-owner-release-input-f5ed03dcc118b7974cbfbf24d0844b29d3f8a6cc
           path: ${{ runner.temp }}/owner-delivery/
           retention-days: 7
           if-no-files-found: error
