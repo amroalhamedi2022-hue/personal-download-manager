@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.ResponsiveDialogScope
@@ -42,6 +43,7 @@ import ir.amirab.util.compose.IconSource
 @Composable
 fun ResponsiveDialogScope.SheetUI(
     header: @Composable () -> Unit,
+    glass: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     WithContentColor(myColors.onSurface) {
@@ -62,7 +64,7 @@ fun ResponsiveDialogScope.SheetUI(
                         bottomEnd = isBottomEndFree,
                     )
                 )
-                .background(myColors.surface)
+                .let { if (glass) it.hyperGetGlass(26.dp) else it.background(myColors.surface) }
                 .let { modifier ->
                     val verticalNavigationBarPaddingValues = WindowInsets.navigationBars
                         .only(WindowInsetsSides.Vertical)
