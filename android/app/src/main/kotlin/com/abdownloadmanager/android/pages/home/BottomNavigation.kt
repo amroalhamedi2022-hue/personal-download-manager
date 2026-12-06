@@ -1,6 +1,7 @@
 package com.abdownloadmanager.android.pages.home
 
 import androidx.activity.compose.BackHandler
+import com.abdownloadmanager.android.ui.hyperGetGlass
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -75,10 +76,7 @@ fun BottomNavigation(
             Modifier
                 .weight(1f)
                 .height(IntrinsicSize.Max)
-                .shadow(2.dp, shape)
-                .clip(shape)
-                .border(1.dp, myColors.onSurface / 0.1f, shape)
-                .background(myColors.surface.copy(alpha = 0.96f))
+                .hyperGetGlass(20.dp)
         ) {
             AnimatedContent(
                 isShowingSearch,
