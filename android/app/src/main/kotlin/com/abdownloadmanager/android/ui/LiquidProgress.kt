@@ -28,7 +28,10 @@ import kotlin.math.sin
 
 // Port of the Windows renderer at 97556dd; share a single draw-phase clock per screen.
 private val LocalLiquidAnimationPhase = compositionLocalOf<State<Float>> { mutableStateOf(0f) }
-private val referenceLiquidColors = listOf(Color(0xFF176BFF), Color(0xFF00D8F5))
+private val referenceLiquidColors = listOf(
+    Color(0xFF122AEF), Color(0xFF143CF5), Color(0xFF0766FC),
+    Color(0xFF0795FB), Color(0xFF00C5F5), Color(0xFF00DFEB),
+)
 
 @Composable
 internal fun LiquidProgressClock(active: Boolean, content: @Composable () -> Unit) {
