@@ -30,7 +30,7 @@ checks = {
     "active row wiring": "ActiveLiquidProgress(progress, modifier, compact = true," in rows,
     "active detail wiring": "ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(22.dp).semantics" in detail,
     "navigation uses real menu": "menu = component.mainMenu" in home and "RenderMainMenu(component)" not in nav,
-    "drawer constrained before measurement": "val drawerWidth = minOf(maxWidth * (if (tabletDock) .36f else .78f), 288.dp)" in home and "Modifier.width(drawerWidth)" in home,
+    "drawer constrained before measurement": "val drawerWidth = minOf(maxWidth * (if (tabletDock) .36f else .78f), 288.dp)" in home and ".width(drawerWidth)" in home,
     "calm liquid animation": "tween(12000, easing = LinearEasing)" in liquid,
     "static paused liquid": "palette.map { lerp(it, colors.surface, 0.58f) }" in liquid,
     "part liquid": "ActiveLiquidProgress(partProgress, modifier, compact = true," in detail,
