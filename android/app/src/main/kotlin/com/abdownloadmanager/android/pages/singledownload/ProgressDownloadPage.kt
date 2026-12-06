@@ -2,6 +2,7 @@ package com.abdownloadmanager.android.pages.singledownload
 
 import com.abdownloadmanager.android.ui.ActiveLiquidProgress
 import com.abdownloadmanager.android.ui.LiquidProgressClock
+import com.abdownloadmanager.android.ui.hyperGetGlass
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
@@ -135,7 +136,7 @@ fun ProgressDownloadPage(
                     },
                     icon = tab.icon,
                     title = tab.title,
-                    selectionBackground = Color.Transparent
+                    selectionBackground = myColors.primary.copy(alpha = .18f)
                 )
             }
         }
@@ -147,7 +148,7 @@ fun ProgressDownloadPage(
         )
         Column(
             Modifier
-                .background(myColors.surface / 0.5f)
+                .hyperGetGlass(18.dp)
         ) {
             Column(
                 Modifier
@@ -379,12 +380,12 @@ private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem) {
     val value = propertyItem.value
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
     ) {
         WithContentAlpha(0.75f) {
             Text(
                 text = "${title.rememberString()}:",
-                modifier = Modifier.weight(0.3f),
+                modifier = Modifier.weight(0.38f),
                 maxLines = 1,
                 fontSize = myTextSizes.base
             )
@@ -396,7 +397,7 @@ private fun RenderPropertyItem(propertyItem: SingleDownloadPagePropertyItem) {
                     .basicMarquee(
                         iterations = 2
                     )
-                    .weight(0.7f),
+                    .weight(0.62f),
                 maxLines = 1,
                 fontSize = myTextSizes.base,
                 color = when (propertyItem.valueState) {
@@ -510,7 +511,7 @@ private fun SingleDownloadPageButton(
     modifier: Modifier,
 ) {
     ActionButton(
-        modifier = modifier,
+        modifier = modifier.hyperGetGlass(14.dp),
         text = text,
         start = {
             icon?.let {
