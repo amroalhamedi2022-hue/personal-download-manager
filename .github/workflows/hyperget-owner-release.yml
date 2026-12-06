@@ -1,8 +1,23 @@
 name: HyperGet Android owner release preparation
 on:
   workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact commit whose actual screenshots the owner approved
+        required: true
+        type: string
+      validation_run:
+        description: Successful validation run ID for the approved commit
+        required: true
+        type: string
+      owner_approved:
+        description: Owner explicitly accepted the real in-app screenshots
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: android-owner-release-${{ github.ref }}
   cancel-in-progress: true
@@ -11,6 +26,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Require explicit owner visual acceptance and successful validation of the exact revision
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          VALIDATION_RUN: ${{ inputs.validation_run }}
+          OWNER_APPROVED: ${{ inputs.owner_approved }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$OWNER_APPROVED" == true && "$APPROVED_SHA" == "$GITHUB_SHA" && "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN" > "$RUNNER_TEMP/approved-run.json"
+          jq -e --arg sha "$GITHUB_SHA" '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/hyperget-android-validation.yml"' "$RUNNER_TEMP/approved-run.json"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
