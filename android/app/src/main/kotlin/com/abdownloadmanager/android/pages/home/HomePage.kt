@@ -337,6 +337,7 @@ fun HomePage(component: HomeComponent) {
         RenderAboveBottonNavigation(
             component, Modifier
                 .align(Alignment.BottomCenter)
+                .padding(start = if (tabletDock) drawerWidth * fraction else 0.dp)
                 .padding(
                     start = contentPaddingValues.calculateLeftPadding(direction),
                     end = contentPaddingValues.calculateRightPadding(direction),
