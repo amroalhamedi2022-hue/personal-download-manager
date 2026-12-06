@@ -1,6 +1,9 @@
 package com.abdownloadmanager.android.ui.configurable
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import com.abdownloadmanager.android.ui.hyperGetGlass
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +62,8 @@ fun <T> RenderSpinnerInSheet(
     onSelect: (T) -> Unit,
     valueToString: (T) -> List<String> = ::defaultValueToString,
 //    minWidth:Dp,
+    glass: Boolean = false,
+    description: StringSource? = null,
     render: @Composable (T) -> Unit,
 ) {
     val verticalPadding = 4.dp
@@ -70,6 +75,8 @@ fun <T> RenderSpinnerInSheet(
         title = title,
         isOpened = isOpened,
         onDismiss = onDismiss,
+        glass = glass,
+        description = description,
         headerActions = {
             TransparentIconActionButton(
                 MyIcons.close,
@@ -100,6 +107,7 @@ fun <T> RenderSpinnerInSheet(
                     for ((index, p) in possibleValues.withIndex()) {
                         key(p) {
                             val isIndicating = itemToBeIndicated == index
+                            val selected = p == value
                             Row(
                                 modifier = Modifier
                                     .onGloballyPositioned {
@@ -110,6 +118,8 @@ fun <T> RenderSpinnerInSheet(
                                             myColors.onBackground / 0.05f
                                         )
                                     }
+                                    .then(if (glass) Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .hyperGetGlass(14.dp, selected) else Modifier)
                                     .clickable(onClick = {
                                         onSelect(p)
                                     })
@@ -117,7 +127,6 @@ fun <T> RenderSpinnerInSheet(
                                     .padding(horizontal = horizontalPadding),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val selected = p == value
                                 WithContentAlpha(if (selected) 1f else 0.75f) {
                                     Box(
                                         Modifier
@@ -136,9 +145,11 @@ fun <T> RenderSpinnerInSheet(
                                             .padding(4.dp)
                                             .size(16.dp)
                                     )
+                                } else if (glass) {
+                                    Box(Modifier.padding(4.dp).size(16.dp).border(1.dp, myColors.onSurface.copy(alpha = .5f), CircleShape))
                                 }
                             }
-                            Spacer(
+                            if (!glass) Spacer(
                                 Modifier
                                     .fillMaxWidth()
                                     .height(1.dp)
