@@ -42,6 +42,7 @@ private fun RenderMenuInSinglePage(
     menuStack: StackMenuState,
     onDismissRequest: () -> Unit,
     modifier: Modifier,
+    drawerStyle: Boolean = false,
 ) {
     val shape = LocalMenuBoxClip.current
     val alpha = remember { Animatable(0f) }
@@ -51,11 +52,9 @@ private fun RenderMenuInSinglePage(
     WithLanguageDirection {
         Column(
             modifier
-                .shadow(4.dp, shape)
-                .clip(shape)
-                .widthIn(200.dp)
-                .border(1.dp, myColors.onSurface / 0.1f, shape)
-                .background(myColors.surface)
+                .then(if (drawerStyle) Modifier else Modifier.shadow(4.dp, shape)
+                    .clip(shape).widthIn(200.dp)
+                    .border(1.dp, myColors.onSurface / 0.1f, shape).background(myColors.surface))
                 .padding(horizontal = 0.dp, vertical = 0.dp)
         ) {
             BaseStackedMenu(
@@ -112,6 +111,7 @@ fun RenderMenuInSinglePage(
         menuStack = rememberMenuStack(menu),
         modifier = modifier,
         onDismissRequest = onDismissRequest,
+        drawerStyle = drawerStyle,
     )
 }
 
