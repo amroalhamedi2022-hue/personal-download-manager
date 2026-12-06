@@ -108,6 +108,11 @@ def real_transfer():
             if raw:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
             self.end_headers()
+            if body and raw and start == 0 and end == 255:
+                # The downloader probes via a short ranged GET; never let the
+                # throttled transfer fixture delay that metadata probe.
+                self.wfile.write(payload[:256])
+                return
             if body:
                 received.append([start,end])
                 try:
@@ -125,6 +130,9 @@ def real_transfer():
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
         tap(wait_for("Download"))
         wait_for("Pause", 90)
+        root = tree()
+        if not nodes(root, "Yes"):
+            raise RuntimeError("Fixture did not establish resume support; refusing to claim pause/resume coverage")
         capture("06-active-download-dialog")
         # Pause only after bytes have actually arrived. Require the real Resume
         # action and a subsequent HTTP request with nonzero byte offset.
