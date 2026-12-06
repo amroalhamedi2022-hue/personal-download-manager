@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import com.abdownloadmanager.resources.Res
 import com.abdownloadmanager.shared.singledownloadpage.SingleDownloadPagePropertyItem
+import com.abdownloadmanager.shared.singledownloadpage.createStatusStringWithReason
 import com.abdownloadmanager.shared.ui.configurable.ConfigurableUiProps
 import com.abdownloadmanager.shared.ui.configurable.RenderConfigurable
 import com.abdownloadmanager.shared.ui.widget.*
@@ -154,7 +155,7 @@ fun ProgressDownloadPage(
                 Spacer(Modifier.size(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(myStringResource(Res.string.downloading), fontSize = myTextSizes.base,
+                    Text(createStatusStringWithReason(itemState, singleDownloadComponent.lastError.collectAsState().value).rememberString(), fontSize = myTextSizes.base,
                         color = LocalContentColor.current.copy(alpha = 0.75f))
                     Text(itemState.percent?.let { "${it.coerceIn(0, 100)}%" } ?: "—",
                         fontSize = myTextSizes.xl, fontWeight = FontWeight.Bold)
