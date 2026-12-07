@@ -1,0 +1,9 @@
+<resources>
+    <string name="hyperget_float_enter">Float download</string>
+    <string name="hyperget_float_details">Open download details</string>
+    <string name="hyperget_float_close">Close window</string>
+    <string name="hyperget_float_waiting">Waiting for download</string>
+    <string name="hyperget_float_unavailable">Floating window unavailable. Check Android picture-in-picture settings.</string>
+    <string name="hyperget_float_pause">Pause</string>
+    <string name="hyperget_float_resume">Resume</string>
+</resources>
