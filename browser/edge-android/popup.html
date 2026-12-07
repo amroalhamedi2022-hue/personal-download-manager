@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperGet Integration</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui}body{background:#17232d;color:#eef7f9;margin:0;padding:14px;min-width:260px;max-width:420px}h1{font-size:18px;margin:0 0 10px}p{color:#c2d2d9;line-height:1.4}button,a.primary{font:inherit;display:block;box-sizing:border-box;width:100%;margin:7px 0;padding:10px;background:#304650;color:#fff;border:0;border-radius:10px;text-align:center;text-decoration:none}a.primary{background:#b8dfe8;color:#132833;font-weight:600}button:disabled{opacity:.5}label{display:flex;gap:8px;padding:8px 0;overflow-wrap:anywhere}#links{max-height:240px;overflow:auto}#status{min-height:24px}small{overflow-wrap:anywhere}
+</style>
+<h1>HyperGet Integration</h1>
+<button id="recent">Recent Edge downloads</button>
+<button id="scan">Find file links on this page</button>
+<button id="floating">Enable floating offer on websites</button>
+<div id="status" role="status"></div>
+<div id="links"></div>
+<a id="send" class="primary" hidden>Open selected links in HyperGet</a>
+<p>Review downloads before starting. Edge may also download the file; no automatic cancellation. Login-only, blob and protected media may not work.</p>
+<script src="capture.js"></script><script src="popup.js"></script></html>
