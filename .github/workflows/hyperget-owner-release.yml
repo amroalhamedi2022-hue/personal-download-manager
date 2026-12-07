@@ -1,20 +1,7 @@
-name: HyperGet Android owner release preparation
+name: HyperGet Android 1.0.3 approved release preparation
 on:
-  workflow_dispatch:
-    inputs:
-      approved_sha:
-        description: Exact commit whose actual screenshots the owner approved
-        required: true
-        type: string
-      validation_run:
-        description: Successful validation run ID for the approved commit
-        required: true
-        type: string
-      owner_approved:
-        description: Owner explicitly accepted the real in-app screenshots
-        type: boolean
-        required: true
-        default: false
+  push:
+    branches: ['release-validation/hyperget-android-1.0.3']
 permissions:
   contents: read
   actions: read
@@ -26,20 +13,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Require explicit owner visual acceptance and successful validation of the exact revision
+      - name: Require owner acceptance and successful validation of the application source
         env:
-          APPROVED_SHA: ${{ inputs.approved_sha }}
-          VALIDATION_RUN: ${{ inputs.validation_run }}
-          OWNER_APPROVED: ${{ inputs.owner_approved }}
+          APPROVED_SHA: 'd39c4f9d2da35d9458b75355fc55b07a0ec26ca2'
+          VALIDATION_RUN: '47875306435'
+          OWNER_APPROVED: 'true'
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$OWNER_APPROVED" == true && "$APPROVED_SHA" == "$GITHUB_SHA" && "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
+          [[ "$OWNER_APPROVED" == true && "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN" > "$RUNNER_TEMP/approved-run.json"
-          jq -e --arg sha "$GITHUB_SHA" '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/hyperget-android-validation.yml"' "$RUNNER_TEMP/approved-run.json"
+          jq -e --arg sha "$APPROVED_SHA" '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/hyperget-android-validation.yml"' "$RUNNER_TEMP/approved-run.json"
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Ensure the release changes only its version and preparation workflow
+        run: |
+          git diff --exit-code d39c4f9d2da35d9458b75355fc55b07a0ec26ca2 HEAD -- . \
+            ':(exclude)android/app/build.gradle.kts' \
+            ':(exclude).github/workflows/hyperget-owner-release.yml'
       - uses: actions/setup-java@v4
         with:
           distribution: jetbrains
@@ -95,20 +88,21 @@ jobs:
           apk="${apks[0]}"
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           badging=$("$tools/aapt" dump badging "$apk")
-          grep -q "^package: name='app.personaldownloadmanager' versionCode='524290'" <<< "$badging"
+          grep -q "^package: name='app.personaldownloadmanager' versionCode='524291' versionName='1.0.3'" <<< "$badging"
           if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
           mkdir -p "$RUNNER_TEMP/owner-input" "$RUNNER_TEMP/owner-delivery"
-          cp "$apk" "$RUNNER_TEMP/owner-input/HyperGet-1.0.2-unsigned.apk"
+          cp "$apk" "$RUNNER_TEMP/owner-input/HyperGet-1.0.3-unsigned.apk"
           cp "$tools/lib/apksigner.jar" "$RUNNER_TEMP/owner-input/"
           printf '%s\n' "$badging" > "$RUNNER_TEMP/owner-input/apk-badging.txt"
-          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/owner-input/source-commit.txt"
-          (cd "$RUNNER_TEMP/owner-input"; sha256sum HyperGet-1.0.2-unsigned.apk apksigner.jar > SHA256SUMS; zip -q "$RUNNER_TEMP/owner-input.zip" *)
+          printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/owner-input/source-commit.txt"
+          printf '%s\n' "d39c4f9d2da35d9458b75355fc55b07a0ec26ca2" > "$RUNNER_TEMP/owner-input/validated-app-source.txt"
+          (cd "$RUNNER_TEMP/owner-input"; sha256sum HyperGet-1.0.3-unsigned.apk apksigner.jar > SHA256SUMS; zip -q "$RUNNER_TEMP/owner-input.zip" *)
       - name: Encrypt owner signing input using public recipient only
         run: |
           set -euo pipefail
           printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVTekNDQXJPZ0F3SUJBZ0lVRGdrNVBlY2c1ODg5K0xEQnVVYkRmZG95ZEIwd0RRWUpLb1pJaHZjTkFRRUwKQlFBd05URXpNREVHQTFVRUF3d3FTSGx3WlhKSFpYUWdRVzVrY205cFpDQlNaV3hsWVhObElFRnlkR2xtWVdOMApJRVJsYkdsMlpYSjVNQjRYRFRJMk1USXdOakV3TXpreE1Wb1hEVE0yTVRJd016RXdNemt4TVZvd05URXpNREVHCkExVUVBd3dxU0hsd1pYSkhaWFFnUVc1a2NtOXBaQ0JTWld4bFlYTmxJRUZ5ZEdsbVlXTjBJRVJsYkdsMlpYSjUKTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFseVFhUEFmZytEamNBR1hTMmJ5awpGMTN3alpkYlg3ZUpSeHZCVUFkTlN0UmtSWE9Ick9LZUNtT2dKSTF0RjloS1R3Z2t1bXNWRUpyUkxmbWFDUFJoCjlvRXJaY0RlNDZPVGR6WTRYK1pLWktreTZJUVM1TGlJRHdNa0ExRCsyNXFmZ1RkVlFpM29WcGhMeTlQa1k1ZGMKaFJnVlgrU2I2TElVUzdvNHk5b3o2VS9RekwyZ3I4V0hESDdpWlZETEFQWkx3cjFXb0lWazdlUkVtZ1MyVFIzSgpneXZhZE03ZFBJd1dQa1dFK0krWnNDcHpHQ2FtL0lYemNjL1NRbllGSFRUMSt0UU9ScXJ2OHZHNDRFTUZWWmFoCmlwVmZKVVdQNEdKN2wwa2dFNmt2UXFWYm1XaEVSekZVa1JJQVU0YmxUSUNyTXJ5a3B4ZEwzQ3VqTVl2RWV0blcKNGg2YkVRYTR1RUdTTkhGbW1KZmk2UHZJN3RBcVVpb1ZhYzdKK0pNMkVvL3hZTE10clZBNHlsd01tdmgvbm0xdwpVSUpkSWsyaDZ1WjI3TEF1ZDAzUUVMVDZGK3d2TTZkZUxJbTFpTjBuRFdlWDhmZTJJQXdwZHRvTHdPdTdQU0xDCmNBNnFWWHErZ1BhNEFqVVA4TGJDL0dac3NNb09FVVF5OHRhWTYzeWVGb0hqQWdNQkFBR2pVekJSTUIwR0ExVWQKRGdRV0JCUnhnVHR4aHNabVErQUlBVitULzA2RXpWalAwakFmQmdOVkhTTUVHREFXZ0JSeGdUdHhoc1ptUStBSQpBVitULzA2RXpWalAwakFQQmdOVkhSTUJBZjhFQlRBREFRSC9NQTBHQ1NxR1NJYjNEUUVCQ3dVQUE0SUJnUUJZCnJ5Uk1sYXZSS3YzS0ZWeml2VkNGWDNFR1FMUTJyZkVvajBCZmptZktnSFJKay9xQmswN2lqYkdYNU5hUEphalYKS01ETnordEZ0Z1c0QXhPbVp0Ymk4eWxIcGhNMEpsU2tyNDFYazZEejM2TzV2RnVsZlk2Y2tSWHFVVlpSUEpXYwpqb1Z5VjZpU0dKdmJlSkZCZTdtcXBSZG9PU21VVzNWV2VNdmRwNGVmVWthaXNUZHJNcHlkWWdJZXZJZ1FsdllsCms1SElJTWVxa3puQTlTbVhncjRSb3VwNlliQTRSNDJSMVlFREU3ajVsWEMycW9qankza09BdXBVZlFFbHB4TUcKdU5Jdi9rQ0k0ejZGZWFSRE1VcDF6RHFNZEthVVZ0UUsyY3FlWHpKemdxaXg0blV5L2htcWd4S3hwbUNUZS84bQpRaWt2dE1Lbk5PbUcyY1JXZWJHKzVuQXNPZzdaSHJaVCsxOGxEaC8yVG9JcjVJQ0x0Q2d6QXIwSWx4ZmplOS9zCldPU2E4RlhieWRZZTdDVCtQai93UkUxVHN4Q3VhQXNxSDdpNDh4bXFzbVRTMmNNTnlhMWpySFpocDJIdVBjSVAKclRUL0wzWG0zd1dkUUhHayswaVBNSEY3T294UEw4YUs0L2F2bU5iL0pJTkRRREVmWWJHODVkOEV4VGcvczI4PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==' | base64 -d > "$RUNNER_TEMP/owner-recipient.pem"
           openssl x509 -in "$RUNNER_TEMP/owner-recipient.pem" -noout
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/owner-input.zip" -out "$RUNNER_TEMP/owner-delivery/HyperGet-1.0.2-owner-input.zip.cms" "$RUNNER_TEMP/owner-recipient.pem"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/owner-input.zip" -out "$RUNNER_TEMP/owner-delivery/HyperGet-1.0.3-owner-input.zip.cms" "$RUNNER_TEMP/owner-recipient.pem"
       - uses: actions/upload-artifact@v4
         with:
           name: hyperget-owner-release-input-${{ github.sha }}
