@@ -39,6 +39,15 @@ class ExternalCaptureLinksTest {
         }
     }
 
+    @Test fun refreshRequiresSeparateHostAndOneLink() {
+        val url = "https://example.org/new.zip?sig=abc"
+        val raw = payload(url).replace("://capture?", "://refresh?")
+        assertEquals(url, ExternalCaptureLinks.parseRefresh(raw))
+        assertTrue(ExternalCaptureLinks.parse(raw).isEmpty())
+        assertEquals(null, ExternalCaptureLinks.parseRefresh(payload(url)))
+        assertEquals(null, ExternalCaptureLinks.parseRefresh(payload(url,url).replace("://capture?", "://refresh?")))
+    }
+
     @Test fun rejectsWholeBatchWhenOneEntryIsUnsafe() {
         assertTrue(ExternalCaptureLinks.parse(payload("https://example.org/a","file:///tmp/a")).isEmpty())
     }
