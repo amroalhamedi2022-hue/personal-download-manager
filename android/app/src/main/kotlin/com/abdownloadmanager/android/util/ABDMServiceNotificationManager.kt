@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.abdownloadmanager.android.R
 import com.abdownloadmanager.android.pages.singledownload.SingleDownloadPageActivity
+import com.abdownloadmanager.android.pages.singledownload.FloatingDownloadActivity
 import com.abdownloadmanager.android.service.KeepAliveServiceReason
 import com.abdownloadmanager.android.storage.AppSettingsStorage
 import com.abdownloadmanager.android.ui.MainActivity
@@ -331,6 +332,15 @@ class ABDMServiceNotificationManager(
                             flagOfPendingIntent,
                         )
                     )
+                }
+            }
+            .apply {
+                if (FloatingDownloadActivity.isSupported(context)) {
+                    addAction(0, context.getString(R.string.hyperget_float_enter),
+                        PendingIntent.getActivity(context, 0,
+                            FloatingDownloadActivity.createIntent(context, downloadItemState.id)
+                                .forDownload(downloadItemState.id),
+                            flagOfPendingIntent))
                 }
             }
             .setContentIntent(openSingleDownloadActivityIntent)
