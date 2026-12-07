@@ -70,6 +70,9 @@ class AddDownloadActivity : ABDMActivity() {
                 json = json,
             )
         }
+        if (externalCapture && credentials.size == 1) {
+            intent.putExtra(com.abdownloadmanager.android.pages.singledownload.SingleDownloadPageActivity.EXTERNAL_CAPTURE, true)
+        }
         startActivity(intent)
         finish()
     }
