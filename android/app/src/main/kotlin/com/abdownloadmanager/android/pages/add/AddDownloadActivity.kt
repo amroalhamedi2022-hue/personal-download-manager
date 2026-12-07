@@ -39,6 +39,12 @@ class AddDownloadActivity : ABDMActivity() {
             finish()
             return
         }
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.host == "refresh" &&
+            ExternalCaptureLinks.parseRefresh(intent.dataString.orEmpty()) != null) {
+            startActivity(Intent(this, ExternalRefreshActivity::class.java).setData(intent.data))
+            finish()
+            return
+        }
         val externalCapture = intent.data?.scheme.equals("hyperget", ignoreCase = true)
         val credentials = if (externalCapture) {
             if (intent.action != Intent.ACTION_VIEW) emptyList()
