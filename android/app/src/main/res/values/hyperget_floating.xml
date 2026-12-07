@@ -6,4 +6,7 @@
     <string name="hyperget_float_unavailable">Floating window unavailable. Check Android picture-in-picture settings.</string>
     <string name="hyperget_float_pause">Pause</string>
     <string name="hyperget_float_resume">Resume</string>
+    <string name="hyperget_refresh_title">Refresh download link</string>
+    <string name="hyperget_refresh_explain">Choose the paused partial you want to update. The existing editor will check the new link before you save it.</string>
+    <string name="hyperget_refresh_empty">No paused HTTP downloads with retained data.</string>
 </resources>
