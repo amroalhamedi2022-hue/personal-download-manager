@@ -15,13 +15,15 @@
     const url = normalize(raw);
     return !!url && (explicit || extension.test(new URL(url).pathname));
   }
-  function handoff(rawLinks) {
+  function handoff(rawLinks, mode = "capture") {
+    if (!["capture", "refresh"].includes(mode)) return null;
+    if (mode === "refresh" && (!Array.isArray(rawLinks) || rawLinks.length !== 1)) return null;
     if (!Array.isArray(rawLinks) || !rawLinks.length || rawLinks.length > MAX_LINKS) return null;
     const links = rawLinks.map(normalize);
     if (links.some(x => !x)) return null;
     const query = [...new Set(links)].map(x => "url=" + encodeURIComponent(x)).join("&");
-    if (("hyperget://capture?" + query).length > MAX_PAYLOAD) return null;
-    return "intent://capture?" + query + "#Intent;scheme=hyperget;package=app.personaldownloadmanager;end";
+    if (("hyperget://" + mode + "?" + query).length > MAX_PAYLOAD) return null;
+    return "intent://" + mode + "?" + query + "#Intent;scheme=hyperget;package=app.personaldownloadmanager;end";
   }
   root.HyperGetCapture = {normalize, likelyFile, handoff, MAX_LINKS};
   if (typeof module !== "undefined") module.exports = root.HyperGetCapture;
