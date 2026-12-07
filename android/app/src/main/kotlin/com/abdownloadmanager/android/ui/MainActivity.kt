@@ -3,6 +3,8 @@ package com.abdownloadmanager.android.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.net.Uri
+import com.abdownloadmanager.android.pages.add.ExternalCaptureLinks
 import com.abdownloadmanager.UpdateManager
 import com.abdownloadmanager.android.pages.onboarding.permissions.PermissionManager
 import com.abdownloadmanager.android.util.activity.ABDMActivity
@@ -76,6 +78,14 @@ class MainActivity : ABDMActivity() {
     }
 
     override fun handleIntent(intent: Intent) {
+        if (intent.action == ACTION_EXTERNAL_REFRESH) {
+            val id = intent.getLongExtra(DOWNLOAD_ID_KEY, -1).takeIf { it >= 0 } ?: return
+            val link = ExternalCaptureLinks.parseRefresh(intent.dataString.orEmpty()) ?: return
+            if (permissionManager.isReady()) {
+                retainedComponentContainer.component.openExternalRefresh(id, link)
+            }
+            return
+        }
         if (intent.action == ACTION_REVEAL_DOWNLOAD_IN_LIST) {
             val downloadId = intent.getLongExtra(DOWNLOAD_ID_KEY, -1)
                 .takeIf { it >= 0 } ?: return
@@ -86,6 +96,14 @@ class MainActivity : ABDMActivity() {
     companion object {
         private const val DOWNLOAD_ID_KEY = "downloadId"
         private const val ACTION_REVEAL_DOWNLOAD_IN_LIST = "revealDownloadList"
+        private const val ACTION_EXTERNAL_REFRESH = "hyperget.externalRefresh"
+
+        fun createExternalRefreshIntent(context: Context, id: Long, raw: String): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                action = ACTION_EXTERNAL_REFRESH
+                data = Uri.parse(raw)
+                putExtra(DOWNLOAD_ID_KEY, id)
+            }
         fun createRevelDownloadIntent(
             context: Context,
             downloadId: Long,
