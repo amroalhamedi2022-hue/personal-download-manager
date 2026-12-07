@@ -42,6 +42,16 @@
                 android:windowSoftInputMode="adjustResize"
         />
         <activity
+                android:name=".pages.singledownload.FloatingDownloadActivity"
+                android:exported="false"
+                android:theme="@style/Theme.ABDownloadManager"
+                android:taskAffinity="${applicationId}.floating"
+                android:excludeFromRecents="true"
+                android:supportsPictureInPicture="true"
+                android:resizeableActivity="true"
+                android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+        />
+        <activity
                 android:name=".pages.downloaderror.DownloadErrorActivity"
                 android:exported="false"
                 android:theme="@style/Theme.ABDownloadManager.Transparent"
