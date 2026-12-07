@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+// Bound metadata checks separately from the downloader's transfer connections.
+private val linkCheckSlots = Semaphore(8)
 
 abstract class LinkChecker<
         Credentials : IDownloadCredentials,
@@ -70,7 +75,7 @@ abstract class LinkChecker<
         _isLoading.update { true }
         try {
             val result = try {
-                Result.success(actualCheck(downloadCredentials))
+                Result.success(linkCheckSlots.withPermit { actualCheck(downloadCredentials) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

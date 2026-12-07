@@ -1,8 +1,10 @@
 package com.abdownloadmanager.android.pages.add.multiple
 
+import androidx.compose.runtime.snapshotFlow
 import com.abdownloadmanager.shared.action.createNewQueueAction
 import com.abdownloadmanager.shared.util.DownloadSystem
 import com.abdownloadmanager.shared.downloaderinui.DownloaderInUiRegistry
+import com.abdownloadmanager.shared.downloaderinui.add.CanAddResult
 import com.abdownloadmanager.shared.pagemanager.CategoryDialogManager
 import com.abdownloadmanager.shared.pagemanager.NewQueuePageManager
 import com.abdownloadmanager.shared.pages.adddownload.multiple.BaseAddMultiDownloadComponent
@@ -23,6 +25,11 @@ import com.arkivanov.decompose.router.slot.childSlot
 import com.arkivanov.decompose.router.slot.dismiss
 import ir.amirab.downloader.queue.QueueManager
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.serializer
@@ -57,6 +64,27 @@ class AndroidAddMultiDownloadComponent(
     queueManager = queueManager,
     categoryManager = categoryManager,
 ), NewQueuePageManager, CategoryDialogManager {
+    val canSubmitSelection = snapshotFlow {
+        val selected = selectionList.toHashSet()
+        totalList.filter { getIdOf(it) in selected }
+    }.flatMapLatest { inputs ->
+        if (inputs.isEmpty()) flowOf(false)
+        else combine(inputs.map { it.newDownloadUiChecker.canAddToDownloadResult }) { results ->
+            results.all { it == CanAddResult.CanAdd || it is CanAddResult.DownloadAlreadyExists }
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    private fun selectionIsStillReady(): Boolean =
+        selectionList.isNotEmpty() && getItemsToAdd(getCategorySelectionMode()).size == selectionList.size
+
+    fun requestSelectedDownloads() {
+        if (selectionIsStillReady()) requestDownloadAll()
+    }
+
+    override fun onRequestAddToQueue(queueId: Long?, startQueue: Boolean) {
+        if (selectionIsStillReady()) super.onRequestAddToQueue(queueId, startQueue)
+    }
+
     val categoryComponentNavigation = SlotNavigation<Long>()
     val categorySlot = childSlot(
         source = categoryComponentNavigation,

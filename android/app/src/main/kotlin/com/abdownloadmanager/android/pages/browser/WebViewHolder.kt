@@ -176,22 +176,31 @@ class ABDMWebViewClient(
     private val scope: CoroutineScope,
     private val tabId: String,
 ) : AccompanistWebViewClient() {
+    private class Navigation(val url: String)
+
+    @Volatile
+    private var navigation: Navigation? = null
+
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
-        url?.let { requestInterceptor.onPageStarted(tabId, it) }
+        navigation = url?.let(::Navigation)
+        if (url == null) requestInterceptor.clearTab(tabId)
+        else requestInterceptor.onPageStarted(tabId, url)
     }
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         if (request != null && request.method.equals("GET", ignoreCase = true)) {
             val requestUrl = request.url.toString()
             val headers = request.requestHeaders.toMap()
+            val activeNavigation = navigation
             scope.launch(Dispatchers.Main) {
+                if (activeNavigation !== navigation) return@launch
                 requestInterceptor.interceptRequest(
                     tabId,
                     ABDMWebRequest(
                         url = requestUrl,
                         headers = headers,
-                        page = view?.url ?: view?.originalUrl
+                        page = activeNavigation?.url
                     )
                 )
             }

@@ -39,9 +39,12 @@ internal fun BulkLinksDialog(onDismiss: () -> Unit, onReview: (List<String>) -> 
     }
 
     ResponsiveDialog(rememberResponsiveDialogState(true), onDismiss) {
-        SheetUI(header = {
-            SheetHeader(headerTitle = { SheetTitle(myStringResource(Res.string.hyperget_bulk_links)) })
-        }) {
+        SheetUI(
+            header = {
+                SheetHeader(headerTitle = { SheetTitle(myStringResource(Res.string.hyperget_bulk_links)) })
+            },
+            glass = true,
+        ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(myStringResource(Res.string.hyperget_bulk_links_help))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

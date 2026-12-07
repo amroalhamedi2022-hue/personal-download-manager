@@ -50,13 +50,16 @@ class DownloadInterceptor(
         var remaining = 65_536
         val downloads = buildList {
             for (candidate in urls) {
-                val request = getWebRequestOrDefault(candidate.url, userAgent, page, tab.tabState, tab.tabId)
+                val request = getWebRequestOrDefault(
+                    candidate.url, userAgent, page, tab.tabState, tab.tabId, consume = false,
+                )
                 val headers = request.headers.filter { (name, value) ->
                     name.lowercase(Locale.ROOT) in captureHeaders &&
                         value.length <= 8192
                 }
                 val cost = candidate.url.length + page.length + headers.entries.sumOf { it.key.length + it.value.length } + 128
-                if (size == 80 || cost > remaining) break
+                if (size == 80) break
+                if (cost > remaining) continue
                 remaining -= cost
                 add(request.copy(headers = headers, page = page).toDownload(candidate.isHls))
             }
@@ -119,8 +122,9 @@ class DownloadInterceptor(
         page: String?,
         webViewState: WebViewState,
         tabId: String,
+        consume: Boolean = true,
     ): ABDMWebRequest {
-        var request = requests.take(tabId, url)
+        var request = if (consume) requests.take(tabId, url) else requests.peek(tabId, url)
         if (request == null) {
             request = ABDMWebRequest(
                 url = url,

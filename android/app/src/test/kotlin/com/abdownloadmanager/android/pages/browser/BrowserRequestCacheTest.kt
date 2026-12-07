@@ -46,6 +46,17 @@ class BrowserRequestCacheTest {
         assertEquals("second", cache.take("b", "url"))
     }
 
+    @Test fun repeatedPreviewDoesNotConsumeOrExtendMetadata() {
+        cache.put("a", "url", "captured")
+        assertNull(cache.peek("b", "url"))
+        assertEquals("captured", cache.peek("a", "url"))
+        time = 19
+        assertEquals("captured", cache.peek("a", "url"))
+        time = 20
+        assertNull(cache.peek("a", "url"))
+        assertNull(cache.take("a", "url"))
+    }
+
     @Test fun exactUrlAndSingleConsumption() {
         cache.put("a", "url?token=one", "first")
         assertNull(cache.take("a", "url?token=two"))

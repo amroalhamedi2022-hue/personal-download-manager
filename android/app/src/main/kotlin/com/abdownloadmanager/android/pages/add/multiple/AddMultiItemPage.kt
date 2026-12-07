@@ -132,6 +132,7 @@ fun Footer(
                 .padding(vertical = 16.dp),
         ) {
             val total = component.totalList.size
+            val canSubmitSelection by component.canSubmitSelection.collectAsState()
             val showMoreOptions by component.showMoreOptions.collectAsState()
             RenderControlSelections(
                 onRequestSelectAll = { component.selectAll(true) },
@@ -183,6 +184,10 @@ fun Footer(
                 }
             }
             Spacer(Modifier.height(8.dp))
+            if (component.selectionList.isNotEmpty() && !canSubmitSelection) {
+                Text(myStringResource(Res.string.hyperget_bulk_selection_pending))
+                Spacer(Modifier.height(8.dp))
+            }
             Row(
                 Modifier
             ) {
@@ -190,10 +195,8 @@ fun Footer(
                 IconActionButton(
                     icon = MyIcons.download,
                     contentDescription = Res.string.download.asStringSource(),
-                    onClick = {
-                        component.requestDownloadAll()
-                    },
-                    enabled = component.canClickAdd,
+                    onClick = component::requestSelectedDownloads,
+                    enabled = canSubmitSelection,
                 )
                 Spacer(Modifier.width(8.dp))
                 PrimaryMainActionButton(
@@ -204,7 +207,7 @@ fun Footer(
                     onLongClick = {
                         component.selectQueueComponent.fastConfirm()
                     },
-                    enabled = component.canClickAdd,
+                    enabled = canSubmitSelection,
                     modifier = buttonModifier,
                 )
                 Spacer(Modifier.width(8.dp))

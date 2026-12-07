@@ -1,6 +1,6 @@
 package com.abdownloadmanager.android.pages.browser
 
-/** Bounded, single-consumption request metadata, isolated by browser tab and exact URL. */
+/** Bounded request metadata, isolated by browser tab and exact URL. */
 internal class BrowserRequestCache<T>(
     private val maxEntries: Int = 512,
     private val ttlMillis: Long = 20_000,
@@ -23,6 +23,10 @@ internal class BrowserRequestCache<T>(
         entries[key] = Entry(value, now)
         while (entries.size > maxEntries) entries.remove(entries.keys.first())
     }
+
+    @Synchronized
+    fun peek(tabId: String, url: String): T? =
+        entries[Key(tabId, url)]?.takeIf { nowMillis() - it.time < ttlMillis }?.value
 
     @Synchronized
     fun take(tabId: String, url: String): T? {
