@@ -43,6 +43,7 @@ import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
 import ir.amirab.downloader.monitor.CompletedDownloadItemState
 import ir.amirab.downloader.monitor.ProcessingDownloadItemState
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.koin.core.component.inject
 
 /** User-initiated system PiP. It owns neither downloads nor a background service. */
@@ -66,7 +67,7 @@ class FloatingDownloadActivity : ABDMActivity() {
         setABDMContent {
             val id = downloadId
             val source = remember(id) {
-                system.downloadMonitor.downloadListFlow.map { list -> list.firstOrNull { it.id == id } }
+                system.downloadMonitor.downloadListFlow.map { list -> list.firstOrNull { it.id == id } }.distinctUntilChanged()
             }
             val item by source.collectAsState(initial = system.downloadMonitor.downloadListFlow.value.firstOrNull { it.id == id })
             val processing = item as? ProcessingDownloadItemState
@@ -75,7 +76,7 @@ class FloatingDownloadActivity : ABDMActivity() {
                 processing?.canBeResumed() == true -> AndroidConstants.Intents.RESUME_ACTION
                 else -> null
             }
-            LaunchedEffect(id, action) {
+            LaunchedEffect(id, action, inPip) {
                 currentAction = action
                 if (inPip) runCatching { setPictureInPictureParams(params()) }
             }
@@ -106,7 +107,7 @@ class FloatingDownloadActivity : ABDMActivity() {
                     }) {
                     if (fraction != null && fraction > 0f) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction)
-                            .clip(CircleShape).background(myColors.onBackground.copy(alpha = .8f)))
+                            .clip(CircleShape).background(if (item is CompletedDownloadItemState) myColors.success else myColors.primary))
                     }
                 }
                 Spacer(Modifier.height(5.dp))
@@ -178,7 +179,7 @@ class FloatingDownloadActivity : ABDMActivity() {
     }
 
     private fun openDetails() {
-        startActivity(SingleDownloadPageActivity.createIntent(this, downloadId, true)
+        startActivity(SingleDownloadPageActivity.createIntent(this, downloadId, true, externalCapture = true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
     }
