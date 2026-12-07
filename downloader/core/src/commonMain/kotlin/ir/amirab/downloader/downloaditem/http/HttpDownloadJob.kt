@@ -303,9 +303,9 @@ class HttpDownloadJob(
                 throw PrepareDestinationFailedException(e)
             }
             if (!destination.isDownloadedPartsIsValid()) {
-                //file deleted or something!
+                // Drop the old offsets durably before creating a replacement working file.
                 parts.forEach { it.resetCurrent() }
-                saveState()
+                saveParts(checkpointNeedsFlush = false)
             }
 //          thisLogger().info("preparing file")
             try {
@@ -876,16 +876,25 @@ class HttpDownloadJob(
         }
     }
 
-    private suspend fun saveParts() {
+    private suspend fun saveParts(checkpointNeedsFlush: Boolean = true) {
         partLock.withLock {
             val copy = getParts().map { it.copy() }
             if (lastSavedParts != copy) {
+                val persistSnapshot: suspend () -> Unit = {
+                    partListDb.setParts(id, RangedParts(copy))
+                    lastSavedParts = copy
+                }
+                if (!checkpointNeedsFlush) {
+                    // Zeroed offsets do not depend on any already-written bytes. If this write
+                    // fails, the caller must leave the destination untouched and retry later.
+                    persistSnapshot()
+                    return@withLock
+                }
                 try {
                     persistProgressAfterFlush(
                         flushDestination = destination::flush,
-                        persistSnapshot = { partListDb.setParts(id, RangedParts(copy)) },
+                        persistSnapshot = persistSnapshot,
                     )
-                    lastSavedParts = copy
                 } catch (e: IOException) {
                     // Retain the last durable checkpoint and let the next save retry it.
                     e.printStackIfNOtUsual()

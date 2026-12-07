@@ -22,6 +22,7 @@ import ir.amirab.downloader.part.RangedParts
 import ir.amirab.downloader.utils.EmptyFileCreator
 import ir.amirab.downloader.utils.IDiskStat
 import java.io.File
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ProxySelector
 import java.nio.file.Files
@@ -65,10 +66,13 @@ class HttpSignedLinkRecoveryTest {
     fun missingStagedFileDoesNotReuseUnrelatedFinalBytes() = checkRotation(Reply.MissingLocalStage)
 
     @Test
+    fun cannotRecreateStagingUntilStaleOffsetsAreDiscarded() = checkRotation(Reply.FailedCheckpoint)
+
+    @Test
     fun unrelatedReplacementLeavesTheOriginalLinkAndPartialInPlace() = checkRotation(Reply.Unrelated)
 
     private enum class Reply {
-        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage
+        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint
     }
 
     private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true) = runBlocking {
@@ -111,11 +115,13 @@ class HttpSignedLinkRecoveryTest {
         }
         server.start()
         val url = "http://127.0.0.1:${server.address.port}/fixture.bin"
+        val lostStage = reply == Reply.MissingLocalStage || reply == Reply.FailedCheckpoint
         val item = HttpDownloadItem(
             id = 1, name = "fixture.bin", folder = folder.absolutePath,
             link = "$url?token=expired", status = DownloadStatus.Paused,
             contentLength = payload.size.toLong(), serverETag = expectedTag, startTime = 1,
-            usesStagedFile = true.takeIf { reply == Reply.MissingLocalStage },
+            usesStagedFile = if (lostStage) true else null,
+            maxRetryCount = 0,
         )
         val data = MemoryDownloadListDB()
         data.add(item)
@@ -123,14 +129,18 @@ class HttpSignedLinkRecoveryTest {
         PartListFileStorage(partsFolder, TransactionalFileSaver(Json)).setParts(
             item.id, RangedParts(listOf(RangedPart(0, payload.lastIndex.toLong(), transferred.toLong()))),
         )
-        val parts = PartListFileStorage(partsFolder, TransactionalFileSaver(Json))
+        val fileSaver = if (reply == Reply.FailedCheckpoint) {
+            TransactionalFileSaver(Json) { _, _ -> throw IOException("test checkpoint write failure") }
+        } else TransactionalFileSaver(Json)
+        val parts = PartListFileStorage(partsFolder, fileSaver)
         val published = folder.resolve(item.name)
         val staged = IncompleteFileUtil.addIncompleteIndicator(published, item.id)
         val partial = if (stagePartial) staged else published
         val stagedBytes = ByteArray(payload.size)
         payload.copyInto(stagedBytes, endIndex = transferred)
-        if (reply == Reply.MissingLocalStage) {
-            published.writeBytes(ByteArray(payload.size) { 42 })
+        val previousOutput = ByteArray(payload.size) { 42 }
+        if (lostStage) {
+            published.writeBytes(previousOutput)
         } else {
             partial.writeBytes(stagedBytes)
         }
@@ -190,6 +200,12 @@ class HttpSignedLinkRecoveryTest {
                 assertEquals(listOf(expectedOffset), bodies)
                 assertContentEquals(payload, published.readBytes())
                 assertFalse(staged.exists())
+            } else if (reply == Reply.FailedCheckpoint) {
+                assertEquals(DownloadStatus.Error, outcome)
+                assertContentEquals(previousOutput, published.readBytes())
+                assertFalse(staged.exists())
+                assertTrue(bodies.isEmpty())
+                assertEquals(transferred.toLong(), (parts.getParts(item.id) as RangedParts).list.single().current)
             } else {
                 assertEquals(DownloadStatus.Error, outcome)
                 assertFalse(published.exists())
