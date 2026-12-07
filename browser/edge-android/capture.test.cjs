@@ -1,0 +1,12 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const h=require("./capture.js");
+test("signed query is preserved",()=>assert.ok(h.handoff(["https://example.org/a.zip?sig=A%2BB&part=2"]).includes("sig%3DA%252BB%26part%3D2")));
+test("rejects file scheme",()=>assert.equal(h.handoff(["file:///a"]),null));
+test("rejects userinfo",()=>assert.equal(h.handoff(["https://user:pw@example.org/a"]),null));
+test("bounds batch size",()=>assert.equal(h.handoff(Array(21).fill("https://example.org/a")),null));
+test("detects ordinary file links",()=>assert.ok(h.likelyFile("https://example.org/a.zip?x=2")));
+test("ignores ordinary navigation",()=>assert.ok(!h.likelyFile("https://example.org/page")));
+test("accepts explicit download attribute",()=>assert.ok(h.likelyFile("https://example.org/download",true)));
+test("deduplicates URLs",()=>assert.equal(h.handoff(["https://example.org/a","https://example.org/a"]).match(/url=/g).length,1));
+test("bounds individual URL size",()=>assert.equal(h.handoff(["https://example.org/"+"x".repeat(4100)]),null));
