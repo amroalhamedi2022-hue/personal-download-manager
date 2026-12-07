@@ -2,11 +2,13 @@ name: HyperGet Android validation — Liquid Glass
 on:
   workflow_dispatch:
   push:
-    branches: ['feature/hyperget-android-1.0.2', 'feature/hyperget-android-link-grabber', 'feature/hyperget-android-themes-and-recovery']
+    branches: ['feature/hyperget-android-1.0.2', 'feature/hyperget-android-link-grabber', 'feature/hyperget-android-themes-and-recovery', 'feature/hyperget-edge-integration']
     paths:
       - '.github/workflows/hyperget-android-validation.yml'
       - 'scripts/Run-AndroidPortraitVisualE2E.py'
       - 'android/app/src/main/**'
+      - 'android/app/src/test/**'
+      - 'browser/edge-android/**'
       - 'downloader/core/src/**'
       - 'shared/app/src/**/ui/theme/**'
       - 'shared/app/src/**/storage/appsettings/DefaultAppSettings.android.kt'
@@ -23,6 +25,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test Edge Android integration helpers
+        if: github.ref_name == 'feature/hyperget-edge-integration'
+        run: node --test browser/edge-android/capture.test.cjs
       - name: Fetch pinned previously successful JetBrains JDK
         shell: bash
         run: |
