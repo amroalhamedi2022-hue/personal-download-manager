@@ -94,8 +94,14 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="hyperget" android:host="capture"/>
+                <data android:scheme="hyperget" android:host="refresh"/>
             </intent-filter>
         </activity>
+
+        <activity
+                android:name=".pages.add.ExternalRefreshActivity"
+                android:exported="false"
+                android:theme="@style/Theme.ABDownloadManager"/>
 
         <activity
                 android:name=".pages.add.single.AddSingleDownloadActivity"
