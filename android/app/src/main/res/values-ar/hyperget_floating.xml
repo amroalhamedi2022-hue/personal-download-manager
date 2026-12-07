@@ -1,0 +1,9 @@
+<resources>
+    <string name="hyperget_float_enter">نافذة تحميل عائمة</string>
+    <string name="hyperget_float_details">فتح تفاصيل التحميل</string>
+    <string name="hyperget_float_close">إغلاق النافذة</string>
+    <string name="hyperget_float_waiting">بانتظار التحميل</string>
+    <string name="hyperget_float_unavailable">النافذة العائمة غير متاحة. تحقق من إعدادات صورة داخل صورة في أندرويد.</string>
+    <string name="hyperget_float_pause">إيقاف مؤقت</string>
+    <string name="hyperget_float_resume">استئناف</string>
+</resources>
