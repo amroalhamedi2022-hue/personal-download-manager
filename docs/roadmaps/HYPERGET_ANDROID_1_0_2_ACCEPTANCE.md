@@ -9,7 +9,14 @@
 - Internal Android 13 download and hash evidence: run 47637499015 (source 0ed00975fe3f13557898f3c6f5581bf8e8a2d41f, same app sources). Signed release installation on physical device is not yet verified.
 - Update branch retains package and uses versionCode 524290 / 1.0.2; never use a replacement signing key.
 
-## Work implemented on this branch, pending actual validation
+## Owner-approved 1.0.2 release candidate
+- Owner approved the actual screenshots from source `f5ed03dcc118b7974cbfbf24d0844b29d3f8a6cc` and validation run `47700148657`.
+- [Release build 47702572331](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47702572331) checked out that exact source and prepared an encrypted signing input. The owner production key signed the release outside CI.
+- Package `app.personaldownloadmanager` versionName `1.0.2`, versionCode `524290`. APK Signer verified v2/v3, one signer, and the same certificate as the delivered 1.0.1. ZIP alignment verified at 16 KiB. The release is nondebuggable.
+- Signed APK SHA-256 `4d3a464077c689e29d97090b1c3bb6333c46b4818168821e36e9951d2ac82a1a`.
+- Android 13 installed the signed 1.0.1 baseline and accepted the signed 1.0.2 APK in place through its package manager. The package reported versionCode 524290 and retained its app ID and original install time. The software emulator subsequently displayed a system-process ANR, so the download-history fixture and post-update UI inspection were incomplete. Physical-device verification remains open.
+
+## Implementation and validation scope
 - Real drawer width cap based on available dp, modal layering, explicit close control; keep RTL and existing menu actions.
 - Single download dialog: real percentage and status, thicker liquid track, accessibility progress, bounded segment fractions/weights, visible segment separation, save tab selection, production filter of active versus all connections, localized Arabic/English, non-overlapping filter and rows.
 - E2E: deterministic real HTTP transfer, pause, resume, nonzero range request after resume, final SHA-256; screenshots for paused/resumed state.
@@ -36,7 +43,7 @@ The shared core also passed 60 targeted JVM regressions. A loopback transport ch
 - A production-path loopback regression starts from a persisted single-connection partial. A matching replacement URL resumes at the saved offset and publishes identical bytes. A missing ETag, changed total length, changed ETag on the data response, and lost range support all preserve the staged bytes and withhold publication. The full 296-test shared core suite passed locally with these cases. Android link editing and browser credential transfer still need device coverage.
 
 - The visual harness captures the 3:4 reference framing separately from the 5:8 target tablet layout. Use the original images for overlays. Compare the in-app regions independently of system bars, browser page content, transfer timestamps and measured speeds.
-- Owner approval of the four in-app views and validation of the approved commit are open release gates.
+- Owner approval of the four in-app views and validation of the approved commit passed. Physical-device performance work remains open.
 
 ## Mandatory remaining acceptance (do not mark done without evidence)
 1. Compare real screenshots with approved UI, portrait tablet first (Xiaomi Pad 5, 120 Hz), phone and landscape adaptive; scroll and sidebar gestures, typography, focus, RTL, reduced motion, contrast; preserve usable fallback for older devices.
