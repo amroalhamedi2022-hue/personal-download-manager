@@ -139,6 +139,11 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
                             "twilight" -> Res.string.hyperget_theme_twilight
                             "black" -> Res.string.hyperget_theme_black
                             "light_gray" -> Res.string.hyperget_theme_light_gray
+                            "burgundy" -> Res.string.hyperget_theme_burgundy
+                            "sand" -> Res.string.hyperget_theme_sand
+                            "sage" -> Res.string.hyperget_theme_sage
+                            "slate_blue" -> Res.string.hyperget_theme_slate_blue
+                            "lilac_mist" -> Res.string.hyperget_theme_lilac_mist
                             else -> Res.string.hyperget_theme_description
                         }
                         Text(myStringResource(description), fontSize = if (wide) myTextSizes.base else myTextSizes.sm,

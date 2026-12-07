@@ -24,4 +24,8 @@ sealed class FileChangedException(msg: String) : DownloadValidationException(msg
     class GotAWebPage : FileChangedException(
         "link is a webpage"
     )
+
+    class UnverifiedReplacement : FileChangedException(
+        "The replacement URL cannot be verified against the saved download. The partial file was preserved."
+    )
 }

@@ -12,9 +12,11 @@ import ir.amirab.downloader.connection.proxy.ProxyStrategy
 import ir.amirab.downloader.connection.proxy.ProxyStrategyProvider
 import ir.amirab.downloader.connection.proxy.SystemProxySelectorProvider
 import ir.amirab.downloader.db.MemoryDownloadListDB
-import ir.amirab.downloader.db.MemoryDownloadPartStatesDB
+import ir.amirab.downloader.db.PartListFileStorage
+import ir.amirab.downloader.db.TransactionalFileSaver
 import ir.amirab.downloader.destination.IncompleteFileUtil
 import ir.amirab.downloader.downloaditem.DownloadStatus
+import ir.amirab.downloader.exception.FileChangedException
 import ir.amirab.downloader.part.RangedPart
 import ir.amirab.downloader.part.RangedParts
 import ir.amirab.downloader.utils.EmptyFileCreator
@@ -28,11 +30,13 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 
 class HttpSignedLinkRecoveryTest {
@@ -51,11 +55,20 @@ class HttpSignedLinkRecoveryTest {
     @Test
     fun ignoredRangeRetainsStagedBytes() = checkRotation(Reply.NoRange)
 
+    @Test
+    fun stagedDownloadSurvivesTurningTheSettingOff() = checkRotation(Reply.Match, preferStaging = false)
+
+    @Test
+    fun legacyPartialSurvivesTurningTheSettingOn() = checkRotation(Reply.Match, stagePartial = false)
+
+    @Test
+    fun unrelatedReplacementLeavesTheOriginalLinkAndPartialInPlace() = checkRotation(Reply.Unrelated)
+
     private enum class Reply {
-        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange
+        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated
     }
 
-    private fun checkRotation(reply: Reply) = runBlocking {
+    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true) = runBlocking {
         val payload = ByteArray(128 * 1024) { ((it % 251) + 1).toByte() }
         val transferred = payload.size / 2
         val expectedTag = "\"fixture-v1\""
@@ -102,13 +115,17 @@ class HttpSignedLinkRecoveryTest {
         )
         val data = MemoryDownloadListDB()
         data.add(item)
-        val parts = MemoryDownloadPartStatesDB()
-        parts.setParts(item.id, RangedParts(listOf(RangedPart(0, payload.lastIndex.toLong(), transferred.toLong()))))
+        val partsFolder = folder.resolve("parts").apply { mkdir() }
+        PartListFileStorage(partsFolder, TransactionalFileSaver(Json)).setParts(
+            item.id, RangedParts(listOf(RangedPart(0, payload.lastIndex.toLong(), transferred.toLong()))),
+        )
+        val parts = PartListFileStorage(partsFolder, TransactionalFileSaver(Json))
         val published = folder.resolve(item.name)
         val staged = IncompleteFileUtil.addIncompleteIndicator(published, item.id)
+        val partial = if (stagePartial) staged else published
         val stagedBytes = ByteArray(payload.size)
         payload.copyInto(stagedBytes, endIndex = transferred)
-        staged.writeBytes(stagedBytes)
+        partial.writeBytes(stagedBytes)
 
         val client = OkHttpHttpDownloaderClient(
             okHttpClient = OkHttpClient(),
@@ -126,7 +143,7 @@ class HttpSignedLinkRecoveryTest {
         val manager = DownloadManager(
             dlListDb = data,
             partListDb = parts,
-            settings = DownloadSettings(defaultThreadCount = 1, appendExtensionToIncompleteDownloads = true),
+            settings = DownloadSettings(defaultThreadCount = 1, appendExtensionToIncompleteDownloads = preferStaging),
             emptyFileCreator = EmptyFileCreator(
                 diskStat = object : IDiskStat {
                     override fun getRemainingSpace(path: File) = Long.MAX_VALUE
@@ -138,6 +155,16 @@ class HttpSignedLinkRecoveryTest {
         )
         try {
             manager.boot()
+            if (reply == Reply.Unrelated) {
+                assertFailsWith<FileChangedException.UnverifiedReplacement> {
+                    manager.updateDownloadItem(item.id, null) { it.link = "$url?file=unrelated&token=new" }
+                }
+                assertEquals("$url?token=expired", data.getById(item.id)?.link)
+                assertContentEquals(stagedBytes, partial.readBytes())
+                assertEquals(transferred.toLong(), (parts.getParts(item.id) as RangedParts).list.single().current)
+                assertTrue(bodies.isEmpty())
+                return@runBlocking
+            }
             manager.updateDownloadItem(item.id, null) { it.link = "$url?token=new" }
             assertTrue((data.getById(item.id) as HttpDownloadItem).requireStrongETagOnResume)
             manager.resume(item.id)

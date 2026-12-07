@@ -1,5 +1,6 @@
 """Source contracts for the Android portrait/visual batch. Not device acceptance."""
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[2]
@@ -24,7 +25,7 @@ checks = {
     "two waves": "surfaceWave" in liquid and "secondaryWave" in liquid,
     "actual progress clipping": "fillWidth = size.width * fraction" in liquid and "clipPath(fillClip)" in liquid,
     "indeterminate capsule": "if (progress == null)" in liquid and "0.32f" in liquid,
-    "theme channel": "unfilledTrackColor = myColors.surface" in liquid,
+    "theme channel": "unfilledTrackColor = colors.surface" in liquid,
     "verified palette": all(c in liquid for c in ("0xFF122AEF", "0xFF143CF5", "0xFF0766FC", "0xFF0795FB", "0xFF00C5F5", "0xFF00DFEB")),
     "bounded bubbles": "if (compact) 2 else 3" in liquid,
     "active row wiring": "ActiveLiquidProgress(progress, modifier, compact = false," in rows and "itemState.downloadFraction()" in rows,
@@ -48,6 +49,28 @@ checks = {
     "new palettes preserve legacy dark and light": all(x in themes for x in ('id = "dark"', 'id = "light"', 'id = "hyperget_dark"', 'id = "hyperget_light"')),
     "Android defaults only": 'override val theme: String get() = "hyperget_dark"' in defaults,
 }
+
+def luminance(value):
+    components = [(value >> shift & 255) / 255 for shift in (16, 8, 0)]
+    linear = [component / 12.92 if component <= .04045 else ((component + .055) / 1.055) ** 2.4
+              for component in components]
+    return sum(channel * weight for channel, weight in zip(linear, (.2126, .7152, .0722)))
+
+optics = read(kotlin / "ui/HyperGetGlassPalette.kt")
+for theme_id in ("burgundy", "sand", "sage", "slate_blue", "lilac_mist"):
+    palette = re.search(r'id = "' + theme_id + r'".*?\n    \)', themes, re.S).group()
+    colors = {role: int(rgb, 16) if rgb else 0xFFFFFF
+              for role, rgb in re.findall(r'(\w+) = Color(?:\(0xFF([0-9A-F]{6})\)|\.White)', palette)}
+    pairs = [("onBackground", "background"), ("onSurface", "surface"),
+             ("onPrimary", "primary"), ("onPrimary", "primaryVariant"),
+             ("onSecondary", "secondary"), ("onSecondary", "secondaryVariant"),
+             *((role, "surface") for role in ("error", "success", "warning", "info"))]
+    colors.setdefault("onPrimaryGradient", 0xFFFFFF)
+    pairs += [("onPrimaryGradient", role) for role in ("primary", "secondary")]
+    for foreground, background in pairs:
+        low, high = sorted((luminance(colors[foreground]), luminance(colors[background])))
+        checks[f"{theme_id} {foreground} on {background} is at least 4.5:1"] = (high + .05) / (low + .05) >= 4.5
+    checks[f"{theme_id} with its own glass and liquid colors"] = f'"{theme_id}" to HyperGetGlassPalette(' in optics
 ns = "{http://schemas.android.com/apk/res/android}"
 manifest = ET.parse(android / "AndroidManifest.xml").getroot()
 app = manifest.find("application")

@@ -4,6 +4,7 @@ import ir.amirab.downloader.DownloadManager
 import ir.amirab.downloader.connection.HttpDownloaderClient
 import ir.amirab.downloader.connection.response.expectSuccess
 import ir.amirab.downloader.destination.DownloadDestination
+import ir.amirab.downloader.destination.IncompleteFileUtil
 import ir.amirab.downloader.destination.SimpleDownloadDestination
 import ir.amirab.downloader.downloaditem.DownloadJob
 import ir.amirab.downloader.downloaditem.DownloadJobExtraConfig
@@ -27,7 +28,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 
@@ -83,6 +86,7 @@ class HttpDownloadJob(
     val partListDb by downloadManager::partListDb
     private val parts: MutableList<RangedPart> = mutableListOf()
     private lateinit var destination: SimpleDownloadDestination
+    private val finishing = AtomicBoolean(false)
     override fun getDestination(): DownloadDestination {
         return destination
     }
@@ -94,8 +98,8 @@ class HttpDownloadJob(
         private set
 
     override suspend fun actualBoot() {
-        initializeDestination()
         loadPartState()
+        initializeDestination()
         supportsConcurrent = when (getParts().size) {
             in 2..Int.MAX_VALUE -> true
             else -> null
@@ -107,10 +111,20 @@ class HttpDownloadJob(
 
     override fun initializeDestination() {
         val outFile = downloadManager.calculateOutputFile(downloadItem)
+        // A setting change must not switch an existing partial to a different file on restart.
+        val useStagedFile = if (parts.isNotEmpty() && downloadItem.status != DownloadStatus.Completed) {
+            when {
+                IncompleteFileUtil.addIncompleteIndicator(outFile, id).isFile -> true
+                outFile.isFile && !parts.all { it.isCompleted } -> false
+                else -> downloadManager.settings.appendExtensionToIncompleteDownloads
+            }
+        } else {
+            downloadManager.settings.appendExtensionToIncompleteDownloads
+        }
         destination = SimpleDownloadDestination(
             file = outFile,
             emptyFileCreator = downloadManager.emptyFileCreator,
-            appendExtensionToIncompleteDownloads = downloadManager.settings.appendExtensionToIncompleteDownloads,
+            appendExtensionToIncompleteDownloads = useStagedFile,
             downloadId = id
         )
     }
@@ -158,7 +172,7 @@ class HttpDownloadJob(
         if (!preserveCompletedOutput) {
             // New link/reset cannot reuse bytes from the old partial download.
             // pause() must release Windows file handles before these deletes.
-            destination.deleteOutputFile()
+            if (!destination.appendExtensionToIncompleteDownloads) destination.deleteOutputFile()
             destination.cleanUpJunkFiles()
         }
         setParts(emptyList())
@@ -180,6 +194,7 @@ class HttpDownloadJob(
         if (isDownloadActive.value) {
             return
         }
+        finishing.set(false)
         _isDownloadActive.update { true }
         resumeWithNewScope(
             newActiveScope = createAndInitializeDownloadScope(),
@@ -207,7 +222,7 @@ class HttpDownloadJob(
             // if download item is booted and parts is not empty it means that we resumed that file in some point
             // but we should check if all parts are already downloaded to finish the job before hitting the server unnecessarily!
             if (parts.isNotEmpty() && parts.all { it.isCompleted }) {
-                onDownloadFinished()
+                finishHttpDownload()
                 return@launch
             }
             onDownloadResuming()
@@ -249,6 +264,13 @@ class HttpDownloadJob(
                 }
             }
         }.join()
+    }
+
+    private fun finishHttpDownload() {
+        if (!finishing.compareAndSet(false, true)) return
+        destination.outputSize = downloadItem.contentLength.takeIf { strictDownload && it >= 0L }
+            ?: getDownloadedSize()
+        onDownloadFinished()
     }
 
 
@@ -330,6 +352,12 @@ class HttpDownloadJob(
         val wasActive = isDownloadActive.value ||
             activeDownloadScope?.isActive == true ||
             getPartDownloaderList().any { it.active }
+
+        if (resourceLocationChanged && previousItem.status != DownloadStatus.Completed &&
+            (wasActive || getDownloadedSize() > 0)
+        ) {
+            throw FileChangedException.UnverifiedReplacement()
+        }
 
         if (shouldUpdateDestination) {
             // Stop every part before moving output; otherwise Windows rename can fail.
@@ -647,8 +675,10 @@ class HttpDownloadJob(
 
             PartDownloadStatus.Completed -> {
                 destination.onPartCancelled(partDownloader.part)
-                if (getParts().all { it.isCompleted }) {
-                    onDownloadFinished()
+                if (getParts().all { it.statusFlow.value == PartDownloadStatus.Completed } &&
+                    !destination.hasOpenWriters()
+                ) {
+                    finishHttpDownload()
                 } else {
                     scope.launch {
                         beginDownloadParts()
@@ -847,11 +877,16 @@ class HttpDownloadJob(
         partLock.withLock {
             val copy = getParts().map { it.copy() }
             if (lastSavedParts != copy) {
-                persistProgressAfterFlush(
-                    flushDestination = destination::flush,
-                    persistSnapshot = { partListDb.setParts(id, RangedParts(copy)) },
-                )
-                lastSavedParts = copy
+                try {
+                    persistProgressAfterFlush(
+                        flushDestination = destination::flush,
+                        persistSnapshot = { partListDb.setParts(id, RangedParts(copy)) },
+                    )
+                    lastSavedParts = copy
+                } catch (e: IOException) {
+                    // Retain the last durable checkpoint and let the next save retry it.
+                    e.printStackIfNOtUsual()
+                }
             }
         }
     }

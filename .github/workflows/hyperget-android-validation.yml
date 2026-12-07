@@ -2,12 +2,14 @@ name: HyperGet Android validation — Liquid Glass
 on:
   workflow_dispatch:
   push:
-    branches: ['feature/hyperget-android-1.0.2', 'feature/hyperget-android-link-grabber']
+    branches: ['feature/hyperget-android-1.0.2', 'feature/hyperget-android-link-grabber', 'feature/hyperget-android-themes-and-recovery']
     paths:
       - '.github/workflows/hyperget-android-validation.yml'
       - 'scripts/Run-AndroidPortraitVisualE2E.py'
       - 'android/app/src/main/**'
       - 'downloader/core/src/**'
+      - 'shared/app/src/**/ui/theme/**'
+      - 'shared/app/src/**/storage/appsettings/DefaultAppSettings.android.kt'
 permissions:
   contents: read
 concurrency:
@@ -83,7 +85,7 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           ./gradlew --no-daemon \
-            :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' --tests '*HttpSingleAttemptRetryTest' \
+            :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' --tests '*HttpSingleAttemptRetryTest' --tests '*SimpleDownloadDestinationPublicationTest' \
             :android:app:testDebugUnitTest :android:app:assembleDebug
       - name: Verify cache regression XML
         shell: bash
@@ -137,7 +139,7 @@ jobs:
           sha256sum "$apk"
       - name: Capture real Android 13 screenshots and separately test transfers
         shell: bash
-        timeout-minutes: 24
+          timeout-minutes: 30
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/hyperget-layout-evidence"
@@ -323,8 +325,16 @@ jobs:
           fi
           printf '%s\n' "$capture_result" > "$evidence/capture-exit.txt"
           printf '%s\n' "$browser_result" > "$evidence/browser-exit.txt"
+          themes_result=125
+          if [[ -s "$evidence/onboarding-passed.txt" ]]; then
+            set +e
+            timeout 360 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase themes --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/themes-test.log"
+            themes_result=${PIPESTATUS[0]}
+            set -e
+          fi
+          printf '%s\n' "$themes_result" > "$evidence/themes-exit.txt"
           collect
-          [[ "$layout_result" == 0 && "$transfer_result" == 0 && "$matrix_result" == 0 && "$browser_result" == 0 && "$capture_result" == 0 ]]
+          [[ "$layout_result" == 0 && "$transfer_result" == 0 && "$matrix_result" == 0 && "$browser_result" == 0 && "$capture_result" == 0 && "$themes_result" == 0 ]]
           ! grep -Fq "Process: $pkg," "$evidence/crash-log-$backend.txt"
           echo 'PASS: actual visual, transfer and browser checks; owner visual acceptance still required.'
       - name: Preserve test evidence only

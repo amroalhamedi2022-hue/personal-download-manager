@@ -8,6 +8,7 @@ import okio.FileHandle
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -52,6 +53,7 @@ class SimpleDownloadDestination(
     }
 
     private var _fileHandle: FileHandle? = null
+    private var closedHandleNeedsFlush = false
     private val fileHandle: FileHandle
         get() {
             synchronized(this) {
@@ -74,8 +76,11 @@ class SimpleDownloadDestination(
     private fun removeFileHandle() {
         //close and release handle to unlock the file
         synchronized(this) {
-            _fileHandle?.close()
-            _fileHandle = null
+            _fileHandle?.let {
+                closedHandleNeedsFlush = true
+                _fileHandle = null
+                it.close()
+            }
         }
     }
 
@@ -85,15 +90,20 @@ class SimpleDownloadDestination(
         removeFileHandle()
     }
 
+    @Synchronized
     override fun onAllPartsCompleted(onProgressUpdate: (Int?) -> Unit) {
+        flush()
         if (appendExtensionToIncompleteDownloads) {
             // this function maybe called at some point that we may not even start download yet.
             // for example when the download has already completed, the DownloadJob will call this function! so we should do nothing.
             val incompleteFile = incompleteFile
             if (!incompleteFile.exists()) {
+                // The process may have stopped after the atomic rename and before saving completion.
+                requireCompleteLength(outputFile)
                 return
             }
             val completeFile = outputFile
+            requireCompleteLength(incompleteFile)
             try {
                 publishCompletedStagedFile(incompleteFile, completeFile)
             } catch (e: Exception) {
@@ -103,10 +113,21 @@ class SimpleDownloadDestination(
                     e
                 )
             }
+        } else {
+            requireCompleteLength(outputFile)
         }
         // clean up junk files called in the super class
         super.onAllPartsCompleted(onProgressUpdate)
     }
+
+    private fun requireCompleteLength(file: File) {
+        if (!file.isFile || outputSize >= 0L && file.length() != outputSize) {
+            throw IOException("Completed download data is missing or has an unexpected length: ${file.name}")
+        }
+    }
+
+    @Synchronized
+    internal fun hasOpenWriters(): Boolean = fileParts.isNotEmpty()
 
     var outputSize: Long = -1
     override fun getWriterFor(
@@ -131,8 +152,15 @@ class SimpleDownloadDestination(
     }
 
     override fun flush() {
-        runCatching {
-            _fileHandle?.flush()
+        synchronized(this) {
+            val handle = _fileHandle
+            if (handle != null) {
+                handle.flush()
+            } else if (closedHandleNeedsFlush) {
+                // Pause closes the writers to release Windows file locks before saving offsets.
+                FileSystem.SYSTEM.openReadWrite(fileToWrite.toOkioPath(), mustExist = true).use { it.flush() }
+            }
+            closedHandleNeedsFlush = false
         }
     }
 

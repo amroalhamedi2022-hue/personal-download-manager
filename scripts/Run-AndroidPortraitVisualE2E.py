@@ -11,6 +11,7 @@ import threading
 import pathlib
 import re
 import random
+import struct
 import urllib.request
 import subprocess
 import time
@@ -20,7 +21,7 @@ import zipfile
 p = argparse.ArgumentParser()
 p.add_argument("--package", required=True)
 p.add_argument("--output", type=pathlib.Path, required=True)
-p.add_argument("--phase", choices=["layout", "transfer", "matrix", "capture", "all"], default="all")
+p.add_argument("--phase", choices=["layout", "transfer", "matrix", "capture", "themes", "all"], default="all")
 args = p.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 
@@ -237,6 +238,11 @@ def real_transfer():
         # download history and resume state, not merely in-memory recovery.
         pause_visible_dialog()
         release_second.set()
+        staged = adb("shell", "find", "/sdcard/Download", "-name", f"{name}.dl-*.abdm.part", "-type", "f").decode().splitlines()
+        if len(staged) != 1 or int(adb("shell", "stat", "-c", "%s", staged[0])) != len(payload):
+            raise RuntimeError(f"Expected one persisted, preallocated staged file: {staged}")
+        if adb("shell", "find", "/sdcard/Download", "-name", name, "-type", "f").strip():
+            raise RuntimeError("Final filename was published before the transfer completed")
         time.sleep(1)
         adb("shell","am","force-stop",args.package)
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
@@ -295,6 +301,13 @@ def real_transfer():
             time.sleep(3)
         if actual != expected:
             raise RuntimeError("Downloaded fixture SHA-256 did not match")
+        if adb("shell", "find", "/sdcard/Download", "-name", f"{name}.dl-*.abdm.part", "-type", "f").strip():
+            raise RuntimeError("Staged file still exists after successful publication")
+        (args.output / "http-staging-evidence.json").write_text(json.dumps({
+            "staged_filename": staged[0].rsplit("/", 1)[-1],
+            "preallocated_bytes": len(payload),
+            "published_sha256": actual,
+        }, indent=2) + "\n")
         capture("08-completed-transfer")
         (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed,"pause_resume_passed":True,"process_restart_resume_passed":True,"resume_http_requests":received[requests_at_pause:],"restart_http_requests":received[persisted_request_count:]},indent=2))
         print("PASS: real HTTP fixture, pause/resume, nonzero-offset range request, download dialog and home captures, SHA-256 verified")
@@ -534,6 +547,66 @@ def visual_layout():
     print("PASS: real onboarding, empty home, drawer contents, and three exact simulated layouts")
 
 
+def verify_new_themes():
+    component = args.package + "/com.abdownloadmanager.android.ui.MainActivity"
+    adb("shell", "am", "force-stop", args.package)
+    adb("shell", "am", "start", "-W", "-n", component)
+    layout(1000, 1600, 200)
+    themes = (("Burgundy", "burgundy", "1c1017"), ("Sand", "sand", "f6eee0"),
+              ("Sage", "sage", "14221c"), ("Slate Blue", "slate-blue", "161f2b"),
+              ("Lilac Mist", "lilac-mist", "f4eef6"))
+
+    def wait_for_backdrop(expected):
+        for _ in range(8):
+            raw = adb("exec-out", "screencap")
+            width, height, pixel_format = struct.unpack_from("<III", raw)
+            if (width, height, pixel_format) != (1000, 1600, 1):
+                raise RuntimeError(f"Unexpected raw Android screenshot: {width}×{height}, format {pixel_format}")
+            offset = len(raw) - width * height * 4 + (165 * width + 2) * 4
+            sampled = raw[offset:offset + 3].hex()
+            if sampled == expected:
+                return
+            time.sleep(0.5)
+        raise RuntimeError(f"The painted Android background was #{sampled}, expected #{expected}")
+
+    def select_theme(name):
+        tap(wait_for("Menu"))
+        tap(wait_for("Settings"))
+        open_theme_picker()
+        root = tree()
+        for _ in range(4):
+            options = nodes(root, name)
+            if options and all(int(v) > 0 for v in re.findall(r"\d+", options[0].get("bounds", ""))):
+                break
+            adb("shell", "input", "swipe", "500", "1160", "500", "560", "470")
+            root = tree()
+        else:
+            raise RuntimeError(f"Could not find the new theme in the picker: {name}")
+        tap(options[0])
+        time.sleep(0.7)
+
+    for index, (name, slug, color) in enumerate(themes, 1):
+        select_theme(name)
+        if index == 5:
+            capture("17-new-theme-picker")
+        tap(wait_for("Close"))
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        wait_for("HyperGet")
+        wait_for_backdrop(color)
+        capture(f"{13 + index}-{slug}-home")
+        if index in (1, 2):
+            tap(wait_for("Menu"))
+            wait_for("Settings")
+            capture(f"{13 + index}-{slug}-drawer")
+            tap(wait_for("Close"))
+    adb("shell", "am", "force-stop", args.package)
+    adb("shell", "am", "start", "-W", "-n", component)
+    wait_for("HyperGet")
+    wait_for_backdrop(themes[-1][2])
+    capture("19-lilac-mist-restored")
+    print("PASS: applied five new themes on the Android tablet layout and relaunched with the last theme")
+
+
 def capture_and_bulk_links():
     def video_fixture(container, *options):
         return subprocess.check_output([
@@ -708,6 +781,8 @@ try:
         range_matrix()
     if args.phase in ("capture", "all"):
         capture_and_bulk_links()
+    if args.phase in ("themes", "all"):
+        verify_new_themes()
 except Exception:
     try:
         capture("failure-" + args.phase + "-screen")

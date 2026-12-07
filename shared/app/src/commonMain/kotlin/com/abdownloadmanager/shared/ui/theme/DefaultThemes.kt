@@ -195,6 +195,74 @@ object DefaultThemes {
         onBackground = Color(0xFF17263D), onSurface = Color(0xFF192941),
     )
 
+    private val burgundy = dark.copy(
+        id = "burgundy", name = "Burgundy",
+        background = Color(0xFF1C1017), surface = Color(0xFF331D28),
+        onBackground = Color(0xFFF6E8EB), onSurface = Color(0xFFF3E3E7),
+        primary = Color(0xFFE1A0B4), primaryVariant = Color(0xFFC2758D),
+        secondary = Color(0xFFDCAC91), secondaryVariant = Color(0xFFBA846E),
+        onPrimary = Color(0xFF2B1321), onSecondary = Color(0xFF2B1321),
+        onPrimaryGradient = Color(0xFF2B1321),
+        error = Color(0xFFFFA394), onError = Color(0xFF391510),
+        success = Color(0xFFACCAAA), onSuccess = Color(0xFF172817),
+        warning = Color(0xFFF2CC91), onWarning = Color(0xFF34200D),
+        info = Color(0xFFB9C8E4), onInfo = Color(0xFF182538),
+    )
+
+    private val sand = light.copy(
+        id = "sand", name = "Sand",
+        background = Color(0xFFF6EEE0), surface = Color(0xFFFFF8EB),
+        onBackground = Color(0xFF39291C), onSurface = Color(0xFF443323),
+        primary = Color(0xFF805435), primaryVariant = Color(0xFF673F27),
+        secondary = Color(0xFF805F40), secondaryVariant = Color(0xFF6D4D32),
+        onPrimary = Color(0xFFFFF9F1), onSecondary = Color(0xFFFFF9F1),
+        error = Color(0xFF982F2D), onError = Color.White,
+        success = Color(0xFF456438), onSuccess = Color.White,
+        warning = Color(0xFF78511B), onWarning = Color.White,
+        info = Color(0xFF365D75), onInfo = Color.White,
+    )
+
+    private val sage = dark.copy(
+        id = "sage", name = "Sage",
+        background = Color(0xFF14221C), surface = Color(0xFF24372D),
+        onBackground = Color(0xFFE9F1E7), onSurface = Color(0xFFE1ECE0),
+        primary = Color(0xFFAAC7A4), primaryVariant = Color(0xFF759B7B),
+        secondary = Color(0xFFD3C790), secondaryVariant = Color(0xFFAB9F6E),
+        onPrimary = Color(0xFF18281D), onSecondary = Color(0xFF282516),
+        onPrimaryGradient = Color(0xFF18281D),
+        error = Color(0xFFFFA99B), onError = Color(0xFF361512),
+        success = Color(0xFFADD6A5), onSuccess = Color(0xFF172A1E),
+        warning = Color(0xFFF0CC92), onWarning = Color(0xFF322613),
+        info = Color(0xFFA8D0D1), onInfo = Color(0xFF162B30),
+    )
+
+    private val slateBlue = dark.copy(
+        id = "slate_blue", name = "Slate Blue",
+        background = Color(0xFF161F2B), surface = Color(0xFF283748),
+        onBackground = Color(0xFFE7EEF5), onSurface = Color(0xFFE0E9F2),
+        primary = Color(0xFFA9C3DC), primaryVariant = Color(0xFF7795B3),
+        secondary = Color(0xFFAFCCC7), secondaryVariant = Color(0xFF819F9A),
+        onPrimary = Color(0xFF162538), onSecondary = Color(0xFF152A27),
+        onPrimaryGradient = Color(0xFF162538),
+        error = Color(0xFFFFADA3), onError = Color(0xFF371717),
+        success = Color(0xFFABD1B6), onSuccess = Color(0xFF152B22),
+        warning = Color(0xFFF1C994), onWarning = Color(0xFF342410),
+        info = Color(0xFFB3CEE9), onInfo = Color(0xFF192938),
+    )
+
+    private val lilacMist = light.copy(
+        id = "lilac_mist", name = "Lilac Mist",
+        background = Color(0xFFF4EEF6), surface = Color(0xFFFCF6FC),
+        onBackground = Color(0xFF33263D), onSurface = Color(0xFF3D2D45),
+        primary = Color(0xFF6D4D83), primaryVariant = Color(0xFF523966),
+        secondary = Color(0xFF82536E), secondaryVariant = Color(0xFF674052),
+        onPrimary = Color(0xFFFFF8FF), onSecondary = Color(0xFFFFF8FF),
+        error = Color(0xFF963748), onError = Color.White,
+        success = Color(0xFF3D6753), onSuccess = Color.White,
+        warning = Color(0xFF7B5228), onWarning = Color.White,
+        info = Color(0xFF455C8B), onInfo = Color.White,
+    )
+
     fun getAll(): List<MyColors> {
         return listOf(
             hyperGetDark,
@@ -206,6 +274,11 @@ object DefaultThemes {
             twilight,
             black,
             lightGray,
+            burgundy,
+            sand,
+            sage,
+            slateBlue,
+            lilacMist,
         )
     }
 

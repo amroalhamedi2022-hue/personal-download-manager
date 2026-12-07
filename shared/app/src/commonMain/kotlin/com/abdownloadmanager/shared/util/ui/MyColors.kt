@@ -44,6 +44,7 @@ data class MyColors(
     val info: Color,
     val onInfo: Color,
     val isLight: Boolean,
+    val onPrimaryGradient: Color = Color.White,
 ) {
 
     val warningGradient: Brush by lazy {
@@ -75,7 +76,6 @@ data class MyColors(
     val primaryGradient by lazy {
         Brush.linearGradient(primaryGradientColors)
     }
-    val onPrimaryGradient = Color.White
 
     fun selectionGradient(
         startAlpha: Float = 1f, endAlpha: Float = 0f,
@@ -112,6 +112,7 @@ private object AnimateMyColors {
         val primary by animated(toBeAnimated.primary, spec)
         val primaryVariant by animated(toBeAnimated.primaryVariant, spec)
         val onPrimary by animated(toBeAnimated.onPrimary, spec)
+        val onPrimaryGradient by animated(toBeAnimated.onPrimaryGradient, spec)
 
         val secondary by animated(toBeAnimated.secondary, spec)
         val secondaryVariant by animated(toBeAnimated.secondaryVariant, spec)
@@ -142,6 +143,7 @@ private object AnimateMyColors {
             primary = primary,
             primaryVariant = primaryVariant,
             onPrimary = onPrimary,
+            onPrimaryGradient = onPrimaryGradient,
             secondary = secondary,
             secondaryVariant = secondaryVariant,
             onSecondary = onSecondary,
@@ -185,6 +187,7 @@ private object AnimateMyColorsWithSingleTransition {
         val primary by transition.animateColor(spec, "primary") { it.primary }
         val primaryVariant by transition.animateColor(spec, "primaryVariant") { it.primaryVariant }
         val onPrimary by transition.animateColor(spec, "onPrimary") { it.onPrimary }
+        val onPrimaryGradient by transition.animateColor(spec, "onPrimaryGradient") { it.onPrimaryGradient }
 
         val secondary by transition.animateColor(spec, "secondary") { it.secondary }
         val secondaryVariant by transition.animateColor(spec, "secondaryVariant") { it.secondaryVariant }
@@ -212,6 +215,7 @@ private object AnimateMyColorsWithSingleTransition {
             primary = primary,
             primaryVariant = primaryVariant,
             onPrimary = onPrimary,
+            onPrimaryGradient = onPrimaryGradient,
             secondary = secondary,
             secondaryVariant = secondaryVariant,
             onSecondary = onSecondary,

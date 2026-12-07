@@ -91,9 +91,10 @@ private class TrackPhase {
 internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact: Boolean, active: Boolean = true, completed: Boolean = false,
 ) {
     val colors = myColors
+    val glass = hyperGetGlassPalettes[colors.id]
     val palette = when (colors.id) {
         "hyperget_dark" -> referenceLiquidColors
-        else -> listOf(colors.primaryVariant, colors.primary, lerp(colors.primary, colors.secondary, 0.4f), colors.secondary)
+        else -> glass?.liquid ?: listOf(colors.primaryVariant, colors.primary, lerp(colors.primary, colors.secondary, 0.4f), colors.secondary)
     }
     LiquidProgressTrack(
         progress = progress,
@@ -106,8 +107,9 @@ internal fun ActiveLiquidProgress(progress: Float?, modifier: Modifier, compact:
         modifier = modifier,
         bubbleCount = if (compact) 2 else 3,
         compact = compact,
-        unfilledTrackColor = myColors.surface,
-        outlineColor = myColors.onSurface.copy(alpha = 0.14f),
+        unfilledTrackColor = colors.surface,
+        outlineColor = colors.onSurface.copy(alpha = 0.14f),
+        glint = glass?.glint,
     )
 }
 
@@ -126,6 +128,7 @@ internal fun LiquidProgressTrack(
     // Only the unfilled channel/outline varies; fluid waves stay identical.
     unfilledTrackColor: Color? = null,
     outlineColor: Color? = null,
+    glint: Color? = null,
 ) {
     // Downloaded bytes, not the animation phase, determine the filled width.
     val animatedProgress = animateFloatAsState(
@@ -157,6 +160,9 @@ internal fun LiquidProgressTrack(
                 val gradientEnd = size.width.coerceAtLeast(1f)
                 val liquidBrush = Brush.horizontalGradient(colors, startX = 0f, endX = gradientEnd)
                 val mutedBrush = Brush.horizontalGradient(mutedColors, startX = 0f, endX = gradientEnd)
+                val liquidRim = if (glint == null) Color(0xFFA5DFFF) else lerp(glint, colors.last(), .22f)
+                val liquidShade = if (glint == null) Color(0xFF021C61) else lerp(colors.first(), Color.Black, .50f)
+                val liquidReflection = glint ?: Color(0xFFBDFAFF)
                 val glassTop = Brush.verticalGradient(
                     0f to Color.White.copy(alpha = .70f),
                     .18f to Color.White.copy(alpha = .21f),
@@ -167,17 +173,18 @@ internal fun LiquidProgressTrack(
                 val glassDepth = Brush.verticalGradient(
                     0f to Color.Transparent,
                     .47f to Color.Transparent,
-                    .92f to Color(0xFF021C61).copy(alpha = .24f),
-                    1f to Color(0xFF68C9FF).copy(alpha = .24f),
+                    .92f to liquidShade.copy(alpha = .24f),
+                    1f to (glint ?: Color(0xFF68C9FF)).copy(alpha = .24f),
                     endY = size.height.coerceAtLeast(1f),
                 )
                 val reflection = Brush.verticalGradient(
-                    listOf(Color(0xFFBDFAFF).copy(alpha = .38f), Color(0xFF62C6FF).copy(alpha = .08f), Color.Transparent),
+                    listOf(liquidReflection.copy(alpha = .38f), (glint ?: Color(0xFF62C6FF)).copy(alpha = .08f), Color.Transparent),
                     endY = size.height.coerceAtLeast(1f),
                 )
                 val bubble = Brush.radialGradient(
-                    listOf(Color(0xFFCCF9FF).copy(alpha = .82f), Color(0xFF8BCDFF).copy(alpha = .52f),
-                        Color(0xFF5899D9).copy(alpha = .20f)),
+                    listOf((glint ?: Color(0xFFCCF9FF)).copy(alpha = .82f),
+                        (if (glint == null) Color(0xFF8BCDFF) else lerp(glint, colors.last(), .30f)).copy(alpha = .52f),
+                        (if (glint == null) Color(0xFF5899D9) else colors.first()).copy(alpha = .20f)),
                     center = Offset(-.28f, -.38f), radius = 1.55f,
                 )
                 val fillClip = Path()
@@ -245,7 +252,7 @@ internal fun LiquidProgressTrack(
                         secondaryWave.cubicTo(startX + fillWidth * .36f, size.height * (.93f - crest * .12f),
                             startX + fillWidth * .63f, size.height * (.53f + crest * .14f),
                             finishX, size.height * .72f)
-                        drawPath(secondaryWave, Color(0xFF55D8FF).copy(alpha = .10f + .16f * light),
+                        drawPath(secondaryWave, (glint ?: Color(0xFF55D8FF)).copy(alpha = .10f + .16f * light),
                             style = Stroke(width = size.height * .07f))
 
                         if (fillWidth > size.height * 1.1f) {
@@ -267,7 +274,7 @@ internal fun LiquidProgressTrack(
                     }
                     // A thin glass edge helps the fluid stand out on light backgrounds.
                     drawRoundRect(
-                        color = Color(0xFFA5DFFF).copy(alpha = .31f + light * .43f),
+                        color = liquidRim.copy(alpha = .31f + light * .43f),
                         topLeft = Offset(startX, 0f),
                         size = Size(fillWidth, size.height),
                         cornerRadius = CornerRadius(radius),

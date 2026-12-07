@@ -33,6 +33,7 @@ internal fun Modifier.hyperGetGlass(
 ): Modifier {
     val colors = myColors
     val light = colors.isLight
+    val palette = hyperGetGlassPalettes[colors.id]
     val (base, lens, rim) = when (colors.id) {
         "hyperget_dark" -> Triple(Color(0xFF0D1A2E), Color(0xFF2164BB), Color(0xFF53BFFE))
         "hyperget_light" -> Triple(Color(0xFFE0F4FF), Color(0xFF56B2F2), Color(0xFF14C8F2))
@@ -43,7 +44,8 @@ internal fun Modifier.hyperGetGlass(
         "twilight" -> Triple(Color(0xFF211A3E), Color(0xFF6746AA), Color(0xFFB991FA))
         "black" -> Triple(Color(0xFF050608), Color(0xFF222932), Color(0xFF687687))
         "light_gray" -> Triple(Color(0xFFE3EBF4), Color(0xFF9FB3CB), Color(0xFF708DAE))
-        else -> Triple(colors.surface, colors.primary, colors.secondary)
+        else -> palette?.let { Triple(it.base, it.lens, it.rim) }
+            ?: Triple(colors.surface, colors.primary, colors.secondary)
     }
     val shape = if (surface == GlassSurface.Drawer) {
         RoundedCornerShape(topEnd = radius, bottomEnd = radius)
@@ -54,7 +56,7 @@ internal fun Modifier.hyperGetGlass(
         val r = radius.toPx().coerceAtMost(minOf(w, h) / 2f)
         val outline = shape.createOutline(size, layoutDirection, this)
         val mirrorDrawer = layoutDirection == LayoutDirection.Rtl
-        val contrast = if (light) Color.White else Color(0xFF050D1B)
+        val contrast = if (light) Color.White else if (palette != null) colors.background else Color(0xFF050D1B)
         val quiet = surface == GlassSurface.Row && !selected
         val separation = if (quiet) .17f else if (selected) .63f else .43f
         val baseCoat = Brush.linearGradient(
@@ -167,9 +169,10 @@ internal fun Modifier.hyperGetGlass(
 internal fun Modifier.hyperGetBackdrop(): Modifier {
     val colors = myColors
     val midnight = colors.id == "hyperget_dark"
+    val palette = hyperGetGlassPalettes[colors.id]
     val base = if (midnight) Color(0xFF050E23) else colors.background
-    val lens = if (midnight) Color(0xFF154BD1) else colors.primary
-    val rim = if (midnight) Color(0xFF00D4F4) else colors.secondary
+    val lens = if (midnight) Color(0xFF154BD1) else palette?.lens ?: colors.primary
+    val rim = if (midnight) Color(0xFF00D4F4) else palette?.rim ?: colors.secondary
     val strength = if (colors.isLight) .32f else if (colors.id == "black") .23f else .76f
     return drawWithCache {
         val w = size.width.coerceAtLeast(1f)

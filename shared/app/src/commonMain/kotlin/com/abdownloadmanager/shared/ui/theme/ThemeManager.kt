@@ -205,9 +205,17 @@ data class ThemeInfo(
 )
 
 private fun MyColors.toThemeInfo(): ThemeInfo {
+    val displayName = when (id) {
+        "burgundy" -> Res.string.hyperget_theme_name_burgundy.asStringSource()
+        "sand" -> Res.string.hyperget_theme_name_sand.asStringSource()
+        "sage" -> Res.string.hyperget_theme_name_sage.asStringSource()
+        "slate_blue" -> Res.string.hyperget_theme_name_slate_blue.asStringSource()
+        "lilac_mist" -> Res.string.hyperget_theme_name_lilac_mist.asStringSource()
+        else -> name.asStringSource()
+    }
     return ThemeInfo(
         id = id,
-        name = name.asStringSource(),
+        name = displayName,
         color = surface,
     )
 }
