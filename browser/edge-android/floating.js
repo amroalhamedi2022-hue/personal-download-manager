@@ -2,7 +2,6 @@
   if (globalThis.__hypergetFloatingLoaded || !globalThis.HyperGetCapture) return;
   globalThis.__hypergetFloatingLoaded = true;
   let panel;
-  let bypass = false;
   function close() { panel?.remove(); panel = undefined; }
   function show(anchor) {
     close();
@@ -22,12 +21,9 @@
     open.href = link;
     open.style.cssText = "background:#b8dfe8;color:#132833;padding:9px;border-radius:10px;text-decoration:none;font-weight:600";
     const native = document.createElement("button");
-    native.textContent = "Continue in Edge";
+    native.textContent = "Keep Edge download";
     native.type = "button";
-    native.addEventListener("click", () => {
-      close(); bypass = true;
-      try { anchor.click(); } finally { bypass = false; }
-    });
+    native.addEventListener("click",close);
     const dismiss = document.createElement("button");
     dismiss.type = "button"; dismiss.textContent = "×"; dismiss.setAttribute("aria-label","Dismiss");
     dismiss.addEventListener("click",close);
@@ -37,7 +33,7 @@
   }
   // Only explicit, user-initiated links; do not intercept forms, scripts, blobs or DRM.
   document.addEventListener("click", event => {
-    if (bypass || !event.isTrusted || event.defaultPrevented || event.button !== 0 ||
+    if (!event.isTrusted || event.defaultPrevented || event.button !== 0 ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
     if (!anchor || !HyperGetCapture.likelyFile(anchor.href,anchor.hasAttribute("download"))) return;
