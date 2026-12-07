@@ -9,17 +9,21 @@ internal object ExternalCaptureLinks {
     private const val MAX_LINKS = 20
     private const val MAX_URL = 4096
 
-    fun parse(raw: String): List<String> {
+    fun parse(raw: String): List<String> = parseForHost(raw, "capture")
+
+    fun parseRefresh(raw: String): String? = parseForHost(raw, "refresh").singleOrNull()
+
+    private fun parseForHost(raw: String, expectedHost: String): List<String> {
         if (raw.length !in 1..MAX_PAYLOAD) return emptyList()
         return try {
             val request = URI(raw)
             if (!request.scheme.equals("hyperget", true) ||
-                request.rawAuthority != "capture" ||
+                request.rawAuthority != expectedHost ||
                 !request.rawPath.isNullOrEmpty() ||
                 request.rawFragment != null
             ) return emptyList()
             val parts = request.rawQuery?.split('&') ?: return emptyList()
-            if (parts.size !in 1..MAX_LINKS) return emptyList()
+            if (parts.size !in 1..MAX_LINKS || (expectedHost == "refresh" && parts.size != 1)) return emptyList()
             parts.map { part ->
                 if (!part.startsWith("url=")) return emptyList()
                 val url = URLDecoder.decode(part.substring(4), "UTF-8")
