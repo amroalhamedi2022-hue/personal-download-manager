@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import com.abdownloadmanager.android.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
@@ -40,6 +42,7 @@ import kotlin.time.Duration.Companion.milliseconds
 fun ShowDownloadDialog(
     singleDownloadComponent: AndroidSingleDownloadComponent,
     onRequestShowInDownloads: () -> Unit,
+    onRequestFloat: (() -> Unit)? = null,
 ) {
     val itemState by singleDownloadComponent.itemStateFlow.collectAsState()
     val dialogState = rememberResponsiveDialogState(false)
@@ -80,6 +83,11 @@ fun ShowDownloadDialog(
                         }
                     },
                     headerActions = {
+                        if (onRequestFloat != null && downloadItemState is ProcessingDownloadItemState) {
+                            MyIcon(MyIcons.windowFloating, stringResource(R.string.hyperget_float_enter),
+                                Modifier.hyperGetGlass(13.dp, surface = GlassSurface.Control).clickable(onClick = onRequestFloat).padding(12.dp).size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
                         if (singleDownloadComponent.comesFromExternalApplication) {
                             MyIcon(MyIcons.externalLink, myStringResource(Res.string.show_downloads),
                                 Modifier.hyperGetGlass(13.dp, surface = GlassSurface.Control).clickable(onClick = onRequestShowInDownloads).padding(12.dp).size(22.dp))
