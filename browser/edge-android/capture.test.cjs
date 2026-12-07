@@ -10,3 +10,4 @@ test("ignores ordinary navigation",()=>assert.ok(!h.likelyFile("https://example.
 test("accepts explicit download attribute",()=>assert.ok(h.likelyFile("https://example.org/download",true)));
 test("deduplicates URLs",()=>assert.equal(h.handoff(["https://example.org/a","https://example.org/a"]).match(/url=/g).length,1));
 test("bounds individual URL size",()=>assert.equal(h.handoff(["https://example.org/"+"x".repeat(4100)]),null));
+test("refresh is separate and single-link only",()=>{assert.ok(h.handoff(["https://example.org/new.zip"],"refresh").startsWith("intent://refresh?"));assert.equal(h.handoff(["https://example.org/a","https://example.org/b"],"refresh"),null);assert.equal(h.handoff(["https://example.org/a"],"unknown"),null);});
