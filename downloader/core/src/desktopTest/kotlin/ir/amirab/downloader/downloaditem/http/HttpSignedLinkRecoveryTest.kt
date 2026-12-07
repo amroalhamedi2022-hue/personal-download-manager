@@ -62,10 +62,13 @@ class HttpSignedLinkRecoveryTest {
     fun legacyPartialSurvivesTurningTheSettingOn() = checkRotation(Reply.Match, stagePartial = false)
 
     @Test
+    fun missingStagedFileDoesNotReuseUnrelatedFinalBytes() = checkRotation(Reply.MissingLocalStage)
+
+    @Test
     fun unrelatedReplacementLeavesTheOriginalLinkAndPartialInPlace() = checkRotation(Reply.Unrelated)
 
     private enum class Reply {
-        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated
+        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage
     }
 
     private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true) = runBlocking {
@@ -112,6 +115,7 @@ class HttpSignedLinkRecoveryTest {
             id = 1, name = "fixture.bin", folder = folder.absolutePath,
             link = "$url?token=expired", status = DownloadStatus.Paused,
             contentLength = payload.size.toLong(), serverETag = expectedTag, startTime = 1,
+            usesStagedFile = true.takeIf { reply == Reply.MissingLocalStage },
         )
         val data = MemoryDownloadListDB()
         data.add(item)
@@ -125,7 +129,11 @@ class HttpSignedLinkRecoveryTest {
         val partial = if (stagePartial) staged else published
         val stagedBytes = ByteArray(payload.size)
         payload.copyInto(stagedBytes, endIndex = transferred)
-        partial.writeBytes(stagedBytes)
+        if (reply == Reply.MissingLocalStage) {
+            published.writeBytes(ByteArray(payload.size) { 42 })
+        } else {
+            partial.writeBytes(stagedBytes)
+        }
 
         val client = OkHttpHttpDownloaderClient(
             okHttpClient = OkHttpClient(),
@@ -176,9 +184,10 @@ class HttpSignedLinkRecoveryTest {
                 }
                 current
             }
-            if (reply == Reply.Match) {
+            if (reply == Reply.Match || reply == Reply.MissingLocalStage) {
                 assertEquals(DownloadStatus.Completed, outcome)
-                assertEquals(listOf(transferred.toLong()), bodies)
+                val expectedOffset = if (reply == Reply.MissingLocalStage) 0L else transferred.toLong()
+                assertEquals(listOf(expectedOffset), bodies)
                 assertContentEquals(payload, published.readBytes())
                 assertFalse(staged.exists())
             } else {

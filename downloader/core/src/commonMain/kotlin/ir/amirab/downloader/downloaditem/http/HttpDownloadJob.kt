@@ -111,8 +111,9 @@ class HttpDownloadJob(
 
     override fun initializeDestination() {
         val outFile = downloadManager.calculateOutputFile(downloadItem)
-        // A setting change must not switch an existing partial to a different file on restart.
-        val useStagedFile = if (parts.isNotEmpty() && downloadItem.status != DownloadStatus.Completed) {
+        val useStagedFile = downloadItem.usesStagedFile ?: if (
+            parts.isNotEmpty() && downloadItem.status != DownloadStatus.Completed
+        ) {
             when {
                 IncompleteFileUtil.addIncompleteIndicator(outFile, id).isFile -> true
                 outFile.isFile && !parts.all { it.isCompleted } -> false
@@ -121,6 +122,8 @@ class HttpDownloadJob(
         } else {
             downloadManager.settings.appendExtensionToIncompleteDownloads
         }
+        // Persist with the download metadata before opening any HTTP data writers.
+        downloadItem.usesStagedFile = useStagedFile
         destination = SimpleDownloadDestination(
             file = outFile,
             emptyFileCreator = downloadManager.emptyFileCreator,
@@ -179,12 +182,14 @@ class HttpDownloadJob(
         downloadItem.contentLength = IDownloadItem.LENGTH_UNKNOWN
         downloadItem.serverETag = null
         downloadItem.requireStrongETagOnResume = false
+        downloadItem.usesStagedFile = null
         downloadItem.status = DownloadStatus.Added
         downloadItem.startTime = null
         downloadItem.completeTime = null
         strictDownload = true
         downloadedSizeBeforeRetry = 0 // nothing
         clearRetryState()
+        initializeDestination()
         saveState()
         downloadManager.onDownloadItemChange(downloadItem)
     }
@@ -675,9 +680,7 @@ class HttpDownloadJob(
 
             PartDownloadStatus.Completed -> {
                 destination.onPartCancelled(partDownloader.part)
-                if (getParts().all { it.statusFlow.value == PartDownloadStatus.Completed } &&
-                    !destination.hasOpenWriters()
-                ) {
+                if (getParts().all { it.isCompleted } && !destination.hasOpenWriters()) {
                     finishHttpDownload()
                 } else {
                     scope.launch {

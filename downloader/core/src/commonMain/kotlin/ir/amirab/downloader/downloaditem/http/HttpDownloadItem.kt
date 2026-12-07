@@ -39,6 +39,8 @@ data class HttpDownloadItem(
     // Durable guard for a retained partial when only a signed URL changed.
     // Defaults false for every pre-existing persisted download record.
     var requireStrongETagOnResume: Boolean = false,
+    // Existing records infer this once from the actual partial and then persist the choice.
+    var usesStagedFile: Boolean? = null,
 ) : IDownloadItem, IHttpDownloadCredentials {
     override fun copy(
         id: Option<Long>,
@@ -184,6 +186,7 @@ fun HttpDownloadItem.applyFrom(other: HttpDownloadItem) {
 
     fileChecksum = other.fileChecksum
     requireStrongETagOnResume = other.requireStrongETagOnResume
+    usesStagedFile = other.usesStagedFile
 }
 
 fun HttpDownloadItem.withHttpCredentials(credentials: IHttpDownloadCredentials) = apply {

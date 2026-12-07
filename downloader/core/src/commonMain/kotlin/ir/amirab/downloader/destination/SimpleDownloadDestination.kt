@@ -68,7 +68,7 @@ class SimpleDownloadDestination(
         // let's open a file for writing to it!
         // it will be removed when all parts are cancelled so this method
         // maybe called multiple times
-        val handle = FileSystem.SYSTEM.openReadWrite(fileToWrite.toOkioPath())
+        val handle = FileSystem.SYSTEM.openReadWrite(fileToWrite.toOkioPath(), mustExist = true)
         _fileHandle = handle
         return handle
     }
