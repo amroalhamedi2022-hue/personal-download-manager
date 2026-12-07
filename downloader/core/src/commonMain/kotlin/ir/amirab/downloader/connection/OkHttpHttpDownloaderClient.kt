@@ -6,6 +6,7 @@ import ir.amirab.downloader.downloaditem.http.IHttpBasedDownloadCredentials
 import ir.amirab.downloader.downloaditem.http.IHttpDownloadCredentials
 import ir.amirab.downloader.downloaditem.http.HttpDownloadCredentials
 import ir.amirab.downloader.utils.await
+import ir.amirab.util.HttpUrlUtils
 import okhttp3.*
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -26,7 +27,21 @@ class OkHttpHttpDownloaderClient(
     private val singleAttemptClient = okHttpClient.newBuilder()
         .retryOnConnectionFailure(false)
         .addNetworkInterceptor { chain ->
-            val response = chain.proceed(chain.request())
+            val request = chain.request()
+            val original = request.tag(HttpUrl::class.java)
+            val target = request.url
+            // The downloader can replay browser session headers to the selected URL.
+            // Redirects to a different origin must never inherit those headers.
+            val safeRequest = if (original != null &&
+                (original.scheme != target.scheme || original.host != target.host || original.port != target.port)
+            ) {
+                request.newBuilder()
+                    .removeHeader("Cookie")
+                    .removeHeader("Authorization")
+                    .removeHeader("Referer")
+                    .build()
+            } else request
+            val response = chain.proceed(safeRequest)
             if (response.code == 503 && response.header("Retry-After")?.trim() == "0") {
                 response.newBuilder()
                     .header(ORIGINAL_RETRY_AFTER_HEADER, "0")
@@ -62,6 +77,12 @@ class OkHttpHttpDownloaderClient(
                 Request.Builder()
                     .url(downloadCredentials.link)
                     .apply {
+                        if (downloadCredentials.headers?.keys?.any {
+                                it.equals("Cookie", true) || it.equals("Authorization", true) || it.equals("Referer", true)
+                            } == true
+                        ) {
+                            tag(HttpUrl::class.java, HttpUrlUtils.createURL(downloadCredentials.link))
+                        }
                         defaultHeadersInFirst().forEach { (k, v) ->
                             header(k, v)
                         }

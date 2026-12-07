@@ -104,7 +104,7 @@ class HomeComponent(
     batchDownloadPageManager: BatchDownloadPageManager,
     defaultCategories: DefaultCategories,
     fileIconProvider: FileIconProvider,
-    downloaderInUiRegistry: DownloaderInUiRegistry,
+    private val downloaderInUiRegistry: DownloaderInUiRegistry,
     private val updateComponent: UpdateComponent,
     private val homePageStorage: HomePageStorage,
 ) : BaseHomeComponent(
@@ -406,7 +406,27 @@ class HomeComponent(
             +createOpenAboutPage(aboutPageManager)
         }
     }
+    private val _bulkLinksVisible = MutableStateFlow(false)
+    val bulkLinksVisible = _bulkLinksVisible.asStateFlow()
+
+    fun closeBulkLinks() {
+        _bulkLinksVisible.value = false
+    }
+
+    fun reviewBulkLinks(links: List<String>) {
+        val downloads = links.mapNotNull { link ->
+            downloaderInUiRegistry.bestMatchForThisLink(link)
+                ?.createMinimumCredentials(link)
+                ?.let { AddDownloadCredentialsInUiProps(it) }
+        }
+        closeBulkLinks()
+        this.addDownloadDialogManager.openAddDownloadDialog(downloads)
+    }
+
     val addMenu = buildMenu {
+        item(Res.string.hyperget_bulk_links.asStringSource(), MyIcons.link) {
+            _bulkLinksVisible.value = true
+        }
         +createDownloadFromClipboardAction(addDownloadDialogManager = addDownloadDialogManager)
         +createNewDownloadAction(enterNewURLDialogManager = enterNewURLDialogManager)
         +createOpenBatchDownloadAction(batchDownloadPageManager = batchDownloadPageManager)

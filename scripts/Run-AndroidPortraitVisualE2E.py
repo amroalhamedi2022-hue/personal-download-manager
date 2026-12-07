@@ -20,7 +20,7 @@ import zipfile
 p = argparse.ArgumentParser()
 p.add_argument("--package", required=True)
 p.add_argument("--output", type=pathlib.Path, required=True)
-p.add_argument("--phase", choices=["layout", "transfer", "matrix", "all"], default="all")
+p.add_argument("--phase", choices=["layout", "transfer", "matrix", "capture", "all"], default="all")
 args = p.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 
@@ -530,6 +530,130 @@ def visual_layout():
         raise theme_failure
     print("PASS: real onboarding, empty home, drawer contents, and three exact simulated layouts")
 
+
+def capture_and_bulk_links():
+    parts = {
+        f"intake-game.part{number:02}.rar": (f"HyperGet test part {number}\n".encode()) * 2048
+        for number in range(1, 4)
+    }
+    page = b"""<title>Capture test</title><h1>Download capture fixture</h1>
+        <video src="/intake-clip.mp4" preload="none" controls></video>
+        <a href="/intake-game.part01.rar">First archive</a>
+        <script>fetch('/intake-stream.m3u8'); fetch('/stream-noise.ts');</script>"""
+    files = {
+        **parts,
+        "listing": page,
+        "intake-clip.mp4": b"media source discovery fixture",
+        "intake-stream.m3u8": b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nstream-noise.ts\n#EXT-X-ENDLIST\n",
+        "stream-noise.ts": b"individual segment excluded from preview",
+    }
+    hls_requested = threading.Event()
+
+    class Fixture(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.serve(False)
+
+        def do_GET(self):
+            self.serve(True)
+
+        def serve(self, body):
+            name = self.path.lstrip("/")
+            payload = files.get(name)
+            if payload is None:
+                self.send_error(404)
+                return
+            if name == "intake-stream.m3u8" and body:
+                hls_requested.set()
+            start, end = 0, len(payload) - 1
+            request = self.headers.get("Range")
+            if request:
+                interval = re.fullmatch(r"bytes=(\d+)-(\d*)", request)
+                if not interval or int(interval[1]) > end:
+                    self.send_error(416)
+                    return
+                start = int(interval[1])
+                if interval[2]:
+                    end = min(end, int(interval[2]))
+            mime = {
+                "listing": "text/html",
+                "intake-clip.mp4": "video/mp4",
+                "intake-stream.m3u8": "application/vnd.apple.mpegurl",
+            }.get(name, "application/octet-stream")
+            self.send_response(206 if request else 200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if name in parts:
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            if request:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+            self.end_headers()
+            if body:
+                try:
+                    self.wfile.write(payload[start:end + 1])
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 8791), Fixture) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        base = "http://10.0.2.2:8791/"
+        component = args.package + "/com.abdownloadmanager.android"
+        try:
+            layout(1000, 1600, 200)
+            adb("shell", "am", "start", "-W", "-n", component + ".pages.browser.BrowserActivity",
+                "-a", "android.intent.action.VIEW", "-d", base + "listing")
+            if not hls_requested.wait(30):
+                raise RuntimeError("WebView never requested the HLS fixture")
+            tap(wait_for("Capture files and videos"))
+            for name in ("intake-clip.mp4", "intake-stream.m3u8", "intake-game.part01.rar"):
+                wait_for(base + name, 30)
+            if nodes(tree(), base + "stream-noise.ts"):
+                raise RuntimeError("An individual HLS segment was listed as a download")
+            capture("09-browser-capture-review")
+
+            adb("shell", "am", "force-stop", args.package)
+            adb("shell", "am", "start", "-W", "-n", component + ".ui.MainActivity")
+            tap(wait_for("Add"))
+            tap(wait_for("Add multiple links"))
+            editor = next(node for node in tree().iter("node")
+                          if node.attrib.get("class") == "android.widget.EditText"
+                          and node.attrib.get("package") == args.package)
+            tap(editor)
+            names = list(parts)
+            repeated_link = names + [names[0]]
+            adb("shell", "input", "text", "%s".join(base + name for name in repeated_link))
+            wait_for("Links found 3")
+            adb("shell", "input", "keyevent", "4")
+            capture("10-bulk-link-entry")
+            tap(wait_for("Review links"))
+            for name in names:
+                wait_for(base + name, 30)
+            capture("11-bulk-link-review")
+            tap(wait_for("Select All"))
+            tap(wait_for("Download"))
+
+            verified = {}
+            deadline = time.monotonic() + 95
+            while time.monotonic() < deadline and len(verified) < len(parts):
+                for name, payload in parts.items():
+                    if name in verified:
+                        continue
+                    location = adb("shell", "find", "/sdcard/Download", "-name", name, "-type", "f").decode().strip()
+                    if not location.startswith("/sdcard/Download/") or "\n" in location:
+                        continue
+                    actual = adb("shell", "sha256sum", location).decode().split()[0]
+                    if actual == hashlib.sha256(payload).hexdigest():
+                        verified[name] = actual
+                time.sleep(2)
+            if len(verified) != len(parts):
+                raise RuntimeError(f"Only {len(verified)} of {len(parts)} batch files verified")
+            (args.output / "bulk-file-hashes.json").write_text(json.dumps(verified, indent=2) + "\n")
+            capture("12-bulk-download-completed")
+            print("PASS: previewed browser video, HLS and archive; deduplicated and downloaded three parts with matching SHA-256")
+        finally:
+            server.shutdown()
+
 try:
     if args.phase in ("layout", "all"):
         visual_layout()
@@ -537,6 +661,8 @@ try:
         real_transfer()
     if args.phase in ("matrix", "all"):
         range_matrix()
+    if args.phase in ("capture", "all"):
+        capture_and_bulk_links()
 except Exception:
     try:
         capture("failure-" + args.phase + "-screen")

@@ -13,8 +13,54 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class HttpSingleAttemptRetryTest {
+    @Test fun redirectsNeverSendExplicitBrowserCookieToAnotherOrigin() = runBlocking<Unit> {
+        val source = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val destination = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val sameOrigin = java.util.concurrent.atomic.AtomicReference<String>()
+        val otherOrigin = java.util.concurrent.atomic.AtomicReference<String>()
+        val otherOriginReferer = java.util.concurrent.atomic.AtomicReference<String>()
+        source.createContext("/start") { exchange ->
+            exchange.responseHeaders.set("Location", "/same")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        source.createContext("/same") { exchange ->
+            sameOrigin.set(exchange.requestHeaders.getFirst("Cookie"))
+            exchange.responseHeaders.set("Location", "http://127.0.0.1:${destination.address.port}/file")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        destination.createContext("/file") { exchange ->
+            otherOrigin.set(exchange.requestHeaders.getFirst("Cookie"))
+            otherOriginReferer.set(exchange.requestHeaders.getFirst("Referer"))
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        source.start()
+        destination.start()
+        try {
+            val sourceUrl = "http://127.0.0.1:${source.address.port}/start"
+            val response = createClient().head(
+                HttpDownloadCredentials(
+                    sourceUrl,
+                    headers = mapOf("Cookie" to "session=fixture", "Referer" to sourceUrl),
+                ),
+                null,
+                null,
+            )
+            assertEquals(200, response.statusCode)
+            assertEquals("session=fixture", sameOrigin.get())
+            assertNull(otherOrigin.get())
+            assertNull(otherOriginReferer.get())
+        } finally {
+            source.stop(0)
+            destination.stop(0)
+        }
+    }
+
     @Test fun server503WithImmediateRetryAfterIsOneObservableAttempt() = runBlocking<Unit> {
         val requests = AtomicInteger(0)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

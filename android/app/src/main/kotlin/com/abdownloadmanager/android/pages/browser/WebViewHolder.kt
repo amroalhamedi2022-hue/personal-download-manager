@@ -2,6 +2,7 @@ package com.abdownloadmanager.android.pages.browser
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
@@ -92,7 +93,7 @@ class WebViewRegistry(
                     false
                 }
             }
-            webView.setDownloadListener { url, userAgent, _, _, _ ->
+            webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                 scope.launch(Dispatchers.Main) {
                     val closeAfterDownload = !webView.canGoBack() && webView.originalUrl == null
                     browserComponent.downloadInterceptor.onDownloadStart(
@@ -100,6 +101,8 @@ class WebViewRegistry(
                         userAgent,
                         webView.originalUrl ?: webView.openedBy,
                         tab,
+                        mimeType = mimeType,
+                        contentDisposition = contentDisposition,
                     )
                     if (closeAfterDownload) browserComponent.closeTab(tab.tabId)
                 }
@@ -173,6 +176,11 @@ class ABDMWebViewClient(
     private val scope: CoroutineScope,
     private val tabId: String,
 ) : AccompanistWebViewClient() {
+    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+        super.onPageStarted(view, url, favicon)
+        url?.let { requestInterceptor.onPageStarted(tabId, it) }
+    }
+
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         if (request != null && request.method.equals("GET", ignoreCase = true)) {
             val requestUrl = request.url.toString()
@@ -183,7 +191,7 @@ class ABDMWebViewClient(
                     ABDMWebRequest(
                         url = requestUrl,
                         headers = headers,
-                        page = view?.originalUrl ?: view?.url
+                        page = view?.url ?: view?.originalUrl
                     )
                 )
             }

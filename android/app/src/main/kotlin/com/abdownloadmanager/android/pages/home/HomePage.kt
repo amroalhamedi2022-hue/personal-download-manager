@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.abdownloadmanager.android.pages.add.BulkLinksDialog
 import com.abdownloadmanager.android.ui.GlassSurface
 import com.abdownloadmanager.android.ui.LiquidProgressClock
 import com.abdownloadmanager.shared.pages.home.category.DefinedStatusCategories
@@ -486,6 +487,11 @@ fun HomePage(component: HomeComponent) {
                 }
             }
         }
+    }
+
+    val bulkLinksVisible by component.bulkLinksVisible.collectAsState()
+    if (bulkLinksVisible) {
+        BulkLinksDialog(onDismiss = component::closeBulkLinks, onReview = component::reviewBulkLinks)
     }
 
     val enterNewURLComponent = component.enterNewLinkSlot.rememberChild()

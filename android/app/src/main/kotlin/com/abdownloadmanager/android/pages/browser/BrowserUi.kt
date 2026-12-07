@@ -1,5 +1,7 @@
 package com.abdownloadmanager.android.pages.browser
 
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,6 +97,8 @@ fun BrowserPage(
             viewRegistry.disposeAll()
         }
     }
+    val context = LocalContext.current
+    val noCapturedFiles = myStringResource(Res.string.hyperget_capture_empty)
     val tabs by browserComponent.tabs.collectAsState()
     val tab = tabs.activeTab
     val tabWebViewHolder = remember(tab?.tabId) {
@@ -127,6 +131,19 @@ fun BrowserPage(
                     PageTitle(
                         myStringResource(Res.string.browser)
                     )
+                },
+                headerActions = {
+                    tabWebViewHolder?.let { holder ->
+                        TransparentIconActionButton(
+                            icon = MyIcons.download,
+                            enabled = holder.tab.tabState.lastLoadedUrl?.let { browserHttpUrl(it) != null } == true,
+                            contentDescription = Res.string.hyperget_capture_files.asStringSource(),
+                        ) {
+                            browserComponent.captureFiles(holder) {
+                                Toast.makeText(context, noCapturedFiles, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                 },
                 modifier = Modifier
                     .statusBarsPadding()

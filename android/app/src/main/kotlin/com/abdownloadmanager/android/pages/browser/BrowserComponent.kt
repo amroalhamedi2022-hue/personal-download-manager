@@ -63,6 +63,23 @@ class BrowserComponent(
             }
         }
     )
+    fun captureFiles(holder: WebViewHolder, onEmpty: () -> Unit) {
+        val view = holder.webView ?: return
+        val page = view.url ?: return
+        if (browserHttpUrl(page) == null) return
+        val tab = holder.tab
+        val generation = downloadInterceptor.pageGeneration(tab.tabId, page)
+        val userAgent = view.settings.userAgentString
+        view.evaluateJavascript(PAGE_DOWNLOAD_LINKS_JS) { result ->
+            if (holder.webView !== view || tabs.value.activeTab?.tabId != tab.tabId || view.url != page ||
+                downloadInterceptor.pageGeneration(tab.tabId, page) != generation
+            ) return@evaluateJavascript
+
+            val links = runCatching { json.decodeFromString<List<BrowserPageLink>>(result) }.getOrDefault(emptyList())
+            if (!downloadInterceptor.reviewPage(tab, page, userAgent, links)) onEmpty()
+        }
+    }
+
     private val currentSearchEngine = MutableStateFlow(
         SearchEngines.DuckDuckGo
     )
