@@ -566,10 +566,24 @@ def capture_and_bulk_links():
         for number in range(1, 4)
     }
     segment = video_fixture("mpegts")
-    page = b"""<title>Capture test</title><h1>Download capture fixture</h1>
+    page = rb"""<title>Capture test</title><h1>Download capture fixture</h1>
         <video src="/intake-clip.mp4" preload="none" controls></video>
         <a href="/intake-game.part01.rar">First archive</a>
-        <script>fetch('/intake-stream.m3u8'); fetch('/stream-noise.ts');</script>"""
+        <button onclick="copyParts(this)">Copy archive links</button>
+        <script>
+        fetch('/intake-stream.m3u8');
+        fetch('/stream-noise.ts');
+        function copyParts(button) {
+          const box = document.createElement('textarea');
+          box.value = ['01', '02', '03', '01']
+            .map(part => location.origin + '/intake-game.part' + part + '.rar').join('\n');
+          box.style.cssText = 'position:fixed;opacity:0';
+          button.before(box);
+          box.select();
+          if (document.execCommand('copy')) button.textContent = 'Archive links copied';
+          box.remove();
+        }
+        </script>"""
     files = {
         **parts,
         "listing": page,
@@ -637,6 +651,9 @@ def capture_and_bulk_links():
                 "-a", "android.intent.action.VIEW", "-d", base + "listing")
             if not hls_requested.wait(30):
                 raise RuntimeError("WebView never requested the HLS fixture")
+            tap(wait_for("Copy archive links"))
+            wait_for("Archive links copied")
+
             tap(wait_for("Capture files and videos"))
             for name in ("intake-clip.mp4", "intake-stream.m3u8", "intake-game.part01.rar"):
                 wait_for(base + name, 30)
@@ -662,21 +679,11 @@ def capture_and_bulk_links():
             )
             tap(home_add)
             tap(wait_for("Add multiple links"))
-            editor = wait_for_node(
-                "bulk links text field",
-                lambda root: next((node for node in root.iter("node")
-                                   if node.get("class") == "android.widget.EditText"
-                                   and node.get("package") == args.package), None),
-                30,
-            )
-            tap(editor)
+            # Seed the real system clipboard from the browser and use the app's Paste control.
+            # This delivers a multiline input event instead of emulating hundreds of key events.
+            tap(wait_for("Paste", 30))
             names = list(parts)
-            repeated_link = names + [names[0]]
-            adb("shell", "input", "text", "%s".join(base + name for name in repeated_link))
             wait_for("Links found 3")
-            ime_status = adb("shell", "dumpsys", "input_method").decode()
-            if "mInputShown=true" in ime_status:
-                adb("shell", "input", "keyevent", "4")
             capture("10-bulk-link-entry")
             tap(wait_for("Review links"))
             for name in names:
