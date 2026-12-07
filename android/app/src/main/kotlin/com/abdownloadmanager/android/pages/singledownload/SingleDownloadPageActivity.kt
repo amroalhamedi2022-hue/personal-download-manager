@@ -57,6 +57,12 @@ class SingleDownloadPageActivity : ABDMActivity() {
             myRetainedComponent.HandleActivityEffects()
             ShowDownloadDialog(
                 singleDownloadComponent = singleDownloadComponent,
+                onRequestFloat = if (intent.getBooleanExtra(EXTERNAL_CAPTURE, false) && FloatingDownloadActivity.isSupported(this)) {
+                    {
+                        startActivity(FloatingDownloadActivity.createIntent(this, downloadId))
+                        finish()
+                    }
+                } else null,
                 onRequestShowInDownloads = {
                     startActivity(
                         MainActivity.createRevelDownloadIntent(
@@ -79,6 +85,7 @@ class SingleDownloadPageActivity : ABDMActivity() {
 
     companion object {
         const val DOWNLOAD_ID = "downloadId"
+        const val EXTERNAL_CAPTURE = "externalBrowserCapture"
 
         /**
          * if we are inside app then there is no need to add app icon shortcut
@@ -88,6 +95,7 @@ class SingleDownloadPageActivity : ABDMActivity() {
             context: Context,
             downloadId: Long,
             comingFromOutside: Boolean,
+            externalCapture: Boolean = false,
         ): Intent {
             val intent = Intent(
                 context,
@@ -95,6 +103,7 @@ class SingleDownloadPageActivity : ABDMActivity() {
             )
             intent.putExtra(DOWNLOAD_ID, downloadId)
             intent.putExtra(COMING_FROM_OUTSIDE, comingFromOutside)
+            intent.putExtra(EXTERNAL_CAPTURE, externalCapture)
             return intent
         }
     }
