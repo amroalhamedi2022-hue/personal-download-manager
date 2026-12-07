@@ -142,6 +142,10 @@ jobs:
           set -euo pipefail
           evidence="$RUNNER_TEMP/hyperget-layout-evidence"
           mkdir -p "$evidence"
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends ffmpeg
+          fi
           # The current emulator links PulseAudio at startup even with -no-audio.
           # Install it before emulator -version so a missing library cannot bypass diagnostics.
           if ! ldconfig -p | grep -F 'libpulse.so.0' > "$evidence/pulseaudio.txt"; then

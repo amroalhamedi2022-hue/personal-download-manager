@@ -535,10 +535,37 @@ def visual_layout():
 
 
 def capture_and_bulk_links():
+    def video_fixture(container, *options):
+        return subprocess.check_output([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+            "-i", "testsrc2=size=160x90:rate=12", "-t", "2", "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", "-threads", "1", *options, "-f", container, "pipe:1",
+        ], timeout=15)
+
+    def verify_downloads(expected):
+        verified = {}
+        deadline = time.monotonic() + 95
+        while time.monotonic() < deadline and len(verified) < len(expected):
+            for name, payload in expected.items():
+                if name in verified:
+                    continue
+                location = adb("shell", "find", "/sdcard/Download", "-name", name, "-type", "f").decode().strip()
+                if not location.startswith("/sdcard/Download/") or "\n" in location:
+                    continue
+                actual = adb("shell", "sha256sum", location).decode().split()[0]
+                if actual == hashlib.sha256(payload).hexdigest():
+                    verified[name] = actual
+            if len(verified) < len(expected):
+                time.sleep(2)
+        if len(verified) != len(expected):
+            raise RuntimeError(f"Missing or corrupted downloads: {sorted(expected.keys() - verified.keys())}")
+        return verified
+
     parts = {
         f"intake-game.part{number:02}.rar": (f"HyperGet test part {number}\n".encode()) * 2048
         for number in range(1, 4)
     }
+    segment = video_fixture("mpegts")
     page = b"""<title>Capture test</title><h1>Download capture fixture</h1>
         <video src="/intake-clip.mp4" preload="none" controls></video>
         <a href="/intake-game.part01.rar">First archive</a>
@@ -546,9 +573,9 @@ def capture_and_bulk_links():
     files = {
         **parts,
         "listing": page,
-        "intake-clip.mp4": b"media source discovery fixture",
-        "intake-stream.m3u8": b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nstream-noise.ts\n#EXT-X-ENDLIST\n",
-        "stream-noise.ts": b"individual segment excluded from preview",
+        "intake-clip.mp4": video_fixture("mp4", "-movflags", "frag_keyframe+empty_moov"),
+        "intake-stream.m3u8": b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nstream-noise.ts\n#EXT-X-ENDLIST\n",
+        "stream-noise.ts": segment,
     }
     hls_requested = threading.Event()
 
@@ -581,11 +608,13 @@ def capture_and_bulk_links():
                 "listing": "text/html",
                 "intake-clip.mp4": "video/mp4",
                 "intake-stream.m3u8": "application/vnd.apple.mpegurl",
+                "stream-noise.ts": "video/mp2t",
             }.get(name, "application/octet-stream")
             self.send_response(206 if request else 200)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(end - start + 1))
             self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", f'"hyperget-capture-{name}"')
             if name in parts:
                 self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             if request:
@@ -613,7 +642,14 @@ def capture_and_bulk_links():
                 wait_for(base + name, 30)
             if nodes(tree(), base + "stream-noise.ts"):
                 raise RuntimeError("An individual HLS segment was listed as a download")
+            wait_for("intake-stream.ts", 30)
             capture("09-browser-capture-review")
+            tap(wait_for("intake-clip.mp4"))
+            tap(wait_for("intake-stream.ts"))
+            tap(wait_for("Download"))
+            media = verify_downloads({"intake-clip.mp4": files["intake-clip.mp4"], "intake-stream.ts": segment})
+            (args.output / "captured-media-hashes.json").write_text(json.dumps(media, indent=2) + "\n")
+            print("PASS: captured and downloaded real MP4 and HLS fixture bytes with matching SHA-256")
 
             adb("shell", "am", "force-stop", args.package)
             adb("shell", "am", "start", "-W", "-n", component + ".ui.MainActivity")
@@ -642,21 +678,7 @@ def capture_and_bulk_links():
             tap(wait_for("Select All"))
             tap(wait_for("Download"))
 
-            verified = {}
-            deadline = time.monotonic() + 95
-            while time.monotonic() < deadline and len(verified) < len(parts):
-                for name, payload in parts.items():
-                    if name in verified:
-                        continue
-                    location = adb("shell", "find", "/sdcard/Download", "-name", name, "-type", "f").decode().strip()
-                    if not location.startswith("/sdcard/Download/") or "\n" in location:
-                        continue
-                    actual = adb("shell", "sha256sum", location).decode().split()[0]
-                    if actual == hashlib.sha256(payload).hexdigest():
-                        verified[name] = actual
-                time.sleep(2)
-            if len(verified) != len(parts):
-                raise RuntimeError(f"Only {len(verified)} of {len(parts)} batch files verified")
+            verified = verify_downloads(parts)
             (args.output / "bulk-file-hashes.json").write_text(json.dumps(verified, indent=2) + "\n")
             capture("12-bulk-download-completed")
             print("PASS: previewed browser video, HLS and archive; deduplicated and downloaded three parts with matching SHA-256")
