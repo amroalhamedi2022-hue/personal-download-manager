@@ -8,6 +8,9 @@ function refresh() {
   const a = $("send"), href = HyperGetCapture.handoff([...selected]);
   a.hidden = !href; a.style.display = href ? "block" : "none";
   if (href) a.href = href; else a.removeAttribute("href");
+  const refreshLink = $("refresh"), refreshHref = HyperGetCapture.handoff([...selected], "refresh");
+  refreshLink.hidden = !refreshHref; refreshLink.style.display = refreshHref ? "block" : "none";
+  if (refreshHref) refreshLink.href = refreshHref; else refreshLink.removeAttribute("href");
   if (selected.size && !href) status("Too many links or total URL length too large. Select fewer.");
 }
 function display(items) {
