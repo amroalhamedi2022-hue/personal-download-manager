@@ -569,9 +569,27 @@ def verify_new_themes():
             time.sleep(0.5)
         raise RuntimeError(f"The painted Android background was #{sampled}, expected #{expected}")
 
+    def open_drawer_for_themes():
+        for _ in range(4):
+            root = tree()
+            entries = nodes(root, "Settings")
+            if entries:
+                return entries[0]
+            tap(wait_for("Menu", 12))
+            try:
+                return wait_for("Settings", 8)
+            except RuntimeError:
+                continue
+        raise RuntimeError("The Home drawer did not open for theme verification")
+
+    def close_theme_drawer():
+        tap(wait_for("Close"))
+        wait_for_node("closed Home drawer", lambda root: next(iter(nodes(root, "Menu")), None)
+                      if not nodes(root, "Settings") else None, 20)
+        time.sleep(1)
+
     def select_theme(name):
-        tap(wait_for("Menu"))
-        tap(wait_for("Settings"))
+        tap(open_drawer_for_themes())
         open_theme_picker()
         root = tree()
         for _ in range(4):
@@ -595,10 +613,9 @@ def verify_new_themes():
         wait_for_backdrop(color)
         capture(f"{13 + index}-{slug}-home")
         if index in (1, 2):
-            tap(wait_for("Menu"))
-            wait_for("Settings")
+            open_drawer_for_themes()
             capture(f"{13 + index}-{slug}-drawer")
-            tap(wait_for("Close"))
+            close_theme_drawer()
     adb("shell", "am", "force-stop", args.package)
     adb("shell", "am", "start", "-W", "-n", component)
     wait_for("HyperGet")
