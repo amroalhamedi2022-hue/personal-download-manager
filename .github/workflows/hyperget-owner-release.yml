@@ -1,7 +1,8 @@
 name: HyperGet Android 1.0.3 approved release preparation
 on:
   push:
-    branches: ['release-validation/hyperget-android-1.0.3']
+    branches:
+      - release-validation/hyperget-android-1.0.3
 permissions:
   contents: read
   actions: read
@@ -29,7 +30,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Ensure the release changes only its version and preparation workflow
+        shell: bash
         run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           git diff --exit-code d39c4f9d2da35d9458b75355fc55b07a0ec26ca2 HEAD -- . \
             ':(exclude)android/app/build.gradle.kts' \
             ':(exclude).github/workflows/hyperget-owner-release.yml'
