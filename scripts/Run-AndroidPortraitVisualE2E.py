@@ -653,7 +653,14 @@ def capture_and_bulk_links():
 
             adb("shell", "am", "force-stop", args.package)
             adb("shell", "am", "start", "-W", "-n", component + ".ui.MainActivity")
-            tap(wait_for("Add"))
+            home_add = wait_for_node(
+                "Home Add control",
+                lambda root: next((node for node in nodes(root, "Add")
+                                   if node.get("content-desc") == "Add" and node.get("clickable") == "true"), None)
+                if nodes(root, "HyperGet") else None,
+                30,
+            )
+            tap(home_add)
             tap(wait_for("Add multiple links"))
             editor = wait_for_node(
                 "bulk links text field",
