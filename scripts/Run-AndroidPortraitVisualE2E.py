@@ -44,17 +44,20 @@ def tap(node):
     adb("shell", "input", "tap", str((vals[0]+vals[2])//2), str((vals[1]+vals[3])//2))
     time.sleep(1.2)
 
-def wait_for(label, timeout=60):
+def wait_for_node(description, match, timeout):
     deadline = time.monotonic()+timeout
     while time.monotonic()<deadline:
         try:
-            matches = nodes(tree(), label)
-            if matches:
-                return matches[0]
+            node = match(tree())
+            if node is not None:
+                return node
         except (subprocess.SubprocessError, ET.ParseError):
             pass
         time.sleep(1)
-    raise RuntimeError(f"UI element not found: {label}")
+    raise RuntimeError(f"UI element not found: {description}")
+
+def wait_for(label, timeout=60):
+    return wait_for_node(label, lambda root: next(iter(nodes(root, label)), None), timeout)
 
 def open_theme_picker():
     for attempt in range(3):
@@ -616,15 +619,21 @@ def capture_and_bulk_links():
             adb("shell", "am", "start", "-W", "-n", component + ".ui.MainActivity")
             tap(wait_for("Add"))
             tap(wait_for("Add multiple links"))
-            editor = next(node for node in tree().iter("node")
-                          if node.attrib.get("class") == "android.widget.EditText"
-                          and node.attrib.get("package") == args.package)
+            editor = wait_for_node(
+                "bulk links text field",
+                lambda root: next((node for node in root.iter("node")
+                                   if node.get("class") == "android.widget.EditText"
+                                   and node.get("package") == args.package), None),
+                30,
+            )
             tap(editor)
             names = list(parts)
             repeated_link = names + [names[0]]
             adb("shell", "input", "text", "%s".join(base + name for name in repeated_link))
             wait_for("Links found 3")
-            adb("shell", "input", "keyevent", "4")
+            ime_status = adb("shell", "dumpsys", "input_method").decode()
+            if "mInputShown=true" in ime_status:
+                adb("shell", "input", "keyevent", "4")
             capture("10-bulk-link-entry")
             tap(wait_for("Review links"))
             for name in names:

@@ -56,3 +56,13 @@ The shared core also passed 60 targeted JVM regressions. A loopback transport ch
 8. Provide real screenshots and signed direct-download APK only; no debug delivery. Do not spend builds on every minor edit. Report failures and unverified gates explicitly.
 
 This ledger is not an assertion that all requested functionality has been completed.
+
+## Browser file capture and batch links follow-up
+
+Development branch: `feature/hyperget-android-link-grabber`.
+
+- [x] Android browser preview captures direct media, archive links, and observed HLS playlists. [Android 13 run 47778432939](https://github.com/amroalhamedi2022-hue/personal-download-manager/actions/runs/47778432939) verified all three in the real app and excluded the individual stream segment.
+- [x] Android bulk-link intake accepts lists of up to 250 distinct URLs and uses the existing Android file selection and queue controls. Parser checks cover order, duplicates, signed queries, and input limits.
+- [x] HTTP redirect regression verifies that browser credentials and referrer are omitted after a cross-origin redirect. The same-origin cookie case also passes.
+- [ ] Verify all three archive parts from a single submitted batch on Android and compare their published SHA-256 hashes. Run 47778432939 opened the bulk dialog but the test attempted the editor lookup before its accessibility node appeared.
+- [ ] Verify the new UI and supported site behavior on a physical tablet. Browser fixture coverage is local and exercises direct URLs and HLS discovery.
