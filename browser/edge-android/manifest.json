@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "HyperGet Integration",
+  "version": "0.1.0",
+  "description": "Send selected HTTP(S) downloads to HyperGet on Android.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "downloads",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "HyperGet",
+    "default_popup": "popup.html"
+  },
+  "incognito": "not_allowed"
+}
