@@ -56,6 +56,9 @@ import com.arkivanov.decompose.router.stack.childStack
 import com.arkivanov.decompose.router.stack.navigate
 import com.arkivanov.decompose.router.stack.pushToFront
 import ir.amirab.downloader.monitor.isDownloadActiveFlow
+import ir.amirab.downloader.monitor.ProcessingDownloadItemState
+import ir.amirab.downloader.downloaditem.DownloadJobStatus
+import ir.amirab.downloader.downloaditem.http.HttpDownloadCredentials
 import ir.amirab.downloader.queue.DefaultQueueInfo
 import ir.amirab.downloader.queue.QueueManager
 import ir.amirab.util.compose.StringSource
@@ -467,6 +470,21 @@ class MainComponent(
 
     override fun closeDownloadDialog() {
         TODO("Not yet implemented")
+    }
+
+    /** External refresh only pre-fills the existing editor. Never edits a running transfer. */
+    fun openExternalRefresh(id: Long, link: String) {
+        scope.launch {
+            val item = downloadSystem.downloadMonitor.downloadListFlow.value.firstOrNull { it.id == id }
+                as? ProcessingDownloadItemState ?: return@launch
+            if (item.status is DownloadJobStatus.IsActive || item.isWaiting || item.progress <= 0 ||
+                !(item.downloadLink.startsWith("http://", true) || item.downloadLink.startsWith("https://", true))) return@launch
+            editDownloadNavigation.activate(id)
+            val child = editDownloadSlot.value.child
+            if (child?.configuration == id) {
+                child.instance.importCredential(HttpDownloadCredentials(link))
+            }
+        }
     }
 
     override fun openEditDownloadDialog(id: Long) {
