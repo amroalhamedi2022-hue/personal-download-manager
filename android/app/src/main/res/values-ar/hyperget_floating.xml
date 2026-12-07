@@ -6,4 +6,7 @@
     <string name="hyperget_float_unavailable">النافذة العائمة غير متاحة. تحقق من إعدادات صورة داخل صورة في أندرويد.</string>
     <string name="hyperget_float_pause">إيقاف مؤقت</string>
     <string name="hyperget_float_resume">استئناف</string>
+    <string name="hyperget_refresh_title">تحديث رابط التحميل</string>
+    <string name="hyperget_refresh_explain">اختر التحميل المتوقف الذي تريد تحديث رابطه. سيتحقق محرر التحميل الحالي من الرابط الجديد قبل الحفظ.</string>
+    <string name="hyperget_refresh_empty">لا توجد تنزيلات HTTP متوقفة تحتوي على بيانات محفوظة.</string>
 </resources>
