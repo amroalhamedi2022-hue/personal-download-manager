@@ -48,18 +48,18 @@ async function floatingEnabled() {
   try {return (await chrome.scripting.getRegisteredContentScripts({ids:[floatingId]})).length > 0;} catch {return false;}
 }
 async function refreshFloating() {
-  $("floating").textContent = await floatingEnabled() ? "Disable floating offer" : "Enable floating offer on websites";
+  $("floating").textContent = await floatingEnabled() ? "Disable direct file chooser" : "Ask before direct file downloads";
 }
 $("floating").addEventListener("click",async () => {
   try {
     if ($("floating").textContent.startsWith("Disable")) {
       await chrome.scripting.unregisterContentScripts({ids:[floatingId]});
       await chrome.permissions.remove({origins:patterns});
-      status("Disabled for new pages. Reload current tabs to remove existing offers.");
+      status("Disabled for new pages. Reload open tabs to stop the existing chooser.");
     } else {
       if (!await chrome.permissions.request({origins:patterns})) return status("Website access not granted.");
       await chrome.scripting.registerContentScripts([{id:floatingId,matches:patterns,js:["capture.js","floating.js"],runAt:"document_idle",persistAcrossSessions:true}]);
-      status("Enabled. Reload the current website.");
+      status("Enabled. Reload the current website. Direct file links will ask which downloader to use.");
     }
     await refreshFloating();
   } catch {status("This Edge build does not support persistent page offers.");}
