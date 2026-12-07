@@ -57,6 +57,7 @@ class AddSingleDownloadActivity : ABDMActivity() {
             // TODO consider use a factory to create AndroidAddSingleDownloadComponent
             // we may create memory leaks if we accidentally pass Activity::this into the component lambdas
             val config = getComponentConfig(intent)
+            val externalCapture = intent.getBooleanExtra(SingleDownloadPageActivity.EXTERNAL_CAPTURE, false)
             val appManager = appManager
             val appContext = this@AddSingleDownloadActivity.appContext
             val scope = applicationScope
@@ -86,6 +87,7 @@ class AddSingleDownloadActivity : ABDMActivity() {
                                         appContext,
                                         id,
                                         true,
+                                        externalCapture = externalCapture,
                                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
                             }.onFailure {
