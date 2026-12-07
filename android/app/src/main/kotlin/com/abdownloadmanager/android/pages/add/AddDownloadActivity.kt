@@ -39,7 +39,15 @@ class AddDownloadActivity : ABDMActivity() {
             finish()
             return
         }
-        val credentials = getDownloadCredentialsFromIntent(intent)
+        val externalCapture = intent.data?.scheme.equals("hyperget", ignoreCase = true)
+        val credentials = if (externalCapture) {
+            if (intent.action != Intent.ACTION_VIEW) emptyList()
+            else ExternalCaptureLinks.parse(intent.dataString.orEmpty()).map { HttpDownloadCredentials(it) }
+        } else getDownloadCredentialsFromIntent(intent)
+        if (externalCapture && credentials.isEmpty()) {
+            finish()
+            return
+        }
         val intent = if (credentials.size > 1) {
             AddMultiDownloadActivity.createIntent(
                 this,
