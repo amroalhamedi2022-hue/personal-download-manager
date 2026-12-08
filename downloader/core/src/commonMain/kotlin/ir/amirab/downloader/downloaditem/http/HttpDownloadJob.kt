@@ -818,6 +818,13 @@ class HttpDownloadJob(
                 actualETag = newServerETag,
                 requireStrongETag = downloadItem.requireStrongETagOnResume,
             )
+            // The add dialog can pre-populate contentLength without an ETag.
+            // Establish identity before any bytes are retained, never retroactively
+            // attach a new validator to an existing partial or a rotated link.
+            if (canEstablishInitialHttpValidator(oldServerETag, newServerETag,
+                    getDownloadedSize(), downloadItem.requireStrongETagOnResume)) {
+                downloadItem.serverETag = newServerETag
+            }
             // Retain the rotated-link validator for every part and subsequent resume.
         }
 //            thisLogger().info("fetchDownloadInfoAndValidate :${response.code},${response.headers} ")
