@@ -189,7 +189,7 @@ def real_transfer(external=False):
                 return
             if body:
                 received.append([start,end])
-                if urllib.parse.urlsplit(self.path).query == "refresh=1":
+                if urllib.parse.urlsplit(self.path).query == "token=new":
                     refreshed_received.append([start,end])
                 try:
                     for i in range(start,end+1,16384):
@@ -210,6 +210,7 @@ def real_transfer(external=False):
             tap(wait_for("Close"))
         url = "http://10.0.2.2:8788/" + name
         if external:
+            url += "?token=old"
             handoff = "hyperget://capture?url=" + urllib.parse.quote(url, safe="")
             launch = adb("shell","am","start","-W","-a","android.intent.action.VIEW",
                          "-c","android.intent.category.BROWSABLE","-p",args.package,"-d",handoff).decode()
@@ -251,6 +252,7 @@ def real_transfer(external=False):
             else:
                 raise RuntimeError("HyperGet floating activity was not observed in system PiP")
             (args.output/"external-pip-activities.txt").write_text(activities)
+            time.sleep(3)  # allow the system PiP transition and compact Compose layout to settle
             capture("external-paused-pip")
             # Process recreation must not delete the partial. This is not a PiP close-button test.
             release_first.set()
@@ -258,7 +260,24 @@ def real_transfer(external=False):
             adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
             wait_for(name,60)
             wait_for("Paused",30)
-            new_url = url + "?refresh=1"
+            # Unknown selectors are part of resource identity. Assert the guard
+            # refuses an unsafe replacement, then test an allowed token rotation.
+            invalid_url = url + "&refresh=1"
+            handoff = "hyperget://refresh?url=" + urllib.parse.quote(invalid_url,safe="")
+            launch = adb("shell","am","start","-W","-a","android.intent.action.VIEW",
+                         "-c","android.intent.category.BROWSABLE","-p",args.package,"-d",handoff).decode()
+            assert "Error" not in launch, launch
+            wait_for("Refresh download link",45)
+            tap(wait_for(name,30))
+            wait_for_node("unsafe replacement URL", lambda root: next(iter(nodes(root,invalid_url)),None),45)
+            time.sleep(4)
+            wait_for_node("unsafe replacement refused", lambda root: next((n for n in root.iter("node")
+                if "Cannot verify that the new link points to the same file" in n.attrib.get("text","")),None),45)
+            capture("external-unsafe-refresh-blocked")
+            assert adb("shell","stat","-c","%s",staged[0]).strip() == str(len(payload)).encode()
+            tap(wait_for("Cancel",30))
+            wait_for("Paused",45)
+            new_url = url.replace("token=old","token=new")
             handoff = "hyperget://refresh?url=" + urllib.parse.quote(new_url,safe="")
             launch = adb("shell","am","start","-W","-a","android.intent.action.VIEW",
                          "-c","android.intent.category.BROWSABLE","-p",args.package,"-d",handoff).decode()
@@ -268,7 +287,18 @@ def real_transfer(external=False):
             tap(wait_for(name,30))
             wait_for_node("imported replacement URL", lambda root: next(iter(nodes(root,new_url)),None),45)
             capture("external-refresh-editor")
-            tap(wait_for("Change",60))
+            def enabled_change(root):
+                parents = {child: parent for parent in root.iter("node") for child in parent}
+                for label in nodes(root,"Change"):
+                    node = label
+                    while node.attrib.get("clickable") != "true" and node in parents:
+                        if node.attrib.get("enabled") == "false":
+                            break
+                        node = parents[node]
+                    if node.attrib.get("clickable") == "true" and node.attrib.get("enabled") != "false":
+                        return node
+                return None
+            tap(wait_for_node("safe replacement validated", enabled_change,60))
             try:
                 tap(wait_for("Change anyway",5))
             except RuntimeError:
@@ -293,7 +323,7 @@ def real_transfer(external=False):
             capture("external-refresh-completed")
             (args.output/"external-capture-report.json").write_text(json.dumps({
                 "expected_sha256": expected, "actual_sha256": actual,
-                "pinned_activity_observed": True, "replacement_ranges": refreshed_received,
+                "pinned_activity_observed": True, "unsafe_refresh_refused": True, "replacement_ranges": refreshed_received,
                 "scope": "Android implicit intents; not real Edge extension or physical device"
             },indent=2))
             print("PASS: Android capture deep link, PiP, persisted partial, refresh and nonzero-range hash integrity")
