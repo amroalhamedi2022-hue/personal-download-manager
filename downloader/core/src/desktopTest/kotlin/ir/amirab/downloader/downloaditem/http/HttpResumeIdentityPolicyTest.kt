@@ -13,6 +13,17 @@ class HttpResumeIdentityPolicyTest {
     private val rotated = "https://cdn.example.test/archive.bin?token=new&part=1"
 
     @Test
+    fun initialValidatorForPresizedDownloadCannotBeBackfilledOntoExistingBytes() {
+        assertTrue(canEstablishInitialHttpValidator(null, "\"fresh\"", 0, false))
+        assertFalse(canEstablishInitialHttpValidator(null, "\"fresh\"", 1, false))
+        assertFalse(canEstablishInitialHttpValidator(null, "\"fresh\"", 0, true))
+        assertFalse(canEstablishInitialHttpValidator(null, "W/\"fresh\"", 0, false))
+        assertFalse(canEstablishInitialHttpValidator(null, null, 0, false))
+        assertFalse(canEstablishInitialHttpValidator("\"old\"", "\"fresh\"", 0, false))
+        assertFalse(canEstablishInitialHttpValidator(null, "\"fresh\"", -1, false))
+    }
+
+    @Test
     fun unchangedUrlDoesNotRequireRemoteValidator() {
         assertTrue(canReuseHttpPartialAfterLinkChange(original, original, null, -1))
         assertTrue(canReuseHttpPartialAfterLinkChange(original + "#old", original + "#new", null, -1))
