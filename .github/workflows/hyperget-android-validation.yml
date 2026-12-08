@@ -15,7 +15,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: android-validation-${{ github.sha }}
+  group: android-validation-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   android-validation:
@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           ./gradlew --no-daemon \
-            :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' --tests '*HttpSingleAttemptRetryTest' --tests '*SimpleDownloadDestinationPublicationTest' \
+            :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSingleAttemptRetryTest' --tests '*SimpleDownloadDestinationPublicationTest' \
             :android:app:testDebugUnitTest :android:app:assembleDebug
       - name: Verify cache regression XML
         shell: bash
@@ -127,6 +127,11 @@ jobs:
           result = ET.parse(recovery[0]).getroot()
           assert int(result.attrib['tests']) >= 5 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
           print('HTTP recovery with a real loopback server:', result.attrib)
+          identity = list(Path('downloader/core/build/test-results/desktopTest').rglob('TEST-*HttpResumeIdentityPolicyTest*.xml'))
+          assert len(identity) == 1, identity
+          result = ET.parse(identity[0]).getroot()
+          assert int(result.attrib['tests']) >= 10 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
+          print('HTTP initial validator and resume identity:', result.attrib)
           PY
       - name: Verify internal APK only (never deliver debug)
         shell: bash
@@ -142,7 +147,9 @@ jobs:
           printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
           printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
           sha256sum "$apk"
-      - name: Capture real Android 13 screenshots and separately test transfers
+      - name: Android 13 functional validation and separately test transfers
+        env:
+          HYPERGET_NO_SCREENSHOTS: ${{ github.ref_name == 'feature/hyperget-edge-integration' && '1' || '0' }}
         shell: bash
         timeout-minutes: 40
         run: |
@@ -187,7 +194,7 @@ jobs:
             set +e
             timeout 8 adb logcat -b crash -d > "$evidence/crash-log-$backend.txt" 2>&1
             timeout 8 adb logcat -d -t 800 > "$evidence/logcat-$backend.txt" 2>&1
-            timeout 8 adb exec-out screencap -p > "$evidence/final-screen-$backend.png" 2>/dev/null
+            if [[ "$HYPERGET_NO_SCREENSHOTS" != 1 ]]; then timeout 8 adb exec-out screencap -p > "$evidence/final-screen-$backend.png" 2>/dev/null; fi
             timeout 8 adb shell dumpsys activity activities > "$evidence/activity-$backend.txt" 2>&1
             set -e
           }
@@ -233,7 +240,8 @@ jobs:
               kill -0 "$ep" 2>/dev/null || return 1
               if timeout 5 adb shell pidof "$pkg"; then
                 sleep 5
-                if timeout 8 adb shell pidof "$pkg" && timeout 10 adb exec-out screencap -p > "$evidence/launch-screen-$backend.png"; then
+                if timeout 8 adb shell pidof "$pkg"; then
+                  if [[ "$HYPERGET_NO_SCREENSHOTS" != 1 ]]; then timeout 10 adb exec-out screencap -p > "$evidence/launch-screen-$backend.png" || return 1; fi
                   return 0
                 fi
               fi
@@ -310,7 +318,7 @@ jobs:
                     if timeout 15 adb shell uiautomator dump /sdcard/hyperget-browser-ui.xml &&
                         timeout 8 adb shell cat /sdcard/hyperget-browser-ui.xml > "$evidence/browser-resized-ui.xml" &&
                         grep -Eq '(text|content-desc)="HyperGet browser page restored"' "$evidence/browser-resized-ui.xml"; then
-                      timeout 10 adb exec-out screencap -p > "$evidence/browser-resized.png"
+                      if [[ "$HYPERGET_NO_SCREENSHOTS" != 1 ]]; then timeout 10 adb exec-out screencap -p > "$evidence/browser-resized.png"; fi
                       browser_result=0
                       break
                     fi
@@ -359,6 +367,7 @@ jobs:
         with:
           name: hyperget-android-test-evidence-${{ github.sha }}
           path: |
+            downloader/core/build/test-results/desktopTest/
             android/app/build/test-results/testDebugUnitTest/
             android/app/build/reports/tests/testDebugUnitTest/
             ${{ runner.temp }}/hyperget-layout-evidence/
