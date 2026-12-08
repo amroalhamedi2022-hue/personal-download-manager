@@ -241,7 +241,7 @@ def real_transfer(external=False):
             while time.monotonic() < deadline:
                 activities = adb("shell","dumpsys","activity","activities").decode()
                 # Require the app's floating activity in a pinned task, not merely any PiP.
-                for task in re.split(r"(?=^\\s*\\* Task\\{)",activities,flags=re.M):
+                for task in re.split(r"(?=^\s*\* Task\{)",activities,flags=re.M):
                     if "FloatingDownloadActivity" in task and re.search(r"(?:mode|windowingMode)=pinned",task,re.I):
                         break
                 else:
