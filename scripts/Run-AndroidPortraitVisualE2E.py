@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import http.server
 import io
+import os
 import json
 import threading
 import pathlib
@@ -83,6 +84,8 @@ def open_theme_picker():
     raise RuntimeError("The first-run theme picker did not open from its actionable row")
 
 def capture(name):
+    if os.getenv("HYPERGET_NO_SCREENSHOTS") == "1":
+        return
     data = adb("exec-out", "screencap", "-p")
     assert data.startswith(b"\x89PNG\r\n\x1a\n"), "Not a PNG screenshot"
     (args.output / (name+".png")).write_bytes(data)
@@ -92,6 +95,11 @@ def layout(width, height, density):
     adb("shell", "wm", "size", f"{width}x{height}")
     time.sleep(3)
     adb("shell", "pidof", args.package)
+    if os.getenv("HYPERGET_NO_SCREENSHOTS") == "1":
+        size = adb("shell", "wm", "size").decode()
+        reported = re.findall(r"(\d+)x(\d+)", size)
+        assert reported and tuple(map(int, reported[-1])) == (width,height), size
+        return
     data = adb("exec-out", "screencap", "-p")
     w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
     if (w,h)!=(width,height):
