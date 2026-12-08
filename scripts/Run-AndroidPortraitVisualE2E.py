@@ -13,6 +13,7 @@ import re
 import random
 import struct
 import urllib.request
+import urllib.parse
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -21,7 +22,7 @@ import zipfile
 p = argparse.ArgumentParser()
 p.add_argument("--package", required=True)
 p.add_argument("--output", type=pathlib.Path, required=True)
-p.add_argument("--phase", choices=["layout", "transfer", "matrix", "capture", "themes", "all"], default="all")
+p.add_argument("--phase", choices=["layout", "transfer", "matrix", "capture", "themes", "external", "all"], default="all")
 args = p.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 
@@ -97,10 +98,10 @@ def layout(width, height, density):
         raise RuntimeError(f"Unexpected capture size: {w}x{h}; expected {width}x{height}")
 
 
-def real_transfer():
+def real_transfer(external=False):
     # Deterministic, bounded loopback-only fixture. Range support and throttling
     # keep the original downloader active long enough to capture both screens.
-    name = "10MB.zip"
+    name = "edge-external-10MB.zip" if external else "10MB.zip"
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as zip_file:
         # Fix metadata as well as bytes so expected and observed hashes are repeatable.
@@ -109,6 +110,7 @@ def real_transfer():
     payload = archive.getvalue()
     expected = hashlib.sha256(payload).hexdigest()
     received = []
+    refreshed_received = []
     throttle = threading.Lock()
     # Accessibility dumps require a quiet window. Throttle a real transfer at
     # deterministic byte checkpoints so progress events do not keep it perpetually busy.
@@ -151,7 +153,7 @@ def real_transfer():
         def do_GET(self):
             self.serve(True)
         def serve(self, body):
-            if self.path != "/" + name:
+            if urllib.parse.urlsplit(self.path).path != "/" + name:
                 self.send_error(404)
                 return
             start, end = 0, len(payload)-1
@@ -187,6 +189,8 @@ def real_transfer():
                 return
             if body:
                 received.append([start,end])
+                if urllib.parse.urlsplit(self.path).query == "refresh=1":
+                    refreshed_received.append([start,end])
                 try:
                     for i in range(start,end+1,16384):
                         write_chunk(self.wfile, payload[i:min(end+1, i+16384)])
@@ -204,7 +208,15 @@ def real_transfer():
         adb("shell", "am", "start", "-W", "-n", args.package + "/com.abdownloadmanager.android.ui.MainActivity")
         if nodes(tree(), "Close"):
             tap(wait_for("Close"))
-        adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d","http://10.0.2.2:8788/"+name)
+        url = "http://10.0.2.2:8788/" + name
+        if external:
+            handoff = "hyperget://capture?url=" + urllib.parse.quote(url, safe="")
+            launch = adb("shell","am","start","-W","-a","android.intent.action.VIEW",
+                         "-c","android.intent.category.BROWSABLE","-p",args.package,"-d",handoff).decode()
+            assert "Error" not in launch, launch
+            capture("external-capture-entry")
+        else:
+            adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.pages.add.AddDownloadActivity","-a","android.intent.action.VIEW","-d",url)
         tap(wait_for("Download"))
         if not first_capture.wait(55):
             raise RuntimeError("The real HTTP transfer did not reach the active screenshot checkpoint")
@@ -220,6 +232,72 @@ def real_transfer():
         capture("06a-paused-download-dialog")
         time.sleep(2)
         capture("06a-paused-download-dialog-static")
+        if external:
+            staged = adb("shell","find","/sdcard/Download","-name",f"{name}.dl-*.abdm.part","-type","f").decode().splitlines()
+            assert len(staged) == 1, staged
+            assert int(adb("shell","stat","-c","%s",staged[0])) == len(payload)
+            tap(wait_for("Float download",30))
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                activities = adb("shell","dumpsys","activity","activities").decode()
+                # Require the app's floating activity in a pinned task, not merely any PiP.
+                for task in re.split(r"(?=^\\s*\\* Task\\{)",activities,flags=re.M):
+                    if "FloatingDownloadActivity" in task and re.search(r"(?:mode|windowingMode)=pinned",task,re.I):
+                        break
+                else:
+                    time.sleep(1)
+                    continue
+                break
+            else:
+                raise RuntimeError("HyperGet floating activity was not observed in system PiP")
+            (args.output/"external-pip-activities.txt").write_text(activities)
+            capture("external-paused-pip")
+            # Process recreation must not delete the partial. This is not a PiP close-button test.
+            release_first.set()
+            adb("shell","am","force-stop",args.package)
+            adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
+            wait_for(name,60)
+            wait_for("Paused",30)
+            new_url = url + "?refresh=1"
+            handoff = "hyperget://refresh?url=" + urllib.parse.quote(new_url,safe="")
+            launch = adb("shell","am","start","-W","-a","android.intent.action.VIEW",
+                         "-c","android.intent.category.BROWSABLE","-p",args.package,"-d",handoff).decode()
+            assert "Error" not in launch, launch
+            wait_for("Refresh download link",45)
+            capture("external-refresh-select")
+            tap(wait_for(name,30))
+            wait_for_node("imported replacement URL", lambda root: next(iter(nodes(root,new_url)),None),45)
+            capture("external-refresh-editor")
+            tap(wait_for("Change",60))
+            try:
+                tap(wait_for("Change anyway",5))
+            except RuntimeError:
+                pass
+            wait_for(name,45)
+            wait_for("Paused",45)
+            assert adb("shell","stat","-c","%s",staged[0]).strip() == str(len(payload)).encode()
+            tap(wait_for("Resume",30))
+            deadline = time.monotonic()+240
+            actual = None
+            while time.monotonic()<deadline:
+                for final in adb("shell","find","/sdcard/Download","-name",name,"-type","f").decode().splitlines():
+                    if final.startswith("/sdcard/Download/") and adb("shell","sha256sum",final).decode().split()[0] == expected:
+                        actual = expected
+                        break
+                if actual:
+                    break
+                time.sleep(2)
+            assert actual == expected, "Refreshed download did not publish matching bytes"
+            assert any(start > 0 for start,end in refreshed_received), "No nonzero range from replacement URL"
+            assert not adb("shell","find","/sdcard/Download","-name",f"{name}.dl-*.abdm.part","-type","f").strip()
+            capture("external-refresh-completed")
+            (args.output/"external-capture-report.json").write_text(json.dumps({
+                "expected_sha256": expected, "actual_sha256": actual,
+                "pinned_activity_observed": True, "replacement_ranges": refreshed_received,
+                "scope": "Android implicit intents; not real Edge extension or physical device"
+            },indent=2))
+            print("PASS: Android capture deep link, PiP, persisted partial, refresh and nonzero-range hash integrity")
+            return
         requests_at_pause = len(received)
         second_capture, release_second = arm_capture(512 * 1024)
         release_first.set()
@@ -781,6 +859,8 @@ try:
         range_matrix()
     if args.phase in ("capture", "all"):
         capture_and_bulk_links()
+    if args.phase == "external":
+        real_transfer(external=True)
     if args.phase in ("themes", "all"):
         verify_new_themes()
 except Exception:
