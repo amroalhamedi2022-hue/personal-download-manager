@@ -92,3 +92,10 @@ fun isHttpPartResponseAligned(requestStart: Long, statusCode: Int,
     if (range.first != requestStart || range.last < range.first || range.last == Long.MAX_VALUE) return false
     return responseLength == null || responseLength == range.last - range.first + 1
 }
+
+/** A pre-known length is not an established identity. Only a zero-byte original
+ * transfer may establish its first strong validator from the actual response. */
+internal fun canEstablishInitialHttpValidator(
+    savedETag: String?, responseETag: String?, retainedBytes: Long, rotated: Boolean,
+): Boolean = savedETag == null && retainedBytes == 0L && !rotated &&
+    isStrongHttpETag(responseETag)
