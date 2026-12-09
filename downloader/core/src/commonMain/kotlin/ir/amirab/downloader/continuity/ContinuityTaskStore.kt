@@ -108,18 +108,38 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         require(state.passport.manifest.downloadId == id)
         return state
     }
+    data class Inventory(val tasks: List<ContinuityTaskState>, val unreadableTasks: Int)
+
+    /** A damaged task never hides its healthy neighbours. Keep invalid files
+     * untouched and count them explicitly; direct load still fails closed. */
     @Synchronized
-    fun list(): List<ContinuityTaskState> = root.listFiles().orEmpty()
-        .filter { it.isDirectory && it.name.matches(Regex("[a-f0-9]{64}")) }
-        .mapNotNull { dir ->
+    fun inventory(): Inventory {
+        if (!root.exists()) return Inventory(emptyList(), 0)
+        val dirs = root.listFiles() ?: throw IOException("Unable to list Continuity storage")
+        val tasks = mutableListOf<ContinuityTaskState>()
+        var unreadable = 0
+        for (dir in dirs.filter { it.isDirectory && it.name.matches(Regex("[a-f0-9]{64}")) }) {
             val f = dir.resolve("state.json")
-            if (!f.isFile) null else {
-                require(f.length() in 1..24L * 1024 * 1024)
+            if (!f.exists()) continue
+            try {
+                require(f.isFile && f.length() in 1..24L * 1024 * 1024)
                 val state = validate(json.decodeFromString(ContinuityTaskState.serializer(), f.readText()))
                 require(folder(state.passport.manifest.downloadId).name == dir.name)
-                state
-            }
+                tasks += state
+            } catch (_: Exception) { unreadable++ }
         }
+        return Inventory(tasks.sortedBy { it.passport.manifest.fileName.lowercase() }, unreadable)
+    }
+
+    @Synchronized
+    fun list(): List<ContinuityTaskState> = inventory().tasks
+
+    /** Metadata-only queue summary. No network, part hashing or file copying. */
+    @Synchronized
+    fun queueSummary(): ContinuityQueueSummary {
+        val inventory = inventory()
+        return ContinuityQueueSummary.from(inventory.tasks, deviceId, inventory.unreadableTasks)
+    }
     private fun sameIdentity(a: ContinuityPassport, b: ContinuityPassport): Boolean =
         a.resourceFingerprint == b.resourceFingerprint && a.strongETag == b.strongETag &&
             a.manifest.downloadId == b.manifest.downloadId && a.manifest.fileSize == b.manifest.fileSize &&

@@ -75,4 +75,18 @@ jobs:
       - name: Compile Android Kotlin without packaging APK
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :android:app:compileDebugKotlin
+          set -o pipefail
+          log="$RUNNER_TEMP/continuity-android-compile.log"
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon :android:app:compileDebugKotlin 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            # Retry only documented dependency-service throttling. Compiler
+            # errors and other build failures retain their failure status.
+            if ! grep -Eq 'Received status code 429|HTTP (error )?429|Too Many Requests' "$log" ||
+               grep -Eq '^e: file:|Compilation error' "$log" || [[ "$attempt" == 3 ]]; then
+              exit 1
+            fi
+            sleep "$((attempt * 20))"
+          done
+          exit 1

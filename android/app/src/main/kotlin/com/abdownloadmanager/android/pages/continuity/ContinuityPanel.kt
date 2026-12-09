@@ -43,8 +43,14 @@ import java.io.InputStream
 import java.util.UUID
 
 /** Single in-process instance; files are app-private and no work runs when idle. */
-private object AndroidContinuity {
+internal object AndroidContinuity {
     private var store: ContinuityTaskStore? = null
+    @Synchronized fun existingStore(context: Context): ContinuityTaskStore? {
+        if (store != null) return store
+        val id = context.getSharedPreferences("continuity",Context.MODE_PRIVATE).getString("deviceId",null)
+            ?: return null
+        return ContinuityTaskStore(File(context.filesDir,"continuity"),id).also { store = it }
+    }
     @Synchronized fun store(context: Context): ContinuityTaskStore {
         store?.let { return it }
         val prefs = context.getSharedPreferences("continuity", Context.MODE_PRIVATE)
@@ -69,12 +75,18 @@ private fun InputStream.readPassport(): ByteArray {
 }
 
 @Composable
-internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: Boolean = false, onDismiss: () -> Unit) {
+internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: Boolean = false,
+                             initialTaskId: String? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<ContinuityTaskStore?>(null) }
     var tasks by remember { mutableStateOf<List<ContinuityTaskState>>(emptyList()) }
-    var selected by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf(initialTaskId) }
+    var unreadableTasks by remember { mutableStateOf(0) }
+    var preferences by remember { mutableStateOf(ContinuityPreferences.load(context)) }
+    var showPreferences by remember { mutableStateOf(false) }
+    var taskFilter by remember { mutableStateOf("All") }
+    var taskSearch by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -106,7 +118,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var confirmRelease by remember { mutableStateOf(false) }
     var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
-    var advertiseOffer by remember { mutableStateOf(true) }
+    var advertiseOffer by remember { mutableStateOf(preferences.discoverable) }
     var peerVault by remember { mutableStateOf<ContinuityPeerVault?>(null) }
     var trustedIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var trustedPeer by remember { mutableStateOf<String?>(null) }
@@ -138,8 +150,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
 
     suspend fun refresh() {
         val s = store ?: return
-        tasks = withContext(Dispatchers.IO) { s.list() }
-        if (selected == null) selected = (if (assemblyOnly) tasks.firstOrNull { it.passport.validate().allBytesClaimed }
+        val inventory = withContext(Dispatchers.IO) { s.inventory() }
+        tasks = inventory.tasks
+        unreadableTasks = inventory.unreadableTasks
+        if (selected == null || tasks.none { it.passport.manifest.downloadId == selected }) selected = (if (assemblyOnly) tasks.firstOrNull { it.passport.validate().allBytesClaimed }
             ?: tasks.firstOrNull() else tasks.firstOrNull())?.passport?.manifest?.downloadId
     }
     fun runOperation(allowLive: Boolean = false, block: suspend () -> Unit) {
@@ -161,6 +175,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
             .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build())
         while (!stop) {
+            val block = withContext(Dispatchers.IO) { preferences.downloadBlockReason(context) }
+            if (block != null) {
+                withContext(Dispatchers.IO) { s.setLocalPaused(id,true) }
+                refresh()
+                notice = block
+                return
+            }
             val next = withContext(Dispatchers.IO) { s.fetchNext(id, link, fetcher) }
             refresh()
             val coverage = next.passport.validate()
@@ -277,6 +298,42 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             Text(if (assemblyOnly) "Find parts · verify · assemble" else "Continue anywhere")
             Text(if (assemblyOnly) "Gather the parts saved on your devices. No internet is required when all parts exist."
                 else "Only metadata travels at handoff. Keep all original parts until verified assembly.")
+            if (unreadableTasks > 0) Text("$unreadableTasks task record(s) cannot be read. Their files were retained; healthy tasks remain available.")
+            ContinuityAction(if (showPreferences) "Hide Continuity settings" else "Continuity settings",
+                !busy && !remoteListening && !liveRunning) { showPreferences = !showPreferences }
+            if (showPreferences) {
+                Text("Local preferences · ordinary downloads are unaffected")
+                ContinuityAction("Discoverable offers · " + if (preferences.discoverable) "On" else "Off", !busy) {
+                    runOperation {
+                        val updated = preferences.copy(discoverable = !preferences.discoverable)
+                        withContext(Dispatchers.IO) { updated.save(context) }
+                        preferences = updated; advertiseOffer = updated.discoverable
+                    }
+                }
+                ContinuityAction("Unmetered HTTP downloads only · " + if (preferences.unmeteredDownloadOnly) "On" else "Off", !busy) {
+                    runOperation {
+                        val updated = preferences.copy(unmeteredDownloadOnly = !preferences.unmeteredDownloadOnly)
+                        withContext(Dispatchers.IO) { updated.save(context) }
+                        preferences = updated
+                    }
+                }
+                ContinuityAction("Low-battery protection (15%) · " + if (preferences.batteryProtection) "On" else "Off", !busy) {
+                    runOperation {
+                        val updated = preferences.copy(batteryProtection = !preferences.batteryProtection)
+                        withContext(Dispatchers.IO) { updated.save(context) }
+                        preferences = updated
+                    }
+                }
+                ContinuityAction("Live sync interval · ${preferences.syncIntervalMillis / 1000}s", !busy) {
+                    runOperation {
+                        val updated = preferences.copy(syncIntervalMillis =
+                            if (preferences.syncIntervalMillis == 3000L) 1000L else 3000L)
+                        withContext(Dispatchers.IO) { updated.save(context) }
+                        preferences = updated
+                    }
+                }
+                Text("Automatic assembly and deletion remain off. All source parts are kept until you explicitly release them.")
+            }
             ContinuityAction("Import .hget", !busy && !remoteListening && !liveRunning && store != null) { open.launch(arrayOf("*/*")) }
             if (protectedImport != null) {
                 Text("Unlock protected passport")
@@ -455,13 +512,41 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (tasks.isNotEmpty()) Text(if (assemblyOnly) "Files to assemble" else "Continuity tasks")
             if (tasks.isEmpty() && store != null) Text(if (assemblyOnly)
                 "No distributed files yet. Import a passport or part archive." else "No Continuity tasks yet.")
-            val visibleTasks = if (assemblyOnly) tasks.sortedByDescending { it.passport.validate().allBytesClaimed } else tasks
+            val queue = remember(tasks, store?.deviceId, unreadableTasks) {
+                ContinuityQueueSummary.from(tasks, store?.deviceId.orEmpty(), unreadableTasks)
+            }
+            if (tasks.isNotEmpty()) {
+                Text("${queue.unfinished} unfinished · ${queue.pendingAssembly} awaiting assembly")
+                ContinuityInput(taskSearch, { taskSearch = it }, !busy && !remoteListening && !liveRunning)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (filter in listOf("All","Pending","Assembly","Saved")) {
+                        Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                            .background(if (taskFilter == filter) myColors.surface else myColors.background)
+                            .clickable(enabled = !busy && !remoteListening && !liveRunning) { taskFilter = filter }
+                            .padding(8.dp)) { Text(filter) }
+                    }
+                }
+            }
+            val matching = queue.entries.filter { entry ->
+                entry.name.contains(taskSearch, ignoreCase = true) && when (taskFilter) {
+                    "Pending" -> entry.status != ContinuityQueueStatus.SAVED_PREVIOUSLY
+                    "Assembly" -> entry.status == ContinuityQueueStatus.AWAITING_ASSEMBLY
+                    "Saved" -> entry.status == ContinuityQueueStatus.SAVED_PREVIOUSLY
+                    else -> true
+                }
+            }
+            val taskMap = remember(tasks) { tasks.associateBy { it.passport.manifest.downloadId } }
+            val visibleTasks = (if (assemblyOnly) matching.sortedByDescending {
+                it.status == ContinuityQueueStatus.AWAITING_ASSEMBLY
+            } else matching).mapNotNull { taskMap[it.id] }
             for (task in visibleTasks) {
                 val m = task.passport.manifest
                 val state = when {
                     task.lastAssembly != null -> " · saved previously"
                     task.passport.validate().allBytesClaimed -> " · awaiting assembly"
-                    else -> " · downloading parts"
+                    task.freezes.any { it.deviceId == store?.deviceId } -> " · waiting for peer"
+                    task.localPaused -> " · paused"
+                    else -> " · ready / incomplete"
                 }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy && !remoteListening && !liveRunning) {
                     selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""; liveInput = ""; liveNotice = ""
@@ -710,6 +795,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             localVerified = withContext(Dispatchers.IO) {
                                 val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
                                     .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build())
+                                check(preferences.downloadBlockReason(context) == null) { "Download protection active" }
                                 s.repairFirstLocalPart(m.downloadId, link, fetcher)
                                 s.verifiedLocalBytes(m.downloadId)
                             }
@@ -818,6 +904,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             try {
                                 val rounds = withContext(Dispatchers.IO) {
                                     client.synchronize(s, id, endpoint, requireNotNull(peerVault).load(peer),
+                                        intervalMillis = preferences.syncIntervalMillis,
                                         onChanged = {
                                             if (refreshQueued.compareAndSet(false, true)) scope.launch {
                                                 try { refresh(); liveNotice = "New peer progress received" }
