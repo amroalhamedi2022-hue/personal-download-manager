@@ -414,12 +414,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 }
+                }
                 Text("Local devices · invitation required")
                 ContinuityAction("Search for devices", !busy) {
                     runOperation {
                         discovered = ContinuityDiscovery.search(context.applicationContext)
                         searched = true
-                        notice = if (discovered.isEmpty()) "No active offers found. Ask the other device to offer parts; direct invitation still works."
+                        notice = if (discovered.isEmpty()) "No active offers found. Ask the other device to open an invitation; direct connection still works."
                             else "Nearby offers found. Ask the sender for its private invitation."
                     }
                 }
@@ -430,7 +431,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 ContinuityAction(if (advertiseOffer) "Discoverable during offer · On" else "Discoverable during offer · Off", !busy) {
                     advertiseOffer = !advertiseOffer
                 }
-                Text("Direct LAN transfer · invitation only")
+                Text(if (assemblyOnly) "Direct LAN transfer · invitation only" else "Sync progress · metadata only")
                 ContinuityAction("Find local addresses", !busy) {
                     runOperation {
                         address = withContext(Dispatchers.IO) {
@@ -445,7 +446,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 Text("Sender local IPv4 address")
                 ContinuityInput(address, { address = it }, !busy)
-                ContinuityAction("Offer my verified parts", !busy && address.isNotBlank()) {
+                ContinuityAction(if (assemblyOnly) "Offer my verified parts" else "Create progress sync invitation", !busy && address.isNotBlank()) {
                     runOperation {
                         val s = requireNotNull(store)
                         val active = withContext(Dispatchers.IO) { ContinuityLan.offer(address) }
@@ -455,8 +456,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             ContinuityDiscovery.advertise(context.applicationContext, active.port, s.deviceId)
                         }.getOrNull() else null
                         try {
-                            withContext(Dispatchers.IO) { active.serve(s, m.downloadId) }
-                            notice = "Local transfer sent. Keep original parts until the other device verifies."
+                            withContext(Dispatchers.IO) {
+                                if (assemblyOnly) active.serve(s, m.downloadId)
+                                else active.serveProgress(s, m.downloadId)
+                            }
+                            refresh()
+                            notice = if (assemblyOnly) "Local transfer sent. Keep original parts until the other device verifies."
+                                else "Progress synchronized. File parts stayed on their original devices."
                         } finally { registration?.close(); active.close(); offer = null; invitation = "" }
                     }
                 }
@@ -471,25 +477,30 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 Text("Receiver: paste invitation")
                 ContinuityInput(incomingCode, { incomingCode = it }, !busy)
-                ContinuityAction("Receive parts over LAN", !busy && incomingCode.isNotBlank()) {
+                ContinuityAction(if (assemblyOnly) "Receive parts over LAN" else "Sync progress with device", !busy && incomingCode.isNotBlank()) {
                     val code = incomingCode
                     incomingCode = ""
                     runOperation {
                         val s = requireNotNull(store)
                         val imported = withContext(Dispatchers.IO) {
-                            val verified = s.verifiedLocalReceipts(m.downloadId).map { it.range }.toSet()
-                            val wanted = if (coverage.allBytesClaimed)
-                                coverage.covered.filterNot { it in verified }.toSet() else null
-                            require(wanted == null || wanted.isNotEmpty()) { "All parts are local" }
-                            ContinuityLan.receive(s, m.downloadId, code, wanted)
+                            if (!assemblyOnly) ContinuityLan.synchronizeProgress(s, m.downloadId, code)
+                            else {
+                                val verified = s.verifiedLocalReceipts(m.downloadId).map { it.range }.toSet()
+                                val wanted = if (coverage.allBytesClaimed)
+                                    coverage.covered.filterNot { it in verified }.toSet() else null
+                                require(wanted == null || wanted.isNotEmpty()) { "All parts are local" }
+                                ContinuityLan.receive(s, m.downloadId, code, wanted)
+                            }
                         }
                         refresh()
-                        localVerified = withContext(Dispatchers.IO) {
-                            s.verifiedLocalBytes(imported.passport.manifest.downloadId)
+                        if (assemblyOnly) {
+                            localVerified = withContext(Dispatchers.IO) {
+                                s.verifiedLocalBytes(imported.passport.manifest.downloadId)
+                            }
                         }
-                        notice = "Local transfer received and verified."
+                        notice = if (assemblyOnly) "Local transfer received and verified."
+                            else "Both devices exchanged progress without sending file parts."
                     }
-                }
                 }
             }
             if (!assemblyOnly && busy && offer == null) ContinuityAction("Stop after current download chunk", true) { stop = true }
