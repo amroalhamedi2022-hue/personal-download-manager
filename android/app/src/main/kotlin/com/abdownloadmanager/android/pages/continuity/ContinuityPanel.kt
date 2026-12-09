@@ -87,6 +87,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var incomingCode by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var localVerified by remember { mutableStateOf<Long?>(null) }
+    var confirmRelease by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose { offer?.close() }
     }
@@ -218,7 +219,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> " · downloading parts"
                 }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy) {
-                    selected = m.downloadId; url = ""; localVerified = null
+                    selected = m.downloadId; url = ""; localVerified = null; confirmRelease = false
                 }
             }
             if (current != null) {
@@ -269,6 +270,23 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     runOperation {
                         localVerified = withContext(Dispatchers.IO) {
                             requireNotNull(store).verifiedLocalBytes(m.downloadId)
+                        }
+                    }
+                }
+                val originalId = m.downloadId.takeIf { it.startsWith("${store?.deviceId}:") }
+                    ?.substringAfterLast(':')?.toLongOrNull()
+                if (current.originalSource != null && originalId != null && current.lastAssembly != null) {
+                    ContinuityAction("Release original download protection", !busy) { confirmRelease = true }
+                    if (confirmRelease) {
+                        Text("Only release if all other devices no longer need these parts. Reset or delete may destroy them.")
+                        ContinuityAction("Keep protected", !busy) { confirmRelease = false }
+                        ContinuityAction("Release protection", !busy) {
+                            confirmRelease = false
+                            runOperation {
+                                GlobalContext.get().get<DownloadManager>()
+                                    .releaseContinuityProtection(originalId, m.downloadId)
+                                notice = "Protection released. Original bytes have not been deleted."
+                            }
                         }
                     }
                 }

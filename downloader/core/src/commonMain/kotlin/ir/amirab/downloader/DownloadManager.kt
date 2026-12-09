@@ -32,6 +32,16 @@ import ir.amirab.downloader.utils.hostlimits.HostLimitRegistry
 import ir.amirab.downloader.utils.hostlimits.HostLimits
 import java.io.File
 
+internal fun isContinuityProtected(item: IDownloadItem?): Boolean =
+    (item as? ir.amirab.downloader.downloaditem.http.HttpDownloadItem)?.continuityProtectionId != null
+
+class ContinuityProtectedDownloadException : IllegalStateException(
+    "This download contains retained Continuity parts. Manage it from Continuity or Assembly.")
+
+internal fun requireContinuityUnprotected(item: IDownloadItem?) {
+    if (isContinuityProtected(item)) throw ContinuityProtectedDownloadException()
+}
+
 internal fun <T> countActiveJobs(items: List<T>, statusOf: (T) -> DownloadJobStatus): Int =
     items.count { statusOf(it) is DownloadJobStatus.IsActive }
 
@@ -100,7 +110,7 @@ class DownloadManager(
             .forEach {
                 createJob(it).also { job ->
                     job.boot()
-                    job.restoreInterruptedRetry()
+                    if (!isContinuityProtected(job.downloadItem)) job.restoreInterruptedRetry()
                 }
             }
     }
@@ -210,6 +220,8 @@ class DownloadManager(
         context: DownloadItemContext = EmptyContext,
     ) = withJobLifecycleLock(id) {
         val itemToDelete = dlListDb.getById(id) ?: return@withJobLifecycleLock
+        requireContinuityUnprotected(getDownloadJob(id)?.downloadItem ?: itemToDelete)
+        requireContinuityUnprotected(itemToDelete)
         // Decide from the persisted state before booting/pausing a job. A normal
         // pause changes the mutable item status to Paused; using that mutated
         // status would delete a completed output even when the user chose to
@@ -264,7 +276,8 @@ class DownloadManager(
      * Export metadata from the real HTTP job after stopping its writers.
      * The lifecycle lock prevents manager resume/reset/delete during hashing.
      * If checkpoint persistence failed, refuse to export the newer offsets.
-     * This is a snapshot, not yet an exclusive ownership handoff.
+     * Registering a retained source locks the ordinary job before the passport is returned.
+     * Export without a registration callback remains a read-only snapshot.
      */
     suspend fun exportContinuityPassport(
         id: Long,
@@ -277,6 +290,8 @@ class DownloadManager(
         val job = getDownloadJob(id) as? ir.amirab.downloader.downloaditem.http.HttpDownloadJob
             ?: error("An existing HTTP job is required")
         require(job.downloadItem.status != DownloadStatus.Completed)
+        require(job.downloadItem.continuityProtectionId == null ||
+            job.downloadItem.continuityProtectionId == continuityId)
         job.pause()
         val saved = partListDb.getParts(id) as? ir.amirab.downloader.part.RangedParts
             ?: error("No durable range checkpoint")
@@ -292,9 +307,29 @@ class DownloadManager(
             val output = calculateOutputFile(item)
             val source = if (item.usesStagedFile == true)
                 ir.amirab.downloader.destination.IncompleteFileUtil.addIncompleteIndicator(output, id) else output
-            onCaptured?.invoke(passport, source)
+            if (onCaptured != null) {
+                // Lock first: failure/crash between storage registration and export
+                // may require explicit recovery, but must never allow deleting the source.
+                job.downloadItem.continuityProtectionId = continuityId
+                dlListDb.update(job.downloadItem.copy())
+                onCaptured.invoke(passport, source)
+            }
             encoded
         }
+    }
+
+    /** Explicit release only. Does not erase parts or modify Continuity receipts.
+     * The caller must warn that other devices may depend on the retained bytes.
+     */
+    suspend fun releaseContinuityProtection(id: Long, continuityId: String) = withJobLifecycleLock(id) {
+        val persisted = dlListDb.getById(id) as? ir.amirab.downloader.downloaditem.http.HttpDownloadItem
+            ?: return@withJobLifecycleLock
+        val live = getDownloadJob(id)?.downloadItem as? ir.amirab.downloader.downloaditem.http.HttpDownloadItem
+        require(persisted.continuityProtectionId == null || persisted.continuityProtectionId == continuityId)
+        require(live?.continuityProtectionId == null || live.continuityProtectionId == continuityId)
+        dlListDb.update(persisted.copy(continuityProtectionId = null))
+        live?.continuityProtectionId = null
+        onDownloadItemChange(live ?: persisted.copy(continuityProtectionId = null))
     }
 
     suspend fun resume(id: Long, context: DownloadItemContext = EmptyContext) {
@@ -303,6 +338,7 @@ class DownloadManager(
             withJobLifecycleLock(id) {
                 val job = getDownloadJob(id) ?: dlListDb.getById(id)?.let { createJob(it) }
                 job?.let {
+                    if (isContinuityProtected(it.downloadItem) || isContinuityProtected(dlListDb.getById(id))) return@withJobLifecycleLock
                     contextContainer.updateContext(id) { contextForLifecycleResume(it, context) }
                     // A persisted retry should use its original countdown, not start a new job.
                     if (it.downloadItem.retryAt != null) it.restoreInterruptedRetry()
@@ -318,6 +354,8 @@ class DownloadManager(
         withJobLifecycleLock(id) {
             val job = getDownloadJob(id) ?: dlListDb.getById(id)?.let { createJob(it) }
             job?.let {
+                requireContinuityUnprotected(it.downloadItem)
+                requireContinuityUnprotected(dlListDb.getById(id))
                 contextContainer.updateContext(id) { it + context }
                 it.reset()
             }
@@ -413,7 +451,7 @@ class DownloadManager(
         val job = downloadJobs.find { id == it.id }
         val status = job?.status?.value
 //        println("job status $status")
-        return status is DownloadJobStatus.CanBeResumed
+        return !isContinuityProtected(job?.downloadItem) && status is DownloadJobStatus.CanBeResumed
     }
 
     private val startAdmissionLock = Mutex()
@@ -521,6 +559,8 @@ class DownloadManager(
             wasCreated = true
             createJob(it)
         } ?: return@withJobLifecycleLock
+        requireContinuityUnprotected(job.downloadItem)
+        requireContinuityUnprotected(dlListDb.getById(id))
         val updated = job.changeConfig(updater, downloadJobExtraConfig)
         if (wasCreated && updated.status == DownloadStatus.Completed) deleteJob(job.id)
         onDownloadItemChange(updated)

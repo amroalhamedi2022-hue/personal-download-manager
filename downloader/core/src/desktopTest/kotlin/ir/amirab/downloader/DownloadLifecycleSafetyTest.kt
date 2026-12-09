@@ -234,6 +234,39 @@ class DownloadLifecycleSafetyTest {
         }
     }
 
+    @Test
+    fun protectedContinuityTaskBlocksDestructiveCommandsAndSurvivesReload() = runBlocking {
+        val item = testItem(91).copy(status = DownloadStatus.Paused, continuityProtectionId = "tablet:91")
+        val restored = kotlinx.serialization.json.Json.decodeFromString(HttpDownloadItem.serializer(),
+            kotlinx.serialization.json.Json.encodeToString(HttpDownloadItem.serializer(), item))
+        val db = TestDownloadListDb(listOf(restored))
+        val audit = LifecycleAudit()
+        val manager = createManager(listOf(restored), audit, listDb = db)
+        try {
+            manager.boot()
+            assertFalse(manager.canActivateJob(restored.id))
+            manager.resume(restored.id)
+            assertEquals(0, audit.activeResumeClaims.get())
+            assertFailsWith<ContinuityProtectedDownloadException> { manager.reset(restored.id) }
+            assertFailsWith<ContinuityProtectedDownloadException> {
+                manager.deleteDownload(restored.id, alsoRemoveFile = { true })
+            }
+            assertFailsWith<ContinuityProtectedDownloadException> {
+                manager.updateDownloadItem(restored.id, null) { it.name = "other.bin" }
+            }
+            assertFailsWith<IllegalArgumentException> {
+                manager.releaseContinuityProtection(restored.id, "wrong")
+            }
+            manager.releaseContinuityProtection(restored.id, "tablet:91")
+            assertNull((db.getById(restored.id) as HttpDownloadItem).continuityProtectionId)
+            manager.resume(restored.id)
+            assertEquals(1, audit.activeResumeClaims.get())
+        } finally {
+            manager.downloadJobs.forEach(DownloadJob::close)
+            manager.downloadDataFolder.deleteRecursively()
+        }
+    }
+
     private fun createManager(
         items: List<HttpDownloadItem>,
         audit: LifecycleAudit,

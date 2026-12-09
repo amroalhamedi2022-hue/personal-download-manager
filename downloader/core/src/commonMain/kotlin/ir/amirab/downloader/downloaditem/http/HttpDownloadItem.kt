@@ -41,6 +41,8 @@ data class HttpDownloadItem(
     var requireStrongETagOnResume: Boolean = false,
     // Existing records infer this once from the actual partial and then persist the choice.
     var usesStagedFile: Boolean? = null,
+    // A continuity handoff retains this original partial; ordinary jobs default unlocked.
+    var continuityProtectionId: String? = null,
 ) : IDownloadItem, IHttpDownloadCredentials {
     override fun copy(
         id: Option<Long>,
@@ -187,6 +189,7 @@ fun HttpDownloadItem.applyFrom(other: HttpDownloadItem) {
     fileChecksum = other.fileChecksum
     requireStrongETagOnResume = other.requireStrongETagOnResume
     usesStagedFile = other.usesStagedFile
+    continuityProtectionId = other.continuityProtectionId
 }
 
 fun HttpDownloadItem.withHttpCredentials(credentials: IHttpDownloadCredentials) = apply {
