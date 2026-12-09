@@ -69,7 +69,7 @@ private fun InputStream.readPassport(): ByteArray {
 }
 
 @Composable
-internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -> Unit) {
+internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: Boolean = false, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<ContinuityTaskStore?>(null) }
@@ -94,7 +94,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
     suspend fun refresh() {
         val s = store ?: return
         tasks = withContext(Dispatchers.IO) { s.list() }
-        if (selected == null) selected = tasks.firstOrNull()?.passport?.manifest?.downloadId
+        if (selected == null) selected = (if (assemblyOnly) tasks.firstOrNull { it.passport.validate().allBytesClaimed }
+            ?: tasks.firstOrNull() else tasks.firstOrNull())?.passport?.manifest?.downloadId
     }
     fun runOperation(block: suspend () -> Unit) {
         if (busy) return
@@ -157,7 +158,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
             val s = requireNotNull(store)
             val imported = withContext(Dispatchers.IO) {
                 requireNotNull(context.contentResolver.openInputStream(uri)).use {
-                    ContinuityBundle.read(s, it.buffered(), selected)
+                    ContinuityBundle.read(s, it.buffered())
                 }
             }
             selected = imported.passport.manifest.downloadId
@@ -179,6 +180,24 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
                     requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
                         file.inputStream().use { it.copyTo(output, 64 * 1024) }
                     }
+                    // SAF providers can fail during copying or change the output.
+                    // Do not announce a successful save until the selected URI
+                    // has been reopened and checked against the staged file.
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    var readBytes = 0L
+                    requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            if (n == 0 || n.toLong() > file.length() - readBytes)
+                                throw java.io.IOException("Unexpected saved file length")
+                            readBytes += n
+                            digest.update(buffer, 0, n)
+                        }
+                    }
+                    val savedHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                    check(readBytes == file.length() && savedHash == result.sha256) { "Saved document verification failed" }
                     result
                 } finally { staging.deleteRecursively() }
             }
@@ -193,15 +212,22 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
             .clip(RoundedCornerShape(24.dp)).background(myColors.background)
             .padding(20.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("HyperGet Continuity")
-            Text("Continue anywhere · preview")
-            Text("Only metadata travels at handoff. Keep all original parts until verified assembly.")
+            Text(if (assemblyOnly) "Assembly" else "HyperGet Continuity")
+            Text(if (assemblyOnly) "Find parts · verify · assemble" else "Continue anywhere")
+            Text(if (assemblyOnly) "Gather the parts saved on your devices. No internet is required when all parts exist."
+                else "Only metadata travels at handoff. Keep all original parts until verified assembly.")
             ContinuityAction("Import .hget", !busy && store != null) { open.launch(arrayOf("*/*")) }
-            ContinuityAction("Import parts from file (.hgparts)", !busy && store != null) { bundleOpen.launch(arrayOf("*/*")) }
-            if (tasks.isNotEmpty()) Text("Continuity tasks")
-            for (task in tasks) {
+            if (assemblyOnly) ContinuityAction("Import parts from file (.hgparts)", !busy && store != null) {
+                bundleOpen.launch(arrayOf("*/*"))
+            }
+            if (tasks.isNotEmpty()) Text(if (assemblyOnly) "Files to assemble" else "Continuity tasks")
+            if (tasks.isEmpty() && store != null) Text(if (assemblyOnly)
+                "No distributed files yet. Import a passport or part archive." else "No Continuity tasks yet.")
+            val visibleTasks = if (assemblyOnly) tasks.sortedByDescending { it.passport.validate().allBytesClaimed } else tasks
+            for (task in visibleTasks) {
                 val m = task.passport.manifest
-                ContinuityAction(m.fileName + if (selected == m.downloadId) " · selected" else "", !busy) {
+                val state = if (task.passport.validate().allBytesClaimed) " · awaiting assembly" else " · downloading parts"
+                ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy) {
                     selected = m.downloadId; url = ""; localVerified = null
                 }
             }
@@ -213,7 +239,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
                 Text("$percent% · ${coverage.downloadedBytes} / ${m.fileSize} bytes")
                 DeviceProgress(coverage, store?.deviceId, busy)
                 Text(if (coverage.allBytesClaimed) "All bytes claimed · awaiting verified assembly" else "Missing ranges remain")
-                if (!coverage.allBytesClaimed) {
+                if (!assemblyOnly && !coverage.allBytesClaimed) {
                     Text("Current download URL (required; not stored in passport)")
                     BasicTextField(url, { url = it }, enabled = !busy,
                         textStyle = TextStyle(color = myColors.onBackground),
@@ -242,6 +268,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
                         save.launch("continuity.hget")
                     }
                 }
+                if (assemblyOnly) {
                 Text("Assembly & transfer")
                 localVerified?.let { Text("Verified on this device: $it / ${m.fileSize} bytes") }
                 ContinuityAction("Check local parts", !busy) {
@@ -324,8 +351,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
                         notice = "Local transfer received and verified."
                     }
                 }
+                }
             }
-            if (busy && offer == null) ContinuityAction("Stop after current download chunk", true) { stop = true }
+            if (!assemblyOnly && busy && offer == null) ContinuityAction("Stop after current download chunk", true) { stop = true }
+            if (!assemblyOnly) {
             Text("Export an existing HTTP download")
             for ((id, name) in existing.take(50)) {
                 ContinuityAction("Pause & export · $name", !busy && store != null) {
@@ -346,6 +375,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
                         save.launch("continuity.hget")
                     }
                 }
+            }
             }
             if (notice.isNotBlank()) Text(notice)
             ContinuityAction("Close", !busy, onDismiss)

@@ -84,7 +84,7 @@ object ContinuityLan {
                     val count = req.readInt()
                     require(count in -1..ContinuityCoverage.MAX_RECEIPTS)
                     require(count < 0 || count.toLong() * 16 <= MAX_REQUEST)
-                    val wanted = if (count < 0) null else buildSet {
+                    val wanted: Set<ContinuityRange>? = if (count < 0) null else buildSet<ContinuityRange> {
                         repeat(count) { add(ContinuityRange(req.readLong(), req.readLong())) }
                     }
                     require(req.read() == -1)

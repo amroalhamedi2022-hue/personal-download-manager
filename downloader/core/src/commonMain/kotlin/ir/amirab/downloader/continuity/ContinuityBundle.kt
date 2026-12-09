@@ -23,7 +23,8 @@ object ContinuityBundle {
         val available = store.verifiedLocalReceipts(id)
             .filter { requested == null || it.range in requested }
         require(available.isNotEmpty()) { "No verified local parts" }
-        val indexes = available.map { receipts.indexOf(it).also { index -> require(index >= 0) } }
+        val indexByReceipt = receipts.withIndex().associate { it.value to it.index }
+        val indexes = available.map { indexByReceipt.getValue(it) }
         val out = DataOutputStream(output)
         out.writeInt(MAGIC)
         out.writeInt(passport.size)

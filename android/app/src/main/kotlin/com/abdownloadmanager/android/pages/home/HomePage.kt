@@ -216,6 +216,7 @@ fun HomePage(component: HomeComponent) {
     val isOverlayVisible by component.isOverlayVisible.collectAsState()
     val drawerOpen by component.isMainMenuShowing.collectAsState()
     var showContinuity by remember { mutableStateOf(false) }
+    var showAssembly by remember { mutableStateOf(false) }
     var showManagement by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var menuBounds by remember { mutableStateOf(Rect.Zero) }
@@ -469,6 +470,10 @@ fun HomePage(component: HomeComponent) {
                         closeDrawer()
                         showContinuity = true
                     }
+                    DrawerItem(MyIcons.folder, "Assembly") {
+                        closeDrawer()
+                        showAssembly = true
+                    }
                     DrawerItem(MyIcons.settings, myStringResource(Res.string.settings)) {
                         closeDrawer()
                         component.openSettings()
@@ -498,6 +503,13 @@ fun HomePage(component: HomeComponent) {
         com.abdownloadmanager.android.pages.continuity.ContinuityPanel(
             existing = unfinished.map { it.id to it.name },
             onDismiss = { showContinuity = false },
+        )
+    }
+    if (showAssembly) {
+        com.abdownloadmanager.android.pages.continuity.ContinuityPanel(
+            existing = emptyList(),
+            assemblyOnly = true,
+            onDismiss = { showAssembly = false },
         )
     }
     val bulkLinksVisible by component.bulkLinksVisible.collectAsState()
