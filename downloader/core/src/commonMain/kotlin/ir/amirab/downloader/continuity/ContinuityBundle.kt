@@ -17,12 +17,25 @@ object ContinuityBundle {
 
     fun write(store: ContinuityTaskStore, id: String, output: OutputStream,
               requested: Set<ContinuityRange>? = null) {
+        writeInternal(store, id, output, requested, emptySet(), false)
+    }
+
+    /** Network-only variant: exclude verified receiver ranges even when its
+     * passport is stale. An empty response can still carry useful metadata.
+     * The public .hgparts archive format continues to require payload. */
+    internal fun writeMissing(store: ContinuityTaskStore, id: String, output: OutputStream,
+                              alreadyPresent: Set<ContinuityRange>): Long =
+        writeInternal(store, id, output, null, alreadyPresent, true)
+
+    private fun writeInternal(store: ContinuityTaskStore, id: String, output: OutputStream,
+                              requested: Set<ContinuityRange>?, excluded: Set<ContinuityRange>,
+                              allowEmpty: Boolean): Long {
         val state = requireNotNull(store.load(id))
         val passport = ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan, freezes = state.freezes))
         val receipts = state.passport.manifest.receipts
         val available = store.verifiedLocalReceipts(id)
-            .filter { requested == null || it.range in requested }
-        require(available.isNotEmpty()) { "No verified local parts" }
+            .filter { (requested == null || it.range in requested) && it.range !in excluded }
+        require(allowEmpty || available.isNotEmpty()) { "No verified local parts" }
         val indexByReceipt = receipts.withIndex().associate { it.value to it.index }
         val indexes = available.map { indexByReceipt.getValue(it) }
         val out = DataOutputStream(output)
@@ -45,10 +58,19 @@ object ContinuityBundle {
             }
         }
         out.flush()
+        return available.sumOf { it.range.length }
     }
 
     fun read(store: ContinuityTaskStore, input: InputStream,
-             expectedId: String? = null): ContinuityTaskState {
+             expectedId: String? = null): ContinuityTaskState =
+        readInternal(store, input, expectedId, false)
+
+    internal fun readMissing(store: ContinuityTaskStore, input: InputStream,
+                             expectedId: String): ContinuityTaskState =
+        readInternal(store, input, expectedId, true)
+
+    private fun readInternal(store: ContinuityTaskStore, input: InputStream,
+                             expectedId: String?, allowEmpty: Boolean): ContinuityTaskState {
         val src = DataInputStream(input)
         require(src.readInt() == MAGIC) { "Unknown part archive" }
         val length = src.readInt()
@@ -59,7 +81,7 @@ object ContinuityBundle {
         val id = passport.manifest.downloadId
         require(expectedId == null || expectedId == id) { "Wrong task" }
         val count = src.readInt()
-        require(count in 1..passport.manifest.receipts.size)
+        require(count in (if (allowEmpty) 0 else 1)..passport.manifest.receipts.size)
         var state = store.importPassport(encoded)
         val seen = HashSet<ContinuityRange>()
         val scratch = ByteArray(64 * 1024)

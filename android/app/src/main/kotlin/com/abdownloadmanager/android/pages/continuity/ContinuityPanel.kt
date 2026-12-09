@@ -772,12 +772,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 if (credential == null) ContinuityLan.synchronizeProgress(s, m.downloadId, code)
                                 else ContinuityLan.connectTrusted(s, m.downloadId, code, credential, true)
                             } else {
-                                val verified = s.verifiedLocalReceipts(m.downloadId).map { it.range }.toSet()
-                                val wanted = if (coverage.allBytesClaimed)
-                                    coverage.covered.filterNot { it in verified }.toSet() else null
-                                require(wanted == null || wanted.isNotEmpty()) { "All parts are local" }
-                                if (credential == null) ContinuityLan.receive(s, m.downloadId, code, wanted)
-                                else ContinuityLan.connectTrusted(s, m.downloadId, code, credential, false, wanted)
+                                if (credential == null) ContinuityLan.receiveMissing(s, m.downloadId, code)
+                                else ContinuityLan.connectTrusted(s, m.downloadId, code, credential, false, missingOnly = true)
                             }
                         }
                         refresh()
@@ -786,7 +782,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 s.verifiedLocalBytes(imported.passport.manifest.downloadId)
                             }
                         }
-                        notice = if (assemblyOnly) "Local transfer received and verified."
+                        notice = if (assemblyOnly) "Local sync complete. Only missing verified parts were requested."
                             else "Both devices exchanged progress without sending file parts."
                     }
                 }

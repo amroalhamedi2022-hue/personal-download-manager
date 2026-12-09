@@ -108,6 +108,38 @@ object ContinuityLan {
                         outbound.finish()
                         return
                     }
+                    if (count == -3) {
+                        // An authenticated receiver sends a bounded inventory of
+                        // its verified ranges. Never treat it as local ownership.
+                        val incoming = ContinuityDocumentCodec.decode(readDocument(req, id)).passport
+                        val current = requireNotNull(store.load(id)).passport
+                        require(incoming.resourceFingerprint == current.resourceFingerprint &&
+                            incoming.strongETag == current.strongETag &&
+                            incoming.manifest.fileSize == current.manifest.fileSize &&
+                            incoming.manifest.fileName == current.manifest.fileName &&
+                            incoming.manifest.expectedSha256 == current.manifest.expectedSha256) {
+                            "Different file representation"
+                        }
+                        val inventoryCount = req.readInt()
+                        require(inventoryCount in 0..ContinuityCoverage.MAX_RECEIPTS)
+                        require(inventoryCount.toLong() * 16 <= MAX_REQUEST)
+                        val claimed = incoming.validate().covered.toHashSet()
+                        val inventory = buildSet<ContinuityRange> {
+                            repeat(inventoryCount) {
+                                val range = ContinuityRange(req.readLong(), req.readLong())
+                                require(range in claimed && add(range))
+                            }
+                        }
+                        require(req.read() == -1)
+                        // Only exclude ranges whose recorded digest also matches.
+                        val remoteHashes = incoming.manifest.receipts.associate { it.range to it.sha256 }
+                        val excluded = current.manifest.receipts.filter {
+                            it.range in inventory && remoteHashes[it.range] == it.sha256
+                        }.map { it.range }.toSet()
+                        ContinuityBundle.writeMissing(store, id, outbound, excluded)
+                        outbound.finish()
+                        return
+                    }
                     require(count in -1..ContinuityCoverage.MAX_RECEIPTS)
                     require(count < 0 || count.toLong() * 16 <= MAX_REQUEST)
                     val wanted: Set<ContinuityRange>? = if (count < 0) null else buildSet<ContinuityRange> {
@@ -150,24 +182,30 @@ object ContinuityLan {
                 requested: Set<ContinuityRange>? = null): ContinuityTaskState =
         exchange(store, id, code, requested, false)
 
+    fun receiveMissing(store: ContinuityTaskStore, id: String, code: String): ContinuityTaskState =
+        exchange(store, id, code, null, false, missingOnly = true)
+
     fun synchronizeProgress(store: ContinuityTaskStore, id: String, code: String): ContinuityTaskState =
         exchange(store, id, code, null, true)
 
     fun connectTrusted(store: ContinuityTaskStore, id: String, endpoint: String,
                        credential: ContinuityPeerCredential, progressOnly: Boolean,
-                       requested: Set<ContinuityRange>? = null): ContinuityTaskState {
+                       requested: Set<ContinuityRange>? = null,
+                       missingOnly: Boolean = false): ContinuityTaskState {
         require(credential.localId == store.deviceId)
+        require(!missingOnly || (!progressOnly && requested == null))
         val fields = endpoint.trim().split(':')
         require(fields.size == 3 && fields[0] == "HGT1")
         val key = credential.sessionKey(id, false, progressOnly)
         try {
             return exchange(store, id, "HG1:${fields[1]}:${fields[2]}:" +
-                Base64.getUrlEncoder().withoutPadding().encodeToString(key), requested, progressOnly)
+                Base64.getUrlEncoder().withoutPadding().encodeToString(key), requested, progressOnly, missingOnly)
         } finally { key.fill(0) }
     }
 
     private fun exchange(store: ContinuityTaskStore, id: String, code: String,
-                         requested: Set<ContinuityRange>?, progressOnly: Boolean): ContinuityTaskState {
+                         requested: Set<ContinuityRange>?, progressOnly: Boolean,
+                         missingOnly: Boolean = false): ContinuityTaskState {
         val fields = code.trim().split(':')
         require(fields.size == 4 && fields[0] == "HG1" && fields[3].length == 43)
         val address = localAddress(fields[1])
@@ -206,6 +244,18 @@ object ContinuityLan {
                 val merged = readDocument(response, id)
                 require(response.read() == -1)
                 return store.importPassport(merged)
+            }
+            if (missingOnly) {
+                val own = store.exportPassport(id)
+                val available = store.verifiedLocalReceipts(id).map { it.range }.distinct()
+                require(available.size <= ContinuityCoverage.MAX_RECEIPTS)
+                req.writeInt(-3)
+                req.writeInt(own.size)
+                req.write(own)
+                req.writeInt(available.size)
+                available.forEach { req.writeLong(it.start); req.writeLong(it.endExclusive) }
+                outbound.finish()
+                return ContinuityBundle.readMissing(store, inbound, id)
             }
             req.writeInt(requested?.size ?: -1)
             requested?.forEach { req.writeLong(it.start); req.writeLong(it.endExclusive) }
