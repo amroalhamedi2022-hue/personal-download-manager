@@ -49,11 +49,16 @@ object ContinuityLan {
             (address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress))
     }
     class Offer internal constructor(private val listener: ServerSocket,
-                                     private val secret: ByteArray) : Closeable {
+                                     private val secret: ByteArray,
+                                     private val trusted: Boolean = false) : Closeable {
         private var accepted = false
         val port: Int get() = listener.localPort
-        val code: String get() = "HG1:${listener.inetAddress.hostAddress}:${listener.localPort}:" +
-            Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
+        val endpoint: String get() = "HGT1:${listener.inetAddress.hostAddress}:${listener.localPort}"
+        val code: String get() {
+            check(!trusted) { "Trusted offers never expose their key" }
+            return "HG1:${listener.inetAddress.hostAddress}:${listener.localPort}:" +
+                Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
+        }
         @Volatile private var peer: Socket? = null
         fun serve(store: ContinuityTaskStore, id: String) = serveInternal(store, id, false)
 
@@ -117,12 +122,21 @@ object ContinuityLan {
         }
     }
 
-    fun offer(address: String): Offer {
+    fun offer(address: String): Offer = createOffer(address, randomBytes(32), false)
+
+    fun offerTrusted(address: String, credential: ContinuityPeerCredential, store: ContinuityTaskStore,
+                     id: String, progressOnly: Boolean): Offer {
+        require(credential.localId == store.deviceId)
+        requireNotNull(store.load(id))
+        return createOffer(address, credential.sessionKey(id, true, progressOnly), true)
+    }
+
+    private fun createOffer(address: String, key: ByteArray, trusted: Boolean): Offer {
         val listener = ServerSocket()
         try {
             listener.bind(InetSocketAddress(localAddress(address), 0), 1)
             listener.soTimeout = 120_000
-            return Offer(listener, randomBytes(32))
+            return Offer(listener, key, trusted)
         } catch (e: Exception) { listener.close(); throw e }
     }
 
@@ -133,6 +147,19 @@ object ContinuityLan {
 
     fun synchronizeProgress(store: ContinuityTaskStore, id: String, code: String): ContinuityTaskState =
         exchange(store, id, code, null, true)
+
+    fun connectTrusted(store: ContinuityTaskStore, id: String, endpoint: String,
+                       credential: ContinuityPeerCredential, progressOnly: Boolean,
+                       requested: Set<ContinuityRange>? = null): ContinuityTaskState {
+        require(credential.localId == store.deviceId)
+        val fields = endpoint.trim().split(':')
+        require(fields.size == 3 && fields[0] == "HGT1")
+        val key = credential.sessionKey(id, false, progressOnly)
+        try {
+            return exchange(store, id, "HG1:${fields[1]}:${fields[2]}:" +
+                Base64.getUrlEncoder().withoutPadding().encodeToString(key), requested, progressOnly)
+        } finally { key.fill(0) }
+    }
 
     private fun exchange(store: ContinuityTaskStore, id: String, code: String,
                          requested: Set<ContinuityRange>?, progressOnly: Boolean): ContinuityTaskState {
