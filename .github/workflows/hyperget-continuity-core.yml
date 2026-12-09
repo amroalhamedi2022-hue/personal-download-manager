@@ -8,6 +8,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: continuity-core-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   continuity-core:
     runs-on: ubuntu-latest
