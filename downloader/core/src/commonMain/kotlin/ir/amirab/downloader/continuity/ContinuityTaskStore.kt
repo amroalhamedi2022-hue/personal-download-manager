@@ -169,9 +169,8 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val speeds = deviceIds.map { (samples[it] ?: 0).takeIf { n -> n > 0 }?.toDouble() ?: fallback }
         val maximum = speeds.maxOrNull() ?: error("No workers")
         val devices = deviceIds.mapIndexed { i, id -> JointDevice(id, (speeds[i] / maximum * 1_000_000).toInt().coerceIn(1, 1_000_000)) }
-        val next = ContinuityJointPlan.create(state.passport, devices, JointMode.WEIGHTED)
-            .copy(previousPlanId = plan.planId, previousFreezes = state.freezes,
-                retiredPlanIds = plan.retiredPlanIds + listOfNotNull(plan.previousPlanId))
+        val next = ContinuityJointPlan.create(state.passport, devices, JointMode.WEIGHTED,
+            previous = plan, previousFreezes = state.freezes)
         val updated = state.copy(jointPlan = next, freezes = emptyList())
         ContinuityDocumentCodec.encode(ContinuityPassportDocument(updated.passport, next))
         persist(updated)

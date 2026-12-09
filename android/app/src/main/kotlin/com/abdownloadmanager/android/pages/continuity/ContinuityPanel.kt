@@ -479,7 +479,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
                 if (plan != null) {
-                    Text("Shared plan · " + plan.mode.name)
+                    Text(if (plan.devices.size == 1) "Single-device continuation · protected allocation"
+                        else "Shared plan · " + plan.mode.name)
                     for (device in plan.devices) {
                         val assigned = plan.assignments.filter { it.deviceId == device.id }.sumOf { it.range.length }
                         val label = if (device.id == store?.deviceId) "This device" else device.id.take(8)
@@ -515,6 +516,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             ContinuityInput(rebalanceDevices, { rebalanceDevices = it }, !busy)
                             ContinuityAction("Keep current participants", !busy) {
                                 rebalanceDevices = plan.devices.drop(1).joinToString(",") { it.id }
+                            }
+                            ContinuityAction("Continue on this device only", !busy && plan.devices.size > 1) {
+                                runOperation {
+                                    val s = requireNotNull(store)
+                                    withContext(Dispatchers.IO) {
+                                        s.rebalanceJointPlan(m.downloadId, listOf(s.deviceId))
+                                    }
+                                    rebalanceDevices = ""
+                                    refresh()
+                                    notice = "All old workers are frozen. Only this device is assigned the remaining bytes."
+                                }
                             }
                             ContinuityAction("Create speed-weighted successor plan", !busy && rebalanceDevices.isNotBlank()) {
                                 val ids = rebalanceDevices

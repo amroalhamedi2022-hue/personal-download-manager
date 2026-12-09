@@ -85,4 +85,38 @@ class ContinuityRebalanceTest {
             assertContentEquals(bytes,final.readBytes())
         } finally { server.stop(0); root.deleteRecursively() }
     }
+
+    @Test fun collapseToSingleWorkerAndExpandWithoutReactivatingRetiredWorkers() {
+        val root = Files.createTempDirectory("hg-single-worker").toFile()
+        try {
+            val p = ContinuityPassport(ContinuityManifest(downloadId = "task", fileName = "file.bin",
+                fileSize = 100, generation = 0, receipts = emptyList()),
+                "a".repeat(64), "\"v1\"")
+            val a = ContinuityTaskStore(root.resolve("a"), "a")
+            val b = ContinuityTaskStore(root.resolve("b"), "b")
+            assertFails { ContinuityJointPlan.create(p, listOf(JointDevice("a")), JointMode.EQUAL) }
+            val first = ContinuityJointPlan.create(p, listOf(JointDevice("a"), JointDevice("b")), JointMode.EQUAL)
+            a.activateJointPlan(first)
+            b.importPassport(a.exportPassport("task"))
+            a.freezeJointPlan("task")
+            assertFails { a.rebalanceJointPlan("task", listOf("a")) }
+            b.freezeJointPlan("task")
+            val retired = b.exportPassport("task")
+            a.importPassport(retired)
+            val solo = requireNotNull(a.rebalanceJointPlan("task", listOf("a")).jointPlan)
+            assertEquals(listOf("a"), solo.devices.map { it.id })
+            assertEquals(100L, solo.assignments.sumOf { it.range.length })
+            assertEquals(first.planId, solo.previousPlanId)
+            assertFails { b.importPassport(a.exportPassport("task")) }
+            assertFails { b.fetchNext("task", "http://127.0.0.1/file", ContinuityRangeFetcher(OkHttpClient())) }
+            assertEquals(solo, a.importPassport(retired).jointPlan)
+            a.freezeJointPlan("task")
+            val expanded = requireNotNull(a.rebalanceJointPlan("task", listOf("a","c")).jointPlan)
+            assertEquals(solo.planId, expanded.previousPlanId)
+            assertEquals(listOf(first.planId), expanded.retiredPlanIds)
+            val c = ContinuityTaskStore(root.resolve("c"), "c")
+            assertEquals(expanded, c.importPassport(a.exportPassport("task")).jointPlan)
+            assertEquals(expanded, a.importPassport(retired).jointPlan)
+        } finally { root.deleteRecursively() }
+    }
 }
