@@ -320,9 +320,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         selected = id
                         refresh()
                         val current = withContext(Dispatchers.IO) { requireNotNull(s.load(id)) }
+                        val allocation = current.jointPlan
                         confirmHandoff = request.third == "handoff" &&
-                            (current.jointPlan == null || current.jointPlan.devices.first().id == s.deviceId)
-                        showJointSetup = request.third == "joint" && current.jointPlan == null
+                            (allocation == null || allocation.devices.first().id == s.deviceId)
+                        showJointSetup = request.third == "joint" && allocation == null
                         handoffTarget = trustedPeer.orEmpty()
                         sourceRequest = null
                         notice = "Existing download protected. Choose the target device or shared plan below."
