@@ -40,7 +40,12 @@ class ContinuityJointTest {
             val plan = ContinuityJointPlan.create(p,listOf(JointDevice("tablet"),JointDevice("phone")),JointMode.EQUAL)
             assertEquals(listOf(29L,29L),plan.assignments.map { it.range.length })
             tablet.activateJointPlan(plan)
-            phone.activateJointPlan(ContinuityJointCodec.decode(ContinuityJointCodec.encode(plan)))
+            val initialDocument = tablet.exportPassport("joint")
+            assertEquals(plan, ContinuityDocumentCodec.decode(initialDocument).jointPlan)
+            phone.importPassport(initialDocument)
+            assertEquals(plan, phone.load("joint")?.jointPlan)
+            // Legacy development plan can still be read, but is not exported.
+            assertEquals(plan, ContinuityDocumentCodec.decode(ContinuityJointCodec.encode(plan)).jointPlan)
             val fetch = ContinuityRangeFetcher(OkHttpClient())
             tablet.fetchNext("joint",url,fetch)
             phone.fetchNext("joint",url,fetch)
@@ -50,8 +55,16 @@ class ContinuityJointTest {
             assertEquals(2,seen.size)
             val a = tablet.exportPassport("joint")
             val b = phone.exportPassport("joint")
+            val updated = ContinuityDocumentCodec.decode(b)
+            assertEquals(plan, updated.jointPlan)
+            assertEquals(71L, updated.passport.validate().downloadedBytes)
             assertEquals(100L,tablet.importPassport(b).passport.validate().downloadedBytes)
             assertEquals(100L,phone.importPassport(a).passport.validate().downloadedBytes)
+            assertEquals(100L, phone.importPassport(initialDocument).passport.validate().downloadedBytes)
+            val conflicting = plan.copy(planId = "different-plan")
+            assertFailsWith<IllegalArgumentException> {
+                phone.importPassport(ContinuityDocumentCodec.encode(ContinuityPassportDocument(p, conflicting)))
+            }
             assertEquals(71L,tablet.verifiedLocalBytes("joint"))
             assertEquals(29L,phone.verifiedLocalBytes("joint"))
             val wrong = p.copy(manifest=p.manifest.copy(receipts=listOf(initial,

@@ -80,7 +80,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var busy by remember { mutableStateOf(false) }
     var stop by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<ByteArray?>(null) }
-    var pendingJoint by remember { mutableStateOf<ByteArray?>(null) }
     var showJointSetup by remember { mutableStateOf(false) }
     var peerIds by remember { mutableStateOf("") }
     var localWeight by remember { mutableStateOf("1") }
@@ -143,35 +142,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 s.importPassport(bytes)
             }
             selected = imported.passport.manifest.downloadId
-            url = ""; localVerified = null
+            url = ""; localVerified = null; showJointSetup = false
             refresh()
-            notice = "Imported progress is last-known across devices, not a local completed file."
+            notice = if (imported.jointPlan != null) "Shared plan and progress imported. Only your assigned ranges will download."
+                else "Imported progress is last-known across devices, not a local completed file."
         }
     }
 
-    val jointSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val bytes = pendingJoint
-        pendingJoint = null
-        if (uri != null && bytes != null) runOperation {
-            withContext(Dispatchers.IO) {
-                requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { it.write(bytes) }
-            }
-            notice = "Shared plan saved. Give the same plan to every assigned device before downloading."
-        }
-    }
-    val jointOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runOperation {
-            val s = requireNotNull(store)
-            val imported = withContext(Dispatchers.IO) {
-                val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readPassport() }
-                s.activateJointPlan(ContinuityJointCodec.decode(bytes))
-            }
-            selected = imported.passport.manifest.downloadId
-            url = ""; localVerified = null; showJointSetup = false
-            refresh()
-            notice = "Joint plan imported. Only your assigned ranges will be downloaded."
-        }
-    }
     val bundleSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val id = pendingBundle
         pendingBundle = null
@@ -242,9 +219,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet device ID", requireNotNull(store).deviceId))
                     notice = "Device ID copied. This identifies an assignment; it is not an authentication secret."
                 }
-                ContinuityAction("Join shared plan (.hgjoint)", !busy && store != null) {
-                    jointOpen.launch(arrayOf("*/*"))
-                }
+                Text("Import .hget to join a shared plan or update progress.")
             }
             if (assemblyOnly) ContinuityAction("Import parts from file (.hgparts)", !busy && store != null) {
                 bundleOpen.launch(arrayOf("*/*"))
@@ -307,7 +282,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             val weight = localWeight
                             runOperation {
                                 val s = requireNotNull(store)
-                                pendingJoint = withContext(Dispatchers.IO) {
+                                pendingExport = withContext(Dispatchers.IO) {
                                     val devices = listOf(JointDevice(s.deviceId,
                                         if (mode == JointMode.EQUAL) 1 else weight.trim().toInt())) +
                                         peers.split(',').map { entry ->
@@ -317,13 +292,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                         }
                                     val latest = requireNotNull(s.load(m.downloadId))
                                     val created = ContinuityJointPlan.create(latest.passport, devices, mode)
-                                    val bytes = ContinuityJointCodec.encode(created)
+                                    val bytes = ContinuityDocumentCodec.encode(ContinuityPassportDocument(latest.passport, created))
                                     s.activateJointPlan(created)
                                     bytes
                                 }
                                 refresh()
                                 showJointSetup = false
-                                jointSave.launch("continuity.hgjoint")
+                                save.launch("continuity.hget")
                             }
                         }
                     }
@@ -334,12 +309,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         val assigned = plan.assignments.filter { it.deviceId == device.id }.sumOf { it.range.length }
                         val label = if (device.id == store?.deviceId) "This device" else device.id.take(8)
                         Text("$label · assigned $assigned bytes")
-                    }
-                    if (!assemblyOnly) ContinuityAction("Export shared plan again", !busy) {
-                        runOperation {
-                            pendingJoint = withContext(Dispatchers.IO) { ContinuityJointCodec.encode(plan) }
-                            jointSave.launch("continuity.hgjoint")
-                        }
                     }
                     if (!assemblyOnly && myNext == null && !coverage.allBytesClaimed)
                         Text("Your assigned ranges are complete. Import updated .hget files from other devices to merge progress.")
@@ -361,7 +330,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 refresh()
                                 val nextCoverage = next.passport.validate()
                                 if (nextCoverage.allBytesClaimed ||
-                                    (next.jointPlan != null && next.jointPlan.nextRange(s.deviceId, nextCoverage) == null)) break
+                                    (next.jointPlan?.let { it.nextRange(s.deviceId, nextCoverage) == null } == true)) break
                             }
                             val complete = withContext(Dispatchers.IO) {
                                 requireNotNull(s.load(m.downloadId)).passport.validate().allBytesClaimed

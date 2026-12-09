@@ -18,7 +18,7 @@ object ContinuityBundle {
     fun write(store: ContinuityTaskStore, id: String, output: OutputStream,
               requested: Set<ContinuityRange>? = null) {
         val state = requireNotNull(store.load(id))
-        val passport = ContinuityPassportCodec.encode(state.passport)
+        val passport = ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan))
         val receipts = state.passport.manifest.receipts
         val available = store.verifiedLocalReceipts(id)
             .filter { requested == null || it.range in requested }
@@ -55,7 +55,7 @@ object ContinuityBundle {
         require(length in 1..ContinuityPassportCodec.MAX_BYTES)
         val encoded = ByteArray(length)
         src.readFully(encoded)
-        val passport = ContinuityPassportCodec.decode(encoded)
+        val passport = ContinuityDocumentCodec.decode(encoded).passport
         val id = passport.manifest.downloadId
         require(expectedId == null || expectedId == id) { "Wrong task" }
         val count = src.readInt()

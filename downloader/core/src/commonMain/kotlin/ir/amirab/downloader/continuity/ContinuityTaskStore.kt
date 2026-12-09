@@ -140,13 +140,25 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
      */
     @Synchronized
     fun importPassport(bytes: ByteArray): ContinuityTaskState {
-        val incoming = ContinuityPassportCodec.decode(bytes)
+        val document = ContinuityDocumentCodec.decode(bytes)
+        val incoming = document.passport
         val m = incoming.manifest
+        val incomingPlan = document.jointPlan
         val old = load(m.downloadId)
+        if (incomingPlan != null) require(incomingPlan.devices.any { it.id == deviceId }) {
+            "Device is not assigned to this plan"
+        }
         if (old == null) {
             require(m.receipts.none { it.deviceId == deviceId }) { "Unknown local claims" }
-            return ContinuityTaskState(incoming).also { persist(it) }
+            return ContinuityTaskState(incoming, jointPlan = incomingPlan).also { persist(it) }
         }
+        require(incomingPlan == null || old.jointPlan == null || old.jointPlan == incomingPlan) {
+            "Conflicting joint plan"
+        }
+        // Adopt the plan and merged receipts in one durable write, never a
+        // half-imported plan followed by a potentially failing progress import.
+        if (incomingPlan != null && old.jointPlan == null)
+            require(old.passport == incomingPlan.base) { "Task changed since plan creation" }
         val previous = old.passport.manifest
         require(incoming.resourceFingerprint == old.passport.resourceFingerprint &&
             incoming.strongETag == old.passport.strongETag &&
@@ -154,16 +166,19 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             m.expectedSha256 == previous.expectedSha256) { "Conflicting task identity" }
         val priorClaims = previous.receipts.toSet()
         val newClaims = m.receipts.toSet()
-        old.jointPlan?.let { plan ->
+        (old.jointPlan ?: incomingPlan)?.let { plan ->
             require(newClaims.all(plan::accepts)) { "Receipt is outside the joint plan" }
             require((newClaims - priorClaims).none { it.deviceId == deviceId }) { "Unknown local claims" }
             val merged = (priorClaims + newClaims).toList().sortedWith(
                 compareBy<ContinuityReceipt> { it.range.start }.thenBy { it.deviceId })
-            if (merged.toSet() == priorClaims) return old
+            if (merged.toSet() == priorClaims) {
+                if (old.jointPlan != null) return old
+                return old.copy(jointPlan = plan).also { persist(it) }
+            }
             val latest = maxOf(previous.generation, m.generation)
             require(latest < Long.MAX_VALUE)
             val updated = old.copy(passport = old.passport.copy(manifest =
-                previous.copy(generation = latest + 1, receipts = merged)))
+                previous.copy(generation = latest + 1, receipts = merged)), jointPlan = plan)
             persist(updated)
             return updated
         }
@@ -204,7 +219,9 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
 
     @Synchronized
     fun exportPassport(id: String): ByteArray =
-        ContinuityPassportCodec.encode(requireNotNull(load(id)).passport)
+        requireNotNull(load(id)).let { state ->
+            ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan))
+        }
 
     /** One bounded, durable chunk per call; callers may stop between chunks.
      * A crash before metadata publication can leave an unclaimed orphan, never
