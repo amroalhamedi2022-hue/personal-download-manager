@@ -28,6 +28,7 @@ data class ContinuityTaskState(
     val localParts: List<ContinuityLocalPart> = emptyList(),
     val originalSource: ContinuityOriginalSource? = null,
     val lastAssembly: ContinuityAssemblyRecord? = null,
+    val jointPlan: ContinuityJointPlan? = null,
 )
 
 /**
@@ -61,6 +62,13 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require(File(source.absolutePath).isAbsolute)
             require(source.receipts.all { it in claims && it.deviceId == deviceId })
             require(source.receipts.distinctBy { it.range }.size == source.receipts.size)
+        }
+        state.jointPlan?.let { plan ->
+            plan.validate()
+            require(sameIdentity(plan.base, state.passport))
+            require(claims.containsAll(plan.base.manifest.receipts))
+            require(state.passport.manifest.receipts.all(plan::accepts))
+            require(plan.devices.any { it.id == deviceId })
         }
         state.lastAssembly?.let {
             require(it.size == state.passport.manifest.fileSize && it.verifiedAt >= 0)
@@ -106,6 +114,26 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
                 state
             }
         }
+    private fun sameIdentity(a: ContinuityPassport, b: ContinuityPassport): Boolean =
+        a.resourceFingerprint == b.resourceFingerprint && a.strongETag == b.strongETag &&
+            a.manifest.downloadId == b.manifest.downloadId && a.manifest.fileSize == b.manifest.fileSize &&
+            a.manifest.fileName == b.manifest.fileName && a.manifest.expectedSha256 == b.manifest.expectedSha256
+
+    @Synchronized
+    fun activateJointPlan(plan: ContinuityJointPlan): ContinuityTaskState {
+        plan.validate()
+        require(plan.devices.any { it.id == deviceId }) { "Device is not assigned to this plan" }
+        val id = plan.base.manifest.downloadId
+        val old = load(id)
+        if (old?.jointPlan != null) {
+            require(old.jointPlan == plan) { "Conflicting joint plan" }
+            return old
+        }
+        if (old != null) require(old.passport == plan.base) { "Task changed since plan creation" }
+        else require(plan.base.manifest.receipts.none { it.deviceId == deviceId }) { "Unknown local claims" }
+        return (old ?: ContinuityTaskState(plan.base)).copy(jointPlan = plan).also { persist(it) }
+    }
+
     /** Accept a new task or strictly compatible, non-regressing snapshot.
      * A stale compatible import is idempotent; divergent claims are rejected.
      * Explicit transfer/merge protocols will resolve such conflicts later.
@@ -126,6 +154,19 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             m.expectedSha256 == previous.expectedSha256) { "Conflicting task identity" }
         val priorClaims = previous.receipts.toSet()
         val newClaims = m.receipts.toSet()
+        old.jointPlan?.let { plan ->
+            require(newClaims.all(plan::accepts)) { "Receipt is outside the joint plan" }
+            require((newClaims - priorClaims).none { it.deviceId == deviceId }) { "Unknown local claims" }
+            val merged = (priorClaims + newClaims).toList().sortedWith(
+                compareBy<ContinuityReceipt> { it.range.start }.thenBy { it.deviceId })
+            if (merged.toSet() == priorClaims) return old
+            val latest = maxOf(previous.generation, m.generation)
+            require(latest < Long.MAX_VALUE)
+            val updated = old.copy(passport = old.passport.copy(manifest =
+                previous.copy(generation = latest + 1, receipts = merged)))
+            persist(updated)
+            return updated
+        }
         if (priorClaims.containsAll(newClaims) && m.generation <= previous.generation) return old
         require(m.generation > previous.generation && newClaims.containsAll(priorClaims)) {
             "Divergent or stale task snapshot"
@@ -173,11 +214,14 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
     fun fetchNext(id: String, currentUrl: String, fetcher: ContinuityRangeFetcher): ContinuityTaskState {
         val state = requireNotNull(load(id))
         val passport = state.passport
-        val missing = passport.validate().missing().firstOrNull() ?: return state
+        val coverage = passport.validate()
+        val range = if (state.jointPlan != null) state.jointPlan.nextRange(deviceId, coverage) ?: return state
+        else {
+            val missing = coverage.missing().firstOrNull() ?: return state
+            ContinuityRange(missing.start, missing.start + minOf(missing.length, ContinuityJointPlan.CHUNK))
+        }
         require(passport.manifest.generation < Long.MAX_VALUE)
         require(passport.manifest.receipts.size < ContinuityCoverage.MAX_RECEIPTS)
-        val range = ContinuityRange(missing.start,
-            missing.start + minOf(missing.length, 16L * 1024 * 1024))
         val fileId = UUID.randomUUID().toString()
         val receipt = fetcher.fetch(passport, currentUrl, range, deviceId, fileFor(id, fileId))
         val m = passport.manifest
