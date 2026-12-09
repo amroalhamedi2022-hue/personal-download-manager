@@ -260,6 +260,37 @@ class DownloadManager(
         }
     }
 
+    /**
+     * Export metadata from the real HTTP job after stopping its writers.
+     * The lifecycle lock prevents manager resume/reset/delete during hashing.
+     * If checkpoint persistence failed, refuse to export the newer offsets.
+     * This is a snapshot, not yet an exclusive ownership handoff.
+     */
+    suspend fun exportContinuityPassport(
+        id: Long,
+        continuityId: String,
+        deviceId: String,
+        generation: Long,
+        expectedSha256: String? = null,
+    ): ByteArray = withJobLifecycleLock(id) {
+        val job = getDownloadJob(id) as? ir.amirab.downloader.downloaditem.http.HttpDownloadJob
+            ?: error("An existing HTTP job is required")
+        require(job.downloadItem.status != DownloadStatus.Completed)
+        job.pause()
+        val saved = partListDb.getParts(id) as? ir.amirab.downloader.part.RangedParts
+            ?: error("No durable range checkpoint")
+        require(saved.list == job.getParts().map { it.copy() }) {
+            "Unable to persist the latest download checkpoint"
+        }
+        val item = job.downloadItem.copy()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val passport = ir.amirab.downloader.continuity.ContinuitySnapshot.capture(
+                item, saved, continuityId, deviceId, generation, expectedSha256,
+            )
+            ir.amirab.downloader.continuity.ContinuityPassportCodec.encode(passport)
+        }
+    }
+
     suspend fun resume(id: Long, context: DownloadItemContext = EmptyContext) {
         if (!beginStartCommand()) return
         try {
