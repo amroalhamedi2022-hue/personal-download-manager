@@ -31,10 +31,10 @@ android {
         applicationId = getApplicationPackageName()
         // Keep Android updates monotonic even on untagged development branches.
         // Second production version baseline; increment for every delivered update.
-        val androidBaselineCode = 524293
+        val androidBaselineCode = 524294
         val sourceVersionCode = getAppVersion().convertToVersionCode()
         versionCode = maxOf(androidBaselineCode, sourceVersionCode)
-        versionName = if (sourceVersionCode < androidBaselineCode) "1.0.5" else getAppVersionString()
+        versionName = if (sourceVersionCode < androidBaselineCode) "1.0.6" else getAppVersionString()
     }
     compileSdk = compileSdkVersion
     namespace = "com.abdownloadmanager.android"
