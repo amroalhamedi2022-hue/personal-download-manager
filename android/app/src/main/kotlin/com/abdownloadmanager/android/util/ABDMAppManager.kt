@@ -14,6 +14,8 @@ import com.abdownloadmanager.android.pages.onboarding.permissions.PermissionMana
 import com.abdownloadmanager.android.service.DownloadSystemService
 import com.abdownloadmanager.android.service.KeepAliveServiceReason
 import com.abdownloadmanager.android.storage.AppSettingsStorage
+import com.abdownloadmanager.shared.storage.appsettings.PlatformDefaultSettings
+import java.io.File
 import com.abdownloadmanager.resources.Res
 import com.abdownloadmanager.shared.ApplicationBackgroundTracker
 import com.abdownloadmanager.shared.pagemanager.NotificationSender
@@ -80,9 +82,26 @@ class ABDMAppManager(
     suspend fun startDownloadSystem() {
         downloadSystemBooted.action {
             downloadSystem.boot()
+            migrateLegacyDefaultCategoryFolders()
             keepAwakeManager.boot()
             registerReceivers()
             registerDownloadEventNotifications()
+        }
+    }
+
+    // Only migrate stock category destinations, not existing download item paths or custom destinations.
+    private fun migrateLegacyDefaultCategoryFolders() {
+        val current = PlatformDefaultSettings.defaultDownloadFolder
+        if (appSettingsStorage.defaultDownloadFolder.value != current) return
+        val old = PlatformDefaultSettings.legacyDefaultDownloadFolder
+        val stockFolders = mapOf(0L to "Compressed", 1L to "Programs", 2L to "Videos",
+            3L to "Music", 4L to "Pictures", 5L to "Documents")
+        val manager = downloadSystem.categoryManager
+        for ((id, name) in stockFolders) {
+            val category = manager.getCategoryById(id) ?: continue
+            if (category.path == File(old, name).absolutePath) {
+                manager.updateCategory(id) { it.copy(path = File(current, name).absolutePath) }
+            }
         }
     }
 
