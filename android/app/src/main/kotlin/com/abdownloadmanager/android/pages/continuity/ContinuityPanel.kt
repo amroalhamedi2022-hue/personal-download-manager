@@ -1,6 +1,8 @@
 package com.abdownloadmanager.android.pages.continuity
 
 import android.content.Context
+import android.content.ClipboardManager
+import android.content.ClipData
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -78,6 +80,16 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
     var busy by remember { mutableStateOf(false) }
     var stop by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingBundle by remember { mutableStateOf<String?>(null) }
+    var pendingAssembly by remember { mutableStateOf<String?>(null) }
+    var offer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
+    var invitation by remember { mutableStateOf("") }
+    var incomingCode by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var localVerified by remember { mutableStateOf<Long?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { offer?.close() }
+    }
 
     suspend fun refresh() {
         val s = store ?: return
@@ -121,12 +133,59 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
                 s.importPassport(bytes)
             }
             selected = imported.passport.manifest.downloadId
-            url = ""
+            url = ""; localVerified = null
             refresh()
             notice = "Imported progress is last-known across devices, not a local completed file."
         }
     }
 
+    val bundleSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val id = pendingBundle
+        pendingBundle = null
+        if (uri != null && id != null) runOperation {
+            val s = requireNotNull(store)
+            withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use {
+                    ContinuityBundle.write(s, id, it.buffered())
+                }
+            }
+            notice = "Part archive exported. It contains real file bytes; share only with trusted devices."
+        }
+    }
+    val bundleOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runOperation {
+            val s = requireNotNull(store)
+            val imported = withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openInputStream(uri)).use {
+                    ContinuityBundle.read(s, it.buffered(), selected)
+                }
+            }
+            selected = imported.passport.manifest.downloadId
+            refresh()
+            localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
+            notice = "Verified archive parts imported."
+        }
+    }
+    val assemblySave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val id = pendingAssembly
+        pendingAssembly = null
+        if (uri != null && id != null) runOperation {
+            val s = requireNotNull(store)
+            val verified = withContext(Dispatchers.IO) {
+                val staging = java.nio.file.Files.createTempDirectory(context.filesDir.toPath(), "hg-final-").toFile()
+                try {
+                    val file = staging.resolve("verified.bin")
+                    val result = s.assemble(id, file)
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
+                        file.inputStream().use { it.copyTo(output, 64 * 1024) }
+                    }
+                    result
+                } finally { staging.deleteRecursively() }
+            }
+            notice = if (verified.matchesExpectedHash) "File saved · original SHA-256 matched." else
+                "File saved · all recorded range checks passed. No trusted original checksum was supplied."
+        }
+    }
     val current = tasks.firstOrNull { it.passport.manifest.downloadId == selected }
     Dialog(onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy)) {
@@ -138,11 +197,12 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
             Text("Continue anywhere · preview")
             Text("Only metadata travels at handoff. Keep all original parts until verified assembly.")
             ContinuityAction("Import .hget", !busy && store != null) { open.launch(arrayOf("*/*")) }
+            ContinuityAction("Import parts from file (.hgparts)", !busy && store != null) { bundleOpen.launch(arrayOf("*/*")) }
             if (tasks.isNotEmpty()) Text("Continuity tasks")
             for (task in tasks) {
                 val m = task.passport.manifest
                 ContinuityAction(m.fileName + if (selected == m.downloadId) " · selected" else "", !busy) {
-                    selected = m.downloadId; url = ""
+                    selected = m.downloadId; url = ""; localVerified = null
                 }
             }
             if (current != null) {
@@ -182,15 +242,107 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
                         save.launch("continuity.hget")
                     }
                 }
+                Text("Assembly & transfer")
+                localVerified?.let { Text("Verified on this device: $it / ${m.fileSize} bytes") }
+                ContinuityAction("Check local parts", !busy) {
+                    runOperation {
+                        localVerified = withContext(Dispatchers.IO) {
+                            requireNotNull(store).verifiedLocalBytes(m.downloadId)
+                        }
+                    }
+                }
+                ContinuityAction("Export local parts (.hgparts)", !busy) {
+                    pendingBundle = m.downloadId
+                    bundleSave.launch("continuity.hgparts")
+                }
+                ContinuityAction("Assemble final file", !busy && coverage.allBytesClaimed) {
+                    runOperation {
+                        val s = requireNotNull(store)
+                        val count = withContext(Dispatchers.IO) { s.verifiedLocalBytes(m.downloadId) }
+                        localVerified = count
+                        if (count != m.fileSize) notice = "Some parts are still on another device."
+                        else {
+                            pendingAssembly = m.downloadId
+                            assemblySave.launch(m.fileName)
+                        }
+                    }
+                }
+                Text("Direct LAN transfer · invitation only")
+                ContinuityAction("Find local addresses", !busy) {
+                    runOperation {
+                        address = withContext(Dispatchers.IO) {
+                            java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                                .flatMap { it.inetAddresses.toList() }
+                                .filterIsInstance<java.net.Inet4Address>()
+                                .firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }
+                                ?.hostAddress.orEmpty()
+                        }
+                        if (address.isBlank()) notice = "No local IPv4 address found. Connect to Wi-Fi or hotspot."
+                    }
+                }
+                Text("Sender local IPv4 address")
+                ContinuityInput(address, { address = it }, !busy)
+                ContinuityAction("Offer my verified parts", !busy && address.isNotBlank()) {
+                    runOperation {
+                        val s = requireNotNull(store)
+                        val active = withContext(Dispatchers.IO) { ContinuityLan.offer(address) }
+                        offer = active
+                        invitation = active.code
+                        try {
+                            withContext(Dispatchers.IO) { active.serve(s, m.downloadId) }
+                            notice = "Local transfer sent. Keep original parts until the other device verifies."
+                        } finally { active.close(); offer = null; invitation = "" }
+                    }
+                }
+                if (invitation.isNotEmpty()) {
+                    Text("One-use secret invitation. Send privately to the receiving device.")
+                    Text(invitation)
+                    ContinuityAction("Copy invitation", true) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet LAN invitation", invitation))
+                    }
+                    ContinuityAction("Cancel invitation", true) { offer?.close() }
+                }
+                Text("Receiver: paste invitation")
+                ContinuityInput(incomingCode, { incomingCode = it }, !busy)
+                ContinuityAction("Receive parts over LAN", !busy && incomingCode.isNotBlank()) {
+                    val code = incomingCode
+                    incomingCode = ""
+                    runOperation {
+                        val s = requireNotNull(store)
+                        val imported = withContext(Dispatchers.IO) {
+                            val verified = s.verifiedLocalReceipts(m.downloadId).map { it.range }.toSet()
+                            val wanted = if (coverage.allBytesClaimed)
+                                coverage.covered.filterNot { it in verified }.toSet() else null
+                            require(wanted == null || wanted.isNotEmpty()) { "All parts are local" }
+                            ContinuityLan.receive(s, m.downloadId, code, wanted)
+                        }
+                        refresh()
+                        localVerified = withContext(Dispatchers.IO) {
+                            s.verifiedLocalBytes(imported.passport.manifest.downloadId)
+                        }
+                        notice = "Local transfer received and verified."
+                    }
+                }
             }
-            if (busy) ContinuityAction("Stop after current chunk", true) { stop = true }
+            if (busy && offer == null) ContinuityAction("Stop after current download chunk", true) { stop = true }
             Text("Export an existing HTTP download")
             for ((id, name) in existing.take(50)) {
                 ContinuityAction("Pause & export · $name", !busy && store != null) {
                     val device = requireNotNull(store).deviceId
                     runOperation {
-                        pendingExport = GlobalContext.get().get<DownloadManager>().exportContinuityPassport(
-                            id, "$device:$id", device, System.currentTimeMillis())
+                        val s = requireNotNull(store)
+                        val continuityId = "$device:$id"
+                        val saved = withContext(Dispatchers.IO) { s.load(continuityId) }
+                        if (saved == null) {
+                            GlobalContext.get().get<DownloadManager>().exportContinuityPassport(
+                                id, continuityId, device, System.currentTimeMillis(),
+                                onCaptured = { passport, file -> s.registerOriginal(passport, file) })
+                        }
+                        pendingExport = withContext(Dispatchers.IO) { s.exportPassport(continuityId) }
+                        selected = continuityId
+                        localVerified = null
+                        refresh()
                         save.launch("continuity.hget")
                     }
                 }
@@ -199,6 +351,14 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -
             ContinuityAction("Close", !busy, onDismiss)
         }
     }
+}
+
+@Composable
+private fun ContinuityInput(value: String, change: (String) -> Unit, enabled: Boolean) {
+    BasicTextField(value, change, enabled = enabled, singleLine = true,
+        textStyle = TextStyle(color = myColors.onBackground),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+            .background(myColors.surface).padding(12.dp))
 }
 
 @Composable

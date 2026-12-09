@@ -38,7 +38,7 @@ object ContinuityLan {
         val octets = text.split('.')
         require(octets.size == 4 && octets.all { p ->
             p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } &&
-                p.toIntOrNull() in 0..255
+                p.toIntOrNull()?.let { it in 0..255 } == true
         })
         val address = InetAddress.getByAddress(octets.map { it.toInt().toByte() }.toByteArray()) as Inet4Address
         require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress)
