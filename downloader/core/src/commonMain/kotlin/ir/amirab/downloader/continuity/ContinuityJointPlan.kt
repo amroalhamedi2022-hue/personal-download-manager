@@ -24,11 +24,20 @@ data class ContinuityJointPlan(
     val mode: JointMode,
     val devices: List<JointDevice>,
     val assignments: List<JointAssignment>,
+    val previousPlanId: String? = null,
+    val previousFreezes: List<JointFreeze> = emptyList(),
 ) {
     fun validate() {
         require(planId.isNotBlank() && planId.length <= 128)
         require(devices.size in 2..32 && devices.map { it.id }.distinct().size == devices.size)
         val initial = base.validate()
+        if (previousPlanId == null) require(previousFreezes.isEmpty())
+        else {
+            require(previousPlanId.isNotBlank() && previousPlanId.length <= 128 && previousPlanId != planId)
+            require(previousFreezes.size in 2..32 && previousFreezes.map { it.deviceId }.distinct().size == previousFreezes.size)
+            require(previousFreezes.any { it.deviceId == devices.first().id })
+            require(previousFreezes.all { it.receiptDigest == JointFreeze.digest(it.deviceId, base) })
+        }
         val ids = devices.map { it.id }.toSet()
         require(assignments.isNotEmpty() && assignments.size <= ContinuityCoverage.MAX_RECEIPTS)
         require(assignments.all { it.deviceId in ids })

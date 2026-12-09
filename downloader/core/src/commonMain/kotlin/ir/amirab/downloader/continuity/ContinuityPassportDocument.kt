@@ -14,10 +14,12 @@ data class ContinuityPassportDocument(
     val passport: ContinuityPassport,
     val jointPlan: ContinuityJointPlan? = null,
     val documentVersion: Int = 1,
+    val freezes: List<JointFreeze> = emptyList(),
 ) {
     fun validate() {
         require(documentVersion == 1)
         val coverage = passport.validate()
+        require(jointPlan != null || freezes.isEmpty())
         jointPlan?.let { plan ->
             plan.validate()
             val base = plan.base
@@ -31,6 +33,7 @@ data class ContinuityPassportDocument(
             val claims = coverage.receipts.toHashSet()
             require(claims.containsAll(initial.receipts))
             require(claims.all(plan::accepts))
+            validateFreezes(plan, passport, freezes)
         }
     }
 }

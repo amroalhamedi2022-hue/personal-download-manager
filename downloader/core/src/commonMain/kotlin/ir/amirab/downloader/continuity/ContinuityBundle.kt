@@ -18,7 +18,7 @@ object ContinuityBundle {
     fun write(store: ContinuityTaskStore, id: String, output: OutputStream,
               requested: Set<ContinuityRange>? = null) {
         val state = requireNotNull(store.load(id))
-        val passport = ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan))
+        val passport = ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan, freezes = state.freezes))
         val receipts = state.passport.manifest.receipts
         val available = store.verifiedLocalReceipts(id)
             .filter { requested == null || it.range in requested }

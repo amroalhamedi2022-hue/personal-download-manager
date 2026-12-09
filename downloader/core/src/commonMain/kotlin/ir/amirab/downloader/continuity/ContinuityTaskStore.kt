@@ -29,6 +29,8 @@ data class ContinuityTaskState(
     val originalSource: ContinuityOriginalSource? = null,
     val lastAssembly: ContinuityAssemblyRecord? = null,
     val jointPlan: ContinuityJointPlan? = null,
+    val freezes: List<JointFreeze> = emptyList(),
+    val measuredBytesPerSecond: Long = 0,
 )
 
 /**
@@ -63,12 +65,15 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require(source.receipts.all { it in claims && it.deviceId == deviceId })
             require(source.receipts.distinctBy { it.range }.size == source.receipts.size)
         }
+        require(state.measuredBytesPerSecond >= 0)
+        require(state.jointPlan != null || state.freezes.isEmpty())
         state.jointPlan?.let { plan ->
             plan.validate()
             require(sameIdentity(plan.base, state.passport))
             require(claims.containsAll(plan.base.manifest.receipts))
             require(state.passport.manifest.receipts.all(plan::accepts))
             require(plan.devices.any { it.id == deviceId })
+            validateFreezes(plan, state.passport, state.freezes)
         }
         state.lastAssembly?.let {
             require(it.size == state.passport.manifest.fileSize && it.verifiedAt >= 0)
@@ -134,6 +139,44 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         return (old ?: ContinuityTaskState(plan.base)).copy(jointPlan = plan).also { persist(it) }
     }
 
+    /** Stop fetching under this allocation permanently, until a valid
+     * successor arrives. Store lock serializes this with the current chunk. */
+    @Synchronized
+    fun freezeJointPlan(id: String): ContinuityTaskState {
+        val state = requireNotNull(load(id))
+        val plan = requireNotNull(state.jointPlan)
+        if (state.freezes.any { it.deviceId == deviceId }) return state
+        val ack = JointFreeze(deviceId, JointFreeze.digest(deviceId, state.passport), state.measuredBytesPerSecond)
+        return state.copy(freezes = mergeFreezes(state.freezes, listOf(ack))).also { persist(it) }
+    }
+
+    /** All previous workers must have explicitly frozen. The first device is
+     * the coordinator, and may issue exactly one successor from this state.
+     * Unknown speeds use the mean of positive samples, or equal weights.
+     * No silent reassignment of offline devices. */
+    @Synchronized
+    fun rebalanceJointPlan(id: String, deviceIds: List<String>): ContinuityTaskState {
+        val state = requireNotNull(load(id))
+        val plan = requireNotNull(state.jointPlan)
+        require(plan.devices.first().id == deviceId) { "Only the plan coordinator can rebalance" }
+        require(deviceIds.firstOrNull() == deviceId)
+        require(state.freezes.map { it.deviceId }.toSet() == plan.devices.map { it.id }.toSet()) {
+            "Every previous worker must confirm a durable stop"
+        }
+        val samples = state.freezes.associate { it.deviceId to it.bytesPerSecond }
+        val known = samples.values.filter { it > 0 }
+        val fallback = if (known.isEmpty()) 1.0 else known.map { it.toDouble() }.average()
+        val speeds = deviceIds.map { (samples[it] ?: 0).takeIf { n -> n > 0 }?.toDouble() ?: fallback }
+        val maximum = speeds.maxOrNull() ?: error("No workers")
+        val devices = deviceIds.mapIndexed { i, id -> JointDevice(id, (speeds[i] / maximum * 1_000_000).toInt().coerceIn(1, 1_000_000)) }
+        val next = ContinuityJointPlan.create(state.passport, devices, JointMode.WEIGHTED)
+            .copy(previousPlanId = plan.planId, previousFreezes = state.freezes)
+        val updated = state.copy(jointPlan = next, freezes = emptyList())
+        ContinuityDocumentCodec.encode(ContinuityPassportDocument(updated.passport, next))
+        persist(updated)
+        return updated
+    }
+
     /** Accept a new task or strictly compatible, non-regressing snapshot.
      * A stale compatible import is idempotent; divergent claims are rejected.
      * Explicit transfer/merge protocols will resolve such conflicts later.
@@ -145,15 +188,35 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val m = incoming.manifest
         val incomingPlan = document.jointPlan
         val old = load(m.downloadId)
+        // A retired worker's immediately preceding archive can still contribute
+        // known parts, but must never reactivate that old allocation.
+        val active = old?.jointPlan
+        if (active != null && incomingPlan != null && active.previousPlanId == incomingPlan.planId) {
+            require(sameIdentity(old.passport, incoming))
+            require(active.base.manifest.receipts.toSet().containsAll(m.receipts)) { "Late claims from retired plan" }
+            return old
+        }
         if (incomingPlan != null) require(incomingPlan.devices.any { it.id == deviceId }) {
             "Device is not assigned to this plan"
         }
         if (old == null) {
             require(m.receipts.none { it.deviceId == deviceId }) { "Unknown local claims" }
-            return ContinuityTaskState(incoming, jointPlan = incomingPlan).also { persist(it) }
+            require(document.freezes.none { it.deviceId == deviceId }) { "Unknown local freeze" }
+            return ContinuityTaskState(incoming, jointPlan = incomingPlan, freezes = document.freezes).also { persist(it) }
         }
-        require(incomingPlan == null || old.jointPlan == null || old.jointPlan == incomingPlan) {
-            "Conflicting joint plan"
+        if (incomingPlan != null && active != null && incomingPlan != active) {
+            require(incomingPlan.previousPlanId == active.planId &&
+                incomingPlan.devices.first().id == active.devices.first().id) { "Conflicting joint plan" }
+            require(sameIdentity(old.passport, incoming))
+            val own = old.freezes.singleOrNull { it.deviceId == deviceId } ?: error("Freeze the current allocation first")
+            require(own in incomingPlan.previousFreezes)
+            require(incomingPlan.previousFreezes.map { it.deviceId }.toSet() == active.devices.map { it.id }.toSet())
+            require(incomingPlan.previousFreezes.containsAll(old.freezes))
+            require(incomingPlan.base.manifest.receipts.all(active::accepts))
+            require(incomingPlan.base.manifest.receipts.toSet().containsAll(old.passport.manifest.receipts))
+            require(m.receipts.filter { it.deviceId == deviceId }.all { it in old.passport.manifest.receipts })
+            require(document.freezes.none { it.deviceId == deviceId })
+            return old.copy(passport = incoming, jointPlan = incomingPlan, freezes = document.freezes).also { persist(it) }
         }
         // Adopt the plan and merged receipts in one durable write, never a
         // half-imported plan followed by a potentially failing progress import.
@@ -171,14 +234,18 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require((newClaims - priorClaims).none { it.deviceId == deviceId }) { "Unknown local claims" }
             val merged = (priorClaims + newClaims).toList().sortedWith(
                 compareBy<ContinuityReceipt> { it.range.start }.thenBy { it.deviceId })
+            require(document.freezes.filter { it.deviceId == deviceId }.all { it in old.freezes }) {
+                "Only this device may freeze its local allocation"
+            }
+            val freezes = mergeFreezes(old.freezes, document.freezes)
             if (merged.toSet() == priorClaims) {
-                if (old.jointPlan != null) return old
-                return old.copy(jointPlan = plan).also { persist(it) }
+                if (old.jointPlan != null && freezes == old.freezes) return old
+                return old.copy(jointPlan = plan, freezes = freezes).also { persist(it) }
             }
             val latest = maxOf(previous.generation, m.generation)
             require(latest < Long.MAX_VALUE)
             val updated = old.copy(passport = old.passport.copy(manifest =
-                previous.copy(generation = latest + 1, receipts = merged)), jointPlan = plan)
+                previous.copy(generation = latest + 1, receipts = merged)), jointPlan = plan, freezes = freezes)
             persist(updated)
             return updated
         }
@@ -220,7 +287,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
     @Synchronized
     fun exportPassport(id: String): ByteArray =
         requireNotNull(load(id)).let { state ->
-            ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan))
+            ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan, freezes = state.freezes))
         }
 
     /** One bounded, durable chunk per call; callers may stop between chunks.
@@ -232,6 +299,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val state = requireNotNull(load(id))
         val passport = state.passport
         val coverage = passport.validate()
+        check(state.freezes.none { it.deviceId == deviceId }) { "Allocation is frozen; import a successor plan" }
         val range = if (state.jointPlan != null) state.jointPlan.nextRange(deviceId, coverage) ?: return state
         else {
             val missing = coverage.missing().firstOrNull() ?: return state
@@ -240,12 +308,18 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         require(passport.manifest.generation < Long.MAX_VALUE)
         require(passport.manifest.receipts.size < ContinuityCoverage.MAX_RECEIPTS)
         val fileId = UUID.randomUUID().toString()
+        val started = System.nanoTime()
         val receipt = fetcher.fetch(passport, currentUrl, range, deviceId, fileFor(id, fileId))
+        val elapsed = (System.nanoTime() - started).coerceAtLeast(1L)
+        val sample = (range.length.toDouble() * 1_000_000_000.0 / elapsed).toLong().coerceAtLeast(1L)
+        val measured = if (state.measuredBytesPerSecond == 0L) sample
+            else (state.measuredBytesPerSecond * 0.7 + sample * 0.3).toLong().coerceAtLeast(1L)
         val m = passport.manifest
         val next = state.copy(
             passport = passport.copy(manifest = m.copy(generation = m.generation + 1,
                 receipts = m.receipts + receipt)),
             localParts = state.localParts + ContinuityLocalPart(receipt, fileId),
+            measuredBytesPerSecond = measured,
         )
         persist(next)
         return next
