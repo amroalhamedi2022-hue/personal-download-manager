@@ -215,6 +215,7 @@ fun HomePage(component: HomeComponent) {
     }
     val isOverlayVisible by component.isOverlayVisible.collectAsState()
     val drawerOpen by component.isMainMenuShowing.collectAsState()
+    var showContinuity by remember { mutableStateOf(false) }
     var showManagement by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var menuBounds by remember { mutableStateOf(Rect.Zero) }
@@ -464,6 +465,10 @@ fun HomePage(component: HomeComponent) {
                         closeDrawer()
                         component.showDownloads(DefinedStatusCategories.Finished)
                     }
+                    DrawerItem(MyIcons.share, "Continuity") {
+                        closeDrawer()
+                        showContinuity = true
+                    }
                     DrawerItem(MyIcons.settings, myStringResource(Res.string.settings)) {
                         closeDrawer()
                         component.openSettings()
@@ -489,6 +494,12 @@ fun HomePage(component: HomeComponent) {
         }
     }
 
+    if (showContinuity) {
+        com.abdownloadmanager.android.pages.continuity.ContinuityPanel(
+            existing = unfinished.map { it.id to it.name },
+            onDismiss = { showContinuity = false },
+        )
+    }
     val bulkLinksVisible by component.bulkLinksVisible.collectAsState()
     if (bulkLinksVisible) {
         BulkLinksDialog(onDismiss = component::closeBulkLinks, onReview = component::reviewBulkLinks)

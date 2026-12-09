@@ -1,0 +1,255 @@
+package com.abdownloadmanager.android.pages.continuity
+
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalContext
+import com.abdownloadmanager.android.ui.LiquidProgressClock
+import com.abdownloadmanager.android.ui.LiquidProgressTrack
+import com.abdownloadmanager.shared.ui.widget.Text
+import com.abdownloadmanager.shared.util.ui.myColors
+import ir.amirab.downloader.DownloadManager
+import ir.amirab.downloader.continuity.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import org.koin.core.context.GlobalContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.util.UUID
+
+/** Single in-process instance; files are app-private and no work runs when idle. */
+private object AndroidContinuity {
+    private var store: ContinuityTaskStore? = null
+    @Synchronized fun store(context: Context): ContinuityTaskStore {
+        store?.let { return it }
+        val prefs = context.getSharedPreferences("continuity", Context.MODE_PRIVATE)
+        val id = prefs.getString("deviceId", null) ?: UUID.randomUUID().toString().also {
+            check(prefs.edit().putString("deviceId", it).commit())
+        }
+        return ContinuityTaskStore(File(context.filesDir, "continuity"), id).also { store = it }
+    }
+}
+
+private fun InputStream.readPassport(): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        val n = read(buffer)
+        if (n < 0) break
+        if (n == 0) error("Unable to read passport")
+        require(out.size() <= ContinuityPassportCodec.MAX_BYTES - n)
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
+}
+
+@Composable
+internal fun ContinuityPanel(existing: List<Pair<Long, String>>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var store by remember { mutableStateOf<ContinuityTaskStore?>(null) }
+    var tasks by remember { mutableStateOf<List<ContinuityTaskState>>(emptyList()) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var url by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var stop by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<ByteArray?>(null) }
+
+    suspend fun refresh() {
+        val s = store ?: return
+        tasks = withContext(Dispatchers.IO) { s.list() }
+        if (selected == null) selected = tasks.firstOrNull()?.passport?.manifest?.downloadId
+    }
+    fun runOperation(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        stop = false
+        notice = ""
+        scope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { notice = "Operation failed. Existing data was retained; check the source or storage and retry." }
+            finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            store = withContext(Dispatchers.IO) { AndroidContinuity.store(context.applicationContext) }
+            refresh()
+        } catch (_: Exception) { notice = "Unable to open Continuity storage." }
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val bytes = pendingExport
+        pendingExport = null
+        if (uri != null && bytes != null) runOperation {
+            withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { it.write(bytes) }
+            }
+            notice = "Passport saved. Share only with a trusted device."
+        }
+    }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runOperation {
+            val s = requireNotNull(store)
+            val imported = withContext(Dispatchers.IO) {
+                val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readPassport() }
+                s.importPassport(bytes)
+            }
+            selected = imported.passport.manifest.downloadId
+            url = ""
+            refresh()
+            notice = "Imported progress is last-known across devices, not a local completed file."
+        }
+    }
+
+    val current = tasks.firstOrNull { it.passport.manifest.downloadId == selected }
+    Dialog(onDismissRequest = { if (!busy) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy)) {
+        Column(Modifier.fillMaxWidth(.94f).widthIn(max = 580.dp).heightIn(max = 720.dp)
+            .clip(RoundedCornerShape(24.dp)).background(myColors.background)
+            .padding(20.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("HyperGet Continuity")
+            Text("Continue anywhere · preview")
+            Text("Only metadata travels at handoff. Keep all original parts until verified assembly.")
+            ContinuityAction("Import .hget", !busy && store != null) { open.launch(arrayOf("*/*")) }
+            if (tasks.isNotEmpty()) Text("Continuity tasks")
+            for (task in tasks) {
+                val m = task.passport.manifest
+                ContinuityAction(m.fileName + if (selected == m.downloadId) " · selected" else "", !busy) {
+                    selected = m.downloadId; url = ""
+                }
+            }
+            if (current != null) {
+                val m = current.passport.manifest
+                val coverage = current.passport.validate()
+                val percent = (coverage.downloadedBytes.toDouble() / m.fileSize * 100).toInt()
+                Text(m.fileName)
+                Text("$percent% · ${coverage.downloadedBytes} / ${m.fileSize} bytes")
+                DeviceProgress(coverage, store?.deviceId, busy)
+                Text(if (coverage.allBytesClaimed) "All bytes claimed · awaiting verified assembly" else "Missing ranges remain")
+                if (!coverage.allBytesClaimed) {
+                    Text("Current download URL (required; not stored in passport)")
+                    BasicTextField(url, { url = it }, enabled = !busy,
+                        textStyle = TextStyle(color = myColors.onBackground),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .background(myColors.surface).padding(12.dp), singleLine = true)
+                    ContinuityAction("Continue download", !busy && url.isNotBlank()) {
+                        val s = requireNotNull(store)
+                        val link = url
+                        runOperation {
+                            val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
+                                .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build())
+                            while (!stop) {
+                                val next = withContext(Dispatchers.IO) { s.fetchNext(m.downloadId, link, fetcher) }
+                                refresh()
+                                if (next.passport.validate().allBytesClaimed) break
+                            }
+                            notice = if (stop) "Paused after the last committed chunk." else "Downloaded · assembly pending."
+                        }
+                    }
+                }
+                ContinuityAction("Export updated .hget", !busy) {
+                    runOperation {
+                        pendingExport = withContext(Dispatchers.IO) {
+                            requireNotNull(store).exportPassport(m.downloadId)
+                        }
+                        save.launch("continuity.hget")
+                    }
+                }
+            }
+            if (busy) ContinuityAction("Stop after current chunk", true) { stop = true }
+            Text("Export an existing HTTP download")
+            for ((id, name) in existing.take(50)) {
+                ContinuityAction("Pause & export · $name", !busy && store != null) {
+                    val device = requireNotNull(store).deviceId
+                    runOperation {
+                        pendingExport = GlobalContext.get().get<DownloadManager>().exportContinuityPassport(
+                            id, "$device:$id", device, System.currentTimeMillis())
+                        save.launch("continuity.hget")
+                    }
+                }
+            }
+            if (notice.isNotBlank()) Text(notice)
+            ContinuityAction("Close", !busy, onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun ContinuityAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(myColors.surface).clickable(enabled = enabled, onClick = onClick).padding(12.dp)) {
+        Text(label, color = myColors.onBackground.copy(alpha = if (enabled) 1f else .45f))
+    }
+}
+
+private fun deviceColor(id: String): Color {
+    val palette = listOf(Color(0xFF0D9488), Color(0xFF3B82F6), Color(0xFF8B5CF6),
+        Color(0xFFD97706), Color(0xFFDB2777), Color(0xFF65A30D))
+    return palette[(id.hashCode() and Int.MAX_VALUE) % palette.size]
+}
+
+@Composable
+private fun DeviceProgress(coverage: ContinuityCoverage, localId: String?, busy: Boolean) {
+    val unique = coverage.receipts.distinctBy { it.range }
+    val groups = unique.groupBy { it.deviceId }.toSortedMap()
+    val total = coverage.fileSize.toDouble()
+    val track = myColors.surface
+    LiquidProgressClock(busy) {
+        Row(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(8.dp))) {
+            for ((id, parts) in groups) {
+                val fraction = (parts.sumOf { it.range.length } / total).toFloat()
+                if (fraction > 0f) {
+                    val color = deviceColor(id)
+                    LiquidProgressTrack(1f, listOf(color.copy(alpha = .8f), color),
+                        listOf(color.copy(alpha = .5f), color.copy(alpha = .7f)),
+                        vivid = busy && id == localId, active = busy && id == localId,
+                        modifier = Modifier.weight(fraction).fillMaxHeight(), bubbleCount = 2,
+                        compact = true, unfilledTrackColor = track)
+                }
+            }
+            val remaining = ((coverage.fileSize - coverage.downloadedBytes) / total).toFloat()
+            if (remaining > 0f) Box(Modifier.weight(remaining).fillMaxHeight().background(track))
+        }
+    }
+    Canvas(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(track)) {
+        for (part in unique) {
+            val x = (part.range.start / total * size.width).toFloat()
+            val end = (part.range.endExclusive / total * size.width).toFloat()
+            drawRect(deviceColor(part.deviceId), Offset(x, 0f), Size((end - x).coerceAtLeast(0f), size.height))
+        }
+    }
+    for ((id, parts) in groups) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(10.dp).background(deviceColor(id), RoundedCornerShape(3.dp)))
+            Text((if (id == localId) "This device" else "Device " + id.take(8)) +
+                " · ${parts.sumOf { it.range.length }} bytes")
+        }
+    }
+}
