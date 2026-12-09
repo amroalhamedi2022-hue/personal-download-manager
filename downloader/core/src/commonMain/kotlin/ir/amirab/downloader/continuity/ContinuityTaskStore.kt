@@ -140,6 +140,19 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         return (old ?: ContinuityTaskState(plan.base)).copy(jointPlan = plan).also { persist(it) }
     }
 
+    @Synchronized
+    fun createRemoteDownload(passport: ContinuityPassport, target: String): ContinuityTaskState {
+        val id = passport.manifest.downloadId
+        require(load(id) == null) { "Task already exists" }
+        require(passport.manifest.receipts.isEmpty()) { "New remote download must have no existing parts" }
+        val plan = ContinuityJointPlan.handoff(passport, deviceId, target)
+        val freeze = JointFreeze(deviceId, JointFreeze.digest(deviceId, passport))
+        val state = ContinuityTaskState(passport, jointPlan = plan, freezes = listOf(freeze), localPaused = true)
+        ContinuityDocumentCodec.encode(ContinuityPassportDocument(passport, plan, freezes = state.freezes))
+        persist(state)
+        return state
+    }
+
     /** Atomically stop the sending device and assign every missing range to
      * one named target. A previous allocation must be fully frozen; a passive
      * former sender already has a durable freeze in the handoff document.

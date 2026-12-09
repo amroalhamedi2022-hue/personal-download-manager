@@ -66,4 +66,29 @@ class ContinuityExclusiveHandoffTest {
             assertTrue(sent.freezes.any { it.deviceId=="tablet" })
         } finally { server.stop(0); root.deleteRecursively() }
     }
+
+    @Test fun freshRemoteDownloadIsTargetBoundAndContainsNoPayloadOrPlainUrl() {
+        val root = Files.createTempDirectory("hg-new-remote").toFile()
+        try {
+            val url = "https://example.org/file?token=private-source"
+            val p = ContinuityPassport(ContinuityManifest(downloadId="new",fileName="file.bin",
+                fileSize=100,generation=0,receipts=emptyList()),continuityResourceFingerprint(url),"\"v1\"")
+            val a = ContinuityTaskStore(root.resolve("a"),"a")
+            val b = ContinuityTaskStore(root.resolve("b"),"b")
+            val state = a.createRemoteDownload(p,"b")
+            assertTrue(state.localPaused)
+            assertTrue(state.freezes.any { it.deviceId=="a" })
+            assertFails { a.createRemoteDownload(p,"c") }
+            val doc = ContinuityDocumentCodec.decode(a.exportPassport("new"))
+            val sealed = ContinuityProtectedPassport.seal(doc,url)
+            assertFalse(sealed.bytes.decodeToString().contains(url))
+            assertFails { ContinuityProtectedPassport.open(sealed.bytes,"A".repeat(43)) }
+            val opened = ContinuityProtectedPassport.open(sealed.bytes,sealed.code)
+            assertEquals(url,opened.url)
+            assertEquals(0L,b.importPassport(ContinuityDocumentCodec.encode(opened.document)).passport.validate().downloadedBytes)
+            assertEquals(100L,b.load("new")!!.jointPlan!!.assignments.sumOf { it.range.length })
+            assertFails { ContinuityTaskStore(root.resolve("c"),"c").importPassport(a.exportPassport("new")) }
+            assertFails { a.setLocalPaused("new",false) }
+        } finally { root.deleteRecursively() }
+    }
 }
