@@ -26,12 +26,15 @@ data class ContinuityJointPlan(
     val assignments: List<JointAssignment>,
     val previousPlanId: String? = null,
     val previousFreezes: List<JointFreeze> = emptyList(),
+    val retiredPlanIds: List<String> = emptyList(),
 ) {
     fun validate() {
         require(planId.isNotBlank() && planId.length <= 128)
         require(devices.size in 2..32 && devices.map { it.id }.distinct().size == devices.size)
         val initial = base.validate()
-        if (previousPlanId == null) require(previousFreezes.isEmpty())
+        require(retiredPlanIds.size <= 128 && retiredPlanIds.distinct().size == retiredPlanIds.size &&
+            retiredPlanIds.all { it.isNotBlank() && it.length <= 128 && it != planId && it != previousPlanId })
+        if (previousPlanId == null) require(previousFreezes.isEmpty() && retiredPlanIds.isEmpty())
         else {
             require(previousPlanId.isNotBlank() && previousPlanId.length <= 128 && previousPlanId != planId)
             require(previousFreezes.size in 2..32 && previousFreezes.map { it.deviceId }.distinct().size == previousFreezes.size)

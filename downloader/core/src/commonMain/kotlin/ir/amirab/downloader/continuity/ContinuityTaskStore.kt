@@ -170,7 +170,8 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val maximum = speeds.maxOrNull() ?: error("No workers")
         val devices = deviceIds.mapIndexed { i, id -> JointDevice(id, (speeds[i] / maximum * 1_000_000).toInt().coerceIn(1, 1_000_000)) }
         val next = ContinuityJointPlan.create(state.passport, devices, JointMode.WEIGHTED)
-            .copy(previousPlanId = plan.planId, previousFreezes = state.freezes)
+            .copy(previousPlanId = plan.planId, previousFreezes = state.freezes,
+                retiredPlanIds = plan.retiredPlanIds + listOfNotNull(plan.previousPlanId))
         val updated = state.copy(jointPlan = next, freezes = emptyList())
         ContinuityDocumentCodec.encode(ContinuityPassportDocument(updated.passport, next))
         persist(updated)
@@ -188,10 +189,11 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val m = incoming.manifest
         val incomingPlan = document.jointPlan
         val old = load(m.downloadId)
-        // A retired worker's immediately preceding archive can still contribute
+        // A retired worker's archived snapshot can still contribute
         // known parts, but must never reactivate that old allocation.
         val active = old?.jointPlan
-        if (active != null && incomingPlan != null && active.previousPlanId == incomingPlan.planId) {
+        if (old != null && active != null && incomingPlan != null &&
+            (active.previousPlanId == incomingPlan.planId || incomingPlan.planId in active.retiredPlanIds)) {
             require(sameIdentity(old.passport, incoming))
             require(active.base.manifest.receipts.toSet().containsAll(m.receipts)) { "Late claims from retired plan" }
             return old
@@ -212,6 +214,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require(own in incomingPlan.previousFreezes)
             require(incomingPlan.previousFreezes.map { it.deviceId }.toSet() == active.devices.map { it.id }.toSet())
             require(incomingPlan.previousFreezes.containsAll(old.freezes))
+            require(incomingPlan.retiredPlanIds == active.retiredPlanIds + listOfNotNull(active.previousPlanId))
             require(incomingPlan.base.manifest.receipts.all(active::accepts))
             require(incomingPlan.base.manifest.receipts.toSet().containsAll(old.passport.manifest.receipts))
             require(m.receipts.filter { it.deviceId == deviceId }.all { it in old.passport.manifest.receipts })
