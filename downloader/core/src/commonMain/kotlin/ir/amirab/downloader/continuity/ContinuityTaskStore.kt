@@ -338,6 +338,10 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         require(receipt in state.passport.manifest.receipts)
         val existing = state.localParts.firstOrNull { it.receipt.range == receipt.range }
         if (existing != null && verifyPart(id, existing)) return state
+        val original = state.originalSource?.receipts?.firstOrNull {
+            it.range == receipt.range && it.sha256 == receipt.sha256
+        }
+        if (original != null && digestMatches(original) { openOriginal(state, original) }) return state
         val fileId = UUID.randomUUID().toString()
         val dest = fileFor(id, fileId)
         val staged = Files.createTempFile(dest.parentFile.toPath(), ".receive-", ".tmp")
@@ -428,17 +432,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
     private fun verifyPart(id: String, local: ContinuityLocalPart): Boolean {
         val file = fileFor(id, local.fileId)
         if (!file.isFile || file.length() != local.receipt.range.length) return false
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (count == 0) return false
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().continuityHex() == local.receipt.sha256
+        return digestMatches(local.receipt) { file.inputStream() }
     }
     /** Receipt provenance is preserved even when copied onto another device. */
     @Synchronized
@@ -498,6 +492,45 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val record = ContinuityAssemblyRecord(assembled.sha256, m.fileSize, System.currentTimeMillis())
         persist(state.copy(lastAssembly = record))
         return record
+    }
+
+    data class PreparedAssembly(val file: File, val result: ContinuityAssembler.Result)
+
+    /** Only private staging is reused. A saved document is still re-opened
+     * and verified separately by verifySavedAssembly. A failed save retains
+     * this checkpoint, so retry does not copy the source parts a second time. */
+    @Synchronized
+    fun prepareAssembly(id: String, checkpoint: (Long) -> Unit = {}): PreparedAssembly {
+        val state = requireNotNull(load(id))
+        val stage = folder(id).resolve("assembly.work")
+        val copied = state.localParts.associateBy { it.receipt.range }
+        val originals = state.originalSource?.receipts.orEmpty().associateBy { it.range }
+        val result = ContinuityResumableAssembly.prepare(state.passport.manifest, stage, { receipt ->
+            val local = copied[receipt.range]
+            val original = originals[receipt.range]
+            if (local != null && local.receipt.sha256 == receipt.sha256 && verifyPart(id, local)) {
+                fileFor(id, local.fileId).inputStream()
+            } else if (original != null && original.sha256 == receipt.sha256) {
+                // The assembly primitive checks the digest as it copies.
+                openOriginal(state, original)
+            } else throw IOException("Assembly part is not available locally")
+        }, checkpoint)
+        return PreparedAssembly(stage, result)
+    }
+
+    /** Explicit cleanup of private staging only; never deletes any receipts
+     * or original source bytes. The UI calls this after verified publication. */
+    @Synchronized
+    fun discardAssemblyCheckpoint(id: String) {
+        requireNotNull(load(id))
+        Files.deleteIfExists(folder(id).resolve("assembly.work").toPath())
+    }
+
+    @Synchronized
+    fun assemblyCheckpointBytes(id: String): Long {
+        val state = requireNotNull(load(id))
+        // Approximate staged bytes only, not a verified progress assertion.
+        return folder(id).resolve("assembly.work").length().coerceIn(0L, state.passport.manifest.fileSize)
     }
 
     @Synchronized

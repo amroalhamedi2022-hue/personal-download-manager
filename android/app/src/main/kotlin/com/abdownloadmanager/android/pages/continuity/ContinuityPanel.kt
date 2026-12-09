@@ -94,6 +94,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var jointMode by remember { mutableStateOf(JointMode.EQUAL) }
     var pendingBundle by remember { mutableStateOf<String?>(null) }
     var pendingAssembly by remember { mutableStateOf<String?>(null) }
+    var assemblyProgress by remember { mutableStateOf<Long?>(null) }
     var offer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
     var invitation by remember { mutableStateOf("") }
     var incomingCode by remember { mutableStateOf("") }
@@ -208,19 +209,18 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         if (uri != null && id != null) runOperation {
             val s = requireNotNull(store)
             val verified = withContext(Dispatchers.IO) {
-                val staging = java.nio.file.Files.createTempDirectory(context.filesDir.toPath(), "hg-final-").toFile()
-                try {
-                    val file = staging.resolve("verified.bin")
-                    val result = s.assemble(id, file)
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
-                        file.inputStream().use { it.copyTo(output, 64 * 1024) }
-                    }
-                    s.verifySavedAssembly(id, result) {
-                        requireNotNull(context.contentResolver.openInputStream(uri))
-                    }
-                    result
-                } finally { staging.deleteRecursively() }
+                val prepared = s.prepareAssembly(id)
+                requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
+                    prepared.file.inputStream().use { it.copyTo(output, 64 * 1024) }
+                }
+                s.verifySavedAssembly(id, prepared.result) {
+                    requireNotNull(context.contentResolver.openInputStream(uri))
+                }
+                // A cleanup error must not hide an already verified save.
+                runCatching { s.discardAssemblyCheckpoint(id) }
+                prepared.result
             }
+            assemblyProgress = null
             refresh()
             notice = if (verified.matchesExpectedHash) "File saved · original SHA-256 matched." else
                 "File saved · all recorded range checks passed. No trusted original checksum was supplied."
@@ -408,7 +408,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> " · downloading parts"
                 }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy) {
-                    selected = m.downloadId; url = ""; localVerified = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""
+                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""
                 }
             }
             if (current != null) {
@@ -591,6 +591,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 if (assemblyOnly) {
                 Text("Assembly & transfer")
+                assemblyProgress?.let { Text("Verified assembly checkpoint: $it / ${m.fileSize} bytes") }
                 localVerified?.let { Text("Verified on this device: $it / ${m.fileSize} bytes") }
                 ContinuityAction("Check local parts", !busy) {
                     runOperation {
@@ -638,18 +639,25 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     pendingBundle = m.downloadId
                     bundleSave.launch("continuity.hgparts")
                 }
-                ContinuityAction("Assemble final file", !busy && coverage.allBytesClaimed) {
+                ContinuityAction("Prepare / resume assembly", !busy && coverage.allBytesClaimed) {
                     runOperation {
                         val s = requireNotNull(store)
-                        val count = withContext(Dispatchers.IO) { s.verifiedLocalBytes(m.downloadId) }
-                        localVerified = count
-                        if (count != m.fileSize) notice = "Some parts are still on another device."
-                        else if (withContext(Dispatchers.IO) { context.filesDir.usableSpace } < m.fileSize)
-                            notice = "Not enough private storage to stage the verified final file."
-                        else {
-                            pendingAssembly = m.downloadId
-                            assemblySave.launch(m.fileName)
+                        val id = m.downloadId
+                        val prepared = withContext(Dispatchers.IO) {
+                            s.prepareAssembly(id)
                         }
+                        assemblyProgress = prepared.file.length()
+                        notice = "Assembly verified. Choose where to save the final file."
+                        pendingAssembly = id
+                        assemblySave.launch(m.fileName)
+                    }
+                }
+                ContinuityAction("Check assembly checkpoint", !busy) {
+                    runOperation {
+                        val staged = withContext(Dispatchers.IO) {
+                            requireNotNull(store).assemblyCheckpointBytes(m.downloadId)
+                        }
+                        notice = "$staged staged bytes. They will be rechecked before resume."
                     }
                 }
                 }
