@@ -80,6 +80,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var busy by remember { mutableStateOf(false) }
     var stop by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingJoint by remember { mutableStateOf<ByteArray?>(null) }
+    var showJointSetup by remember { mutableStateOf(false) }
+    var peerIds by remember { mutableStateOf("") }
+    var localWeight by remember { mutableStateOf("1") }
+    var jointMode by remember { mutableStateOf(JointMode.EQUAL) }
     var pendingBundle by remember { mutableStateOf<String?>(null) }
     var pendingAssembly by remember { mutableStateOf<String?>(null) }
     var offer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
@@ -144,6 +149,29 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         }
     }
 
+    val jointSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val bytes = pendingJoint
+        pendingJoint = null
+        if (uri != null && bytes != null) runOperation {
+            withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { it.write(bytes) }
+            }
+            notice = "Shared plan saved. Give the same plan to every assigned device before downloading."
+        }
+    }
+    val jointOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runOperation {
+            val s = requireNotNull(store)
+            val imported = withContext(Dispatchers.IO) {
+                val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readPassport() }
+                s.activateJointPlan(ContinuityJointCodec.decode(bytes))
+            }
+            selected = imported.passport.manifest.downloadId
+            url = ""; localVerified = null; showJointSetup = false
+            refresh()
+            notice = "Joint plan imported. Only your assigned ranges will be downloaded."
+        }
+    }
     val bundleSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val id = pendingBundle
         pendingBundle = null
@@ -207,6 +235,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             Text(if (assemblyOnly) "Gather the parts saved on your devices. No internet is required when all parts exist."
                 else "Only metadata travels at handoff. Keep all original parts until verified assembly.")
             ContinuityAction("Import .hget", !busy && store != null) { open.launch(arrayOf("*/*")) }
+            if (!assemblyOnly) {
+                Text("Download Together")
+                ContinuityAction("Copy my device ID", !busy && store != null) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet device ID", requireNotNull(store).deviceId))
+                    notice = "Device ID copied. This identifies an assignment; it is not an authentication secret."
+                }
+                ContinuityAction("Join shared plan (.hgjoint)", !busy && store != null) {
+                    jointOpen.launch(arrayOf("*/*"))
+                }
+            }
             if (assemblyOnly) ContinuityAction("Import parts from file (.hgparts)", !busy && store != null) {
                 bundleOpen.launch(arrayOf("*/*"))
             }
@@ -222,7 +261,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> " · downloading parts"
                 }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy) {
-                    selected = m.downloadId; url = ""; localVerified = null; confirmRelease = false
+                    selected = m.downloadId; url = ""; localVerified = null; confirmRelease = false; showJointSetup = false
                 }
             }
             if (current != null) {
@@ -237,13 +276,81 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     coverage.allBytesClaimed -> "All bytes claimed · awaiting verified assembly"
                     else -> "Missing ranges remain"
                 })
-                if (!assemblyOnly && !coverage.allBytesClaimed) {
+                val plan = current.jointPlan
+                val myNext = if (plan != null && store != null) plan.nextRange(requireNotNull(store).deviceId, coverage) else null
+                if (!assemblyOnly && !coverage.allBytesClaimed && plan == null) {
+                    ContinuityAction(if (showJointSetup) "Cancel shared setup" else "Download Together", !busy) {
+                        showJointSetup = !showJointSetup
+                    }
+                    if (showJointSetup) {
+                        Text("Fixed offline allocation. All devices must import the same plan before starting. Do not resume ordinary downloads on other devices.")
+                        for (mode in JointMode.entries) {
+                            val name = when (mode) {
+                                JointMode.EQUAL -> "Equal split"
+                                JointMode.CUSTOM -> "Custom ratio"
+                                JointMode.WEIGHTED -> "Speed-weighted split (manual speed estimates)"
+                            }
+                            ContinuityAction(name + if (jointMode == mode) " · selected" else "", !busy) {
+                                jointMode = mode
+                            }
+                        }
+                        if (jointMode != JointMode.EQUAL) {
+                            Text("This device weight (positive whole number)")
+                            ContinuityInput(localWeight, { localWeight = it }, !busy)
+                        }
+                        Text(if (jointMode == JointMode.EQUAL) "Other device IDs, separated by commas" else
+                            "Other device IDs and weights: ID=weight,ID=weight")
+                        ContinuityInput(peerIds, { peerIds = it }, !busy)
+                        ContinuityAction("Create and export shared plan", !busy && peerIds.isNotBlank()) {
+                            val peers = peerIds
+                            val mode = jointMode
+                            val weight = localWeight
+                            runOperation {
+                                val s = requireNotNull(store)
+                                pendingJoint = withContext(Dispatchers.IO) {
+                                    val devices = listOf(JointDevice(s.deviceId,
+                                        if (mode == JointMode.EQUAL) 1 else weight.trim().toInt())) +
+                                        peers.split(',').map { entry ->
+                                            val fields = entry.trim().split('=')
+                                            require(fields.size == if (mode == JointMode.EQUAL) 1 else 2)
+                                            JointDevice(fields[0].trim(), if (mode == JointMode.EQUAL) 1 else fields[1].trim().toInt())
+                                        }
+                                    val latest = requireNotNull(s.load(m.downloadId))
+                                    val created = ContinuityJointPlan.create(latest.passport, devices, mode)
+                                    val bytes = ContinuityJointCodec.encode(created)
+                                    s.activateJointPlan(created)
+                                    bytes
+                                }
+                                refresh()
+                                showJointSetup = false
+                                jointSave.launch("continuity.hgjoint")
+                            }
+                        }
+                    }
+                }
+                if (plan != null) {
+                    Text("Shared plan · " + plan.mode.name)
+                    for (device in plan.devices) {
+                        val assigned = plan.assignments.filter { it.deviceId == device.id }.sumOf { it.range.length }
+                        val label = if (device.id == store?.deviceId) "This device" else device.id.take(8)
+                        Text("$label · assigned $assigned bytes")
+                    }
+                    if (!assemblyOnly) ContinuityAction("Export shared plan again", !busy) {
+                        runOperation {
+                            pendingJoint = withContext(Dispatchers.IO) { ContinuityJointCodec.encode(plan) }
+                            jointSave.launch("continuity.hgjoint")
+                        }
+                    }
+                    if (!assemblyOnly && myNext == null && !coverage.allBytesClaimed)
+                        Text("Your assigned ranges are complete. Import updated .hget files from other devices to merge progress.")
+                }
+                if (!assemblyOnly && !coverage.allBytesClaimed && (plan == null || myNext != null)) {
                     Text("Current download URL (required; not stored in passport)")
                     BasicTextField(url, { url = it }, enabled = !busy,
                         textStyle = TextStyle(color = myColors.onBackground),
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                             .background(myColors.surface).padding(12.dp), singleLine = true)
-                    ContinuityAction("Continue download", !busy && url.isNotBlank()) {
+                    ContinuityAction(if (plan == null) "Continue download" else "Download my assigned parts", !busy && url.isNotBlank()) {
                         val s = requireNotNull(store)
                         val link = url
                         runOperation {
@@ -252,9 +359,18 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             while (!stop) {
                                 val next = withContext(Dispatchers.IO) { s.fetchNext(m.downloadId, link, fetcher) }
                                 refresh()
-                                if (next.passport.validate().allBytesClaimed) break
+                                val nextCoverage = next.passport.validate()
+                                if (nextCoverage.allBytesClaimed ||
+                                    (next.jointPlan != null && next.jointPlan.nextRange(s.deviceId, nextCoverage) == null)) break
                             }
-                            notice = if (stop) "Paused after the last committed chunk." else "Downloaded · assembly pending."
+                            val complete = withContext(Dispatchers.IO) {
+                                requireNotNull(s.load(m.downloadId)).passport.validate().allBytesClaimed
+                            }
+                            notice = when {
+                                stop -> "Paused after the last committed chunk."
+                                complete -> "Downloaded · assembly pending."
+                                else -> "Your assigned parts are complete. Export updated .hget to share progress."
+                            }
                         }
                     }
                 }
