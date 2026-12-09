@@ -77,6 +77,34 @@ data class ContinuityJointPlan(
         }
     }
 
+    /** Bulk validation avoids scanning the entire base and assignment list
+     * for every receipt. Call only on a plan that has passed validate().
+     * Baseline membership is O(1) on average, new intervals O(log n). */
+    internal fun acceptsAll(receipts: Iterable<ContinuityReceipt>): Boolean {
+        val baseline = base.manifest.receipts.toHashSet()
+        val ordered = assignments.sortedBy { it.range.start }
+        return receipts.all { receipt ->
+            if (receipt in baseline) true
+            else {
+                val range = receipt.range
+                var lo = 0
+                var hi = ordered.lastIndex
+                var match = -1
+                while (lo <= hi) {
+                    val mid = lo + (hi - lo) / 2
+                    if (ordered[mid].range.start <= range.start) {
+                        match = mid; lo = mid + 1
+                    } else hi = mid - 1
+                }
+                val a = ordered.getOrNull(match)
+                a != null && a.deviceId == receipt.deviceId &&
+                    range.endExclusive <= a.range.endExclusive &&
+                    (range.start - a.range.start) % CHUNK == 0L &&
+                    range.length == minOf(CHUNK, a.range.endExclusive - range.start)
+            }
+        }
+    }
+
     fun nextRange(deviceId: String, coverage: ContinuityCoverage): ContinuityRange? {
         require(deviceId in devices.map { it.id })
         val claimed = coverage.covered.toHashSet()
@@ -107,7 +135,7 @@ data class ContinuityJointPlan(
                 previous.validate()
                 require(previous.devices.first().id == source)
                 require(previousFreezes.map { it.deviceId }.toSet() == previous.devices.map { it.id }.toSet())
-                require(base.manifest.receipts.all(previous::accepts))
+                require(previous.acceptsAll(base.manifest.receipts))
                 require(base.manifest.receipts.toSet().containsAll(previous.base.manifest.receipts))
             }
             return ContinuityJointPlan(UUID.randomUUID().toString(), base, JointMode.EQUAL,
@@ -128,7 +156,7 @@ data class ContinuityJointPlan(
                 previous.validate()
                 require(previous.devices.first().id == devices.first().id)
                 require(previousFreezes.map { it.deviceId }.toSet() == previous.devices.map { it.id }.toSet())
-                require(base.manifest.receipts.all(previous::accepts))
+                require(previous.acceptsAll(base.manifest.receipts))
             }
             val missing = coverage.fileSize - coverage.downloadedBytes
             require(missing > 0)

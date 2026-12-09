@@ -179,7 +179,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (block != null) {
                 withContext(Dispatchers.IO) { s.setLocalPaused(id,true) }
                 refresh()
-                notice = block
+                notice = block + " You can continue on another device using the handoff option."
                 return
             }
             val next = withContext(Dispatchers.IO) { s.fetchNext(id, link, fetcher) }
@@ -188,7 +188,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (next.localPaused || coverage.allBytesClaimed ||
                 (next.jointPlan?.let { it.nextRange(s.deviceId, coverage) == null } == true)) break
         }
-        val final = withContext(Dispatchers.IO) { requireNotNull(s.load(id)) }
+        val final = withContext(Dispatchers.IO) {
+            if (stop) s.setLocalPaused(id,true) else requireNotNull(s.load(id))
+        }
+        refresh()
         notice = when {
             stop || final.localPaused -> "Paused after the last committed chunk."
             final.passport.validate().allBytesClaimed -> "Downloaded · assembly pending."
@@ -554,7 +557,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             if (current != null) {
                 val m = current.passport.manifest
-                val coverage = current.passport.validate()
+                val coverage = remember(current.passport) { current.passport.validate() }
                 val percent = (coverage.downloadedBytes.toDouble() / m.fileSize * 100).toInt()
                 Text(m.fileName)
                 Text("$percent% · ${coverage.downloadedBytes} / ${m.fileSize} bytes")

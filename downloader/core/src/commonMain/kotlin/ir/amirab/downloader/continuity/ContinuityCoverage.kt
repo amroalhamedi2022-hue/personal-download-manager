@@ -43,7 +43,7 @@ class ContinuityCoverage private constructor(
 ) {
     val receipts: List<ContinuityReceipt> get() = claims.toList()
     val covered: List<ContinuityRange> get() = intervals.toList()
-    val downloadedBytes: Long get() = intervals.sumOf { it.length }
+    val downloadedBytes: Long = intervals.sumOf { it.length }
     val allBytesClaimed: Boolean get() = downloadedBytes == fileSize
 
     fun missing(): List<ContinuityRange> {

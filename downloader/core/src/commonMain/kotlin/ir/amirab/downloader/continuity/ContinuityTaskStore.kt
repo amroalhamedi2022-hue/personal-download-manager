@@ -72,7 +72,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             plan.validate()
             require(sameIdentity(plan.base, state.passport))
             require(claims.containsAll(plan.base.manifest.receipts))
-            require(state.passport.manifest.receipts.all(plan::accepts))
+            require(plan.acceptsAll(state.passport.manifest.receipts))
             require(plan.devices.any { it.id == deviceId })
             validateFreezes(plan, state.passport, state.freezes)
         }
@@ -277,7 +277,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require(incomingPlan.previousFreezes.map { it.deviceId }.toSet() == active.devices.map { it.id }.toSet())
             require(incomingPlan.previousFreezes.containsAll(old.freezes))
             require(incomingPlan.retiredPlanIds == active.retiredPlanIds + listOfNotNull(active.previousPlanId))
-            require(incomingPlan.base.manifest.receipts.all(active::accepts))
+            require(active.acceptsAll(incomingPlan.base.manifest.receipts))
             require(incomingPlan.base.manifest.receipts.toSet().containsAll(old.passport.manifest.receipts))
             require(m.receipts.filter { it.deviceId == deviceId }.all { it in old.passport.manifest.receipts })
             require(document.freezes.none { it.deviceId == deviceId })
@@ -297,7 +297,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val priorClaims = previous.receipts.toSet()
         val newClaims = m.receipts.toSet()
         (old.jointPlan ?: incomingPlan)?.let { plan ->
-            require(newClaims.all(plan::accepts)) { "Receipt is outside the joint plan" }
+            require(plan.acceptsAll(newClaims)) { "Receipt is outside the joint plan" }
             require((newClaims - priorClaims).none { it.deviceId == deviceId }) { "Unknown local claims" }
             val merged = (priorClaims + newClaims).toList().sortedWith(
                 compareBy<ContinuityReceipt> { it.range.start }.thenBy { it.deviceId })

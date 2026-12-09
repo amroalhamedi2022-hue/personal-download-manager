@@ -32,7 +32,7 @@ data class ContinuityPassportDocument(
             require(m.generation >= initial.generation)
             val claims = coverage.receipts.toHashSet()
             require(claims.containsAll(initial.receipts))
-            require(claims.all(plan::accepts))
+            require(plan.acceptsAll(claims))
             validateFreezes(plan, passport, freezes)
         }
     }
