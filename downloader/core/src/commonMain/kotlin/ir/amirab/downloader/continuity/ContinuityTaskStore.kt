@@ -140,6 +140,33 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         return (old ?: ContinuityTaskState(plan.base)).copy(jointPlan = plan).also { persist(it) }
     }
 
+    /** Atomically stop the sending device and assign every missing range to
+     * one named target. A previous allocation must be fully frozen; a passive
+     * former sender already has a durable freeze in the handoff document.
+     * The metadata is cooperative, not a digitally signed ownership token. */
+    @Synchronized
+    fun handoffTo(id: String, target: String): ContinuityTaskState {
+        val state = requireNotNull(load(id))
+        require(target != deviceId)
+        val previous = state.jointPlan
+        val priorFreezes = if (previous == null) emptyList() else {
+            require(previous.devices.first().id == deviceId) { "Only the current coordinator may hand off" }
+            val own = JointFreeze(deviceId, JointFreeze.digest(deviceId, state.passport), state.measuredBytesPerSecond)
+            val freezes = if (state.freezes.any { it.deviceId == deviceId }) state.freezes
+                else mergeFreezes(state.freezes, listOf(own))
+            require(freezes.map { it.deviceId }.toSet() == previous.devices.map { it.id }.toSet()) {
+                "Freeze all other workers first"
+            }
+            freezes
+        }
+        val plan = ContinuityJointPlan.handoff(state.passport, deviceId, target, previous, priorFreezes)
+        val passive = JointFreeze(deviceId, JointFreeze.digest(deviceId, state.passport), state.measuredBytesPerSecond)
+        val next = state.copy(jointPlan = plan, freezes = listOf(passive), localPaused = true)
+        ContinuityDocumentCodec.encode(ContinuityPassportDocument(next.passport, plan, freezes = next.freezes))
+        persist(next)
+        return next
+    }
+
     /** Stop fetching under this allocation permanently, until a valid
      * successor arrives. Store lock serializes this with the current chunk. */
     @Synchronized
@@ -208,7 +235,9 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         }
         if (incomingPlan != null && active != null && incomingPlan != active) {
             require(incomingPlan.previousPlanId == active.planId &&
-                incomingPlan.devices.first().id == active.devices.first().id) { "Conflicting joint plan" }
+                (incomingPlan.handoffFrom ?: incomingPlan.devices.first().id) == active.devices.first().id) {
+                "Conflicting joint plan"
+            }
             require(sameIdentity(old.passport, incoming))
             val own = old.freezes.singleOrNull { it.deviceId == deviceId } ?: error("Freeze the current allocation first")
             require(own in incomingPlan.previousFreezes)
@@ -219,7 +248,9 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require(incomingPlan.base.manifest.receipts.toSet().containsAll(old.passport.manifest.receipts))
             require(m.receipts.filter { it.deviceId == deviceId }.all { it in old.passport.manifest.receipts })
             require(document.freezes.none { it.deviceId == deviceId })
-            return old.copy(passport = incoming, jointPlan = incomingPlan, freezes = document.freezes).also { persist(it) }
+            return old.copy(passport = incoming, jointPlan = incomingPlan, freezes = document.freezes,
+                localPaused = if (incomingPlan.handoffFrom != null && incomingPlan.devices.first().id == deviceId)
+                    false else old.localPaused).also { persist(it) }
         }
         // Adopt the plan and merged receipts in one durable write, never a
         // half-imported plan followed by a potentially failing progress import.

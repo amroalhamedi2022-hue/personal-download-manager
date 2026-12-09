@@ -88,6 +88,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var newName by remember { mutableStateOf("") }
     var newPeers by remember { mutableStateOf("") }
     var showJointSetup by remember { mutableStateOf(false) }
+    var handoffTarget by remember { mutableStateOf("") }
+    var confirmHandoff by remember { mutableStateOf(false) }
     var rebalanceDevices by remember { mutableStateOf("") }
     var peerIds by remember { mutableStateOf("") }
     var localWeight by remember { mutableStateOf("1") }
@@ -436,7 +438,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> " · downloading parts"
                 }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy && !remoteListening) {
-                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false
+                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""
                 }
             }
             if (current != null) {
@@ -455,6 +457,36 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 val frozen = current.freezes.any { it.deviceId == store?.deviceId }
                 val myNext = if (plan != null && store != null && !frozen)
                     plan.nextRange(requireNotNull(store).deviceId, coverage) else null
+                val canHandoff = plan == null || (plan.devices.first().id == store?.deviceId &&
+                    plan.devices.filter { it.id != store?.deviceId }.all { worker ->
+                        current.freezes.any { it.deviceId == worker.id }
+                    })
+                if (!assemblyOnly && !coverage.allBytesClaimed && canHandoff) {
+                    ContinuityAction(if (confirmHandoff) "Cancel handoff" else "Continue on another device",
+                        !busy && !remoteListening) { confirmHandoff = !confirmHandoff }
+                    if (confirmHandoff) {
+                        Text("Transfer the remaining allocation to one device. This device will stop and keep its downloaded bytes. Share the new .hget only with the named target.")
+                        Text("Target device ID")
+                        ContinuityInput(handoffTarget, { handoffTarget = it }, !busy)
+                        trustedPeer?.let { peer ->
+                            ContinuityAction("Use selected trusted device", !busy) { handoffTarget = peer }
+                        }
+                        ContinuityAction("Stop here and export handoff .hget", !busy && handoffTarget.isNotBlank()) {
+                            val target = handoffTarget.trim()
+                            runOperation {
+                                val s = requireNotNull(store)
+                                pendingExport = withContext(Dispatchers.IO) {
+                                    s.handoffTo(m.downloadId, target)
+                                    s.exportPassport(m.downloadId)
+                                }
+                                exportCode = ""; confirmHandoff = false; handoffTarget = ""
+                                refresh()
+                                save.launch("continuity.hget")
+                                notice = "Handoff locked locally. If you cancel saving, export the same updated passport again."
+                            }
+                        }
+                    }
+                }
                 if (!assemblyOnly && !coverage.allBytesClaimed && plan == null) {
                     ContinuityAction(if (showJointSetup) "Cancel shared setup" else "Download Together", !busy) {
                         showJointSetup = !showJointSetup
@@ -507,8 +539,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
                 if (plan != null) {
-                    Text(if (plan.devices.size == 1) "Single-device continuation · protected allocation"
-                        else "Shared plan · " + plan.mode.name)
+                    Text(when {
+                        plan.handoffFrom != null -> "Exclusive handoff · target " + plan.devices.first().id.take(8)
+                        plan.devices.size == 1 -> "Single-device continuation · protected allocation"
+                        else -> "Shared plan · " + plan.mode.name
+                    })
                     for (device in plan.devices) {
                         val assigned = plan.assignments.filter { it.deviceId == device.id }.sumOf { it.range.length }
                         val label = if (device.id == store?.deviceId) "This device" else device.id.take(8)

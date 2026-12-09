@@ -27,18 +27,23 @@ data class ContinuityJointPlan(
     val previousPlanId: String? = null,
     val previousFreezes: List<JointFreeze> = emptyList(),
     val retiredPlanIds: List<String> = emptyList(),
+    val handoffFrom: String? = null,
 ) {
     fun validate() {
         require(planId.isNotBlank() && planId.length <= 128)
         require(devices.size in (if (previousPlanId == null) 2 else 1)..32 && devices.map { it.id }.distinct().size == devices.size)
         val initial = base.validate()
+        handoffFrom?.let { source ->
+            require(devices.size == 2 && devices[1].id == source && devices.first().id != source)
+            require(assignments.all { it.deviceId == devices.first().id }) { "Handoff assigns only the target" }
+        }
         require(retiredPlanIds.size <= 128 && retiredPlanIds.distinct().size == retiredPlanIds.size &&
             retiredPlanIds.all { it.isNotBlank() && it.length <= 128 && it != planId && it != previousPlanId })
         if (previousPlanId == null) require(previousFreezes.isEmpty() && retiredPlanIds.isEmpty())
         else {
             require(previousPlanId.isNotBlank() && previousPlanId.length <= 128 && previousPlanId != planId)
             require(previousFreezes.size in 1..32 && previousFreezes.map { it.deviceId }.distinct().size == previousFreezes.size)
-            require(previousFreezes.any { it.deviceId == devices.first().id })
+            require(previousFreezes.any { it.deviceId == (handoffFrom ?: devices.first().id) })
             require(previousFreezes.all { it.receiptDigest == JointFreeze.digest(it.deviceId, base) })
         }
         val ids = devices.map { it.id }.toSet()
@@ -88,6 +93,30 @@ data class ContinuityJointPlan(
 
     companion object {
         const val CHUNK = 16L * 1024 * 1024
+
+        /** Source stays a passive participant so its original bytes remain
+         * addressable. Target is the sole worker and new coordinator. */
+        fun handoff(base: ContinuityPassport, source: String, target: String,
+                    previous: ContinuityJointPlan? = null,
+                    previousFreezes: List<JointFreeze> = emptyList()): ContinuityJointPlan {
+            require(source != target)
+            val coverage = base.validate()
+            require(!coverage.allBytesClaimed)
+            if (previous == null) require(previousFreezes.isEmpty())
+            else {
+                previous.validate()
+                require(previous.devices.first().id == source)
+                require(previousFreezes.map { it.deviceId }.toSet() == previous.devices.map { it.id }.toSet())
+                require(base.manifest.receipts.all(previous::accepts))
+                require(base.manifest.receipts.toSet().containsAll(previous.base.manifest.receipts))
+            }
+            return ContinuityJointPlan(UUID.randomUUID().toString(), base, JointMode.EQUAL,
+                listOf(JointDevice(target), JointDevice(source)),
+                coverage.missing().map { JointAssignment(target, it) },
+                previousPlanId = previous?.planId, previousFreezes = previousFreezes,
+                retiredPlanIds = previous?.let { it.retiredPlanIds + listOfNotNull(it.previousPlanId) }.orEmpty(),
+                handoffFrom = source).also { it.validate() }
+        }
 
         fun create(base: ContinuityPassport, devices: List<JointDevice>, mode: JointMode,
                    previous: ContinuityJointPlan? = null,
