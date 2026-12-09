@@ -88,6 +88,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var newName by remember { mutableStateOf("") }
     var newPeers by remember { mutableStateOf("") }
     var showJointSetup by remember { mutableStateOf(false) }
+    var rebalanceDevices by remember { mutableStateOf("") }
     var peerIds by remember { mutableStateOf("") }
     var localWeight by remember { mutableStateOf("1") }
     var jointMode by remember { mutableStateOf(JointMode.EQUAL) }
@@ -407,7 +408,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> " · downloading parts"
                 }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy) {
-                    selected = m.downloadId; url = ""; localVerified = null; confirmRelease = false; showJointSetup = false
+                    selected = m.downloadId; url = ""; localVerified = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""
                 }
             }
             if (current != null) {
@@ -423,7 +424,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> "Missing ranges remain"
                 })
                 val plan = current.jointPlan
-                val myNext = if (plan != null && store != null) plan.nextRange(requireNotNull(store).deviceId, coverage) else null
+                val frozen = current.freezes.any { it.deviceId == store?.deviceId }
+                val myNext = if (plan != null && store != null && !frozen)
+                    plan.nextRange(requireNotNull(store).deviceId, coverage) else null
                 if (!assemblyOnly && !coverage.allBytesClaimed && plan == null) {
                     ContinuityAction(if (showJointSetup) "Cancel shared setup" else "Download Together", !busy) {
                         showJointSetup = !showJointSetup
@@ -482,10 +485,57 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         val label = if (device.id == store?.deviceId) "This device" else device.id.take(8)
                         Text("$label · assigned $assigned bytes")
                     }
-                    if (!assemblyOnly && myNext == null && !coverage.allBytesClaimed)
-                        Text("Your assigned ranges are complete. Import updated .hget files from other devices to merge progress.")
+                    if (!assemblyOnly && !coverage.allBytesClaimed) {
+                        Text("Adaptive balance · coordinated plan change")
+                        val coordinator = plan.devices.first().id == store?.deviceId
+                        val confirmed = current.freezes.map { it.deviceId }.toSet()
+                        Text("Workers stopped: ${confirmed.size} / ${plan.devices.size}")
+                        if (current.measuredBytesPerSecond > 0)
+                            Text("Measured throughput: ${current.measuredBytesPerSecond / 1024} KiB/s")
+                        if (frozen) Text("Your previous allocation is locked. Import the coordinator's successor passport before resuming.")
+                        else {
+                            ContinuityAction("Freeze my allocation and export .hget", !busy) {
+                                runOperation {
+                                    val s = requireNotNull(store)
+                                    pendingExport = withContext(Dispatchers.IO) {
+                                        s.freezeJointPlan(m.downloadId)
+                                        s.exportPassport(m.downloadId)
+                                    }
+                                    exportCode = ""
+                                    refresh()
+                                    save.launch("continuity.hget")
+                                }
+                            }
+                            Text("Freezing stops further downloads under this plan. All workers must freeze before the coordinator can redistribute.")
+                            if (myNext == null)
+                                Text("Your assigned ranges are complete. Sync progress with other devices.")
+                        }
+                        if (coordinator && confirmed.size == plan.devices.size) {
+                            Text("New worker IDs (excluding this device), comma separated. Include all devices that should keep downloading.")
+                            ContinuityInput(rebalanceDevices, { rebalanceDevices = it }, !busy)
+                            ContinuityAction("Keep current participants", !busy) {
+                                rebalanceDevices = plan.devices.drop(1).joinToString(",") { it.id }
+                            }
+                            ContinuityAction("Create speed-weighted successor plan", !busy && rebalanceDevices.isNotBlank()) {
+                                val ids = rebalanceDevices
+                                runOperation {
+                                    val s = requireNotNull(store)
+                                    pendingExport = withContext(Dispatchers.IO) {
+                                        s.rebalanceJointPlan(m.downloadId, listOf(s.deviceId) +
+                                            ids.split(',').map { it.trim() })
+                                        s.exportPassport(m.downloadId)
+                                    }
+                                    exportCode = ""
+                                    rebalanceDevices = ""
+                                    refresh()
+                                    save.launch("continuity.hget")
+                                    notice = "Successor created. Distribute this passport to all new workers before continuing."
+                                }
+                            }
+                        } else if (coordinator) Text("Collect all freeze acknowledgements via .hget or progress synchronization.")
+                    }
                 }
-                if (!assemblyOnly && !coverage.allBytesClaimed && (plan == null || myNext != null)) {
+                if (!assemblyOnly && !coverage.allBytesClaimed && !frozen && (plan == null || myNext != null)) {
                     Text("Current download URL (not stored in ordinary passport)")
                     BasicTextField(url, { url = it }, enabled = !busy,
                         textStyle = TextStyle(color = myColors.onBackground),
