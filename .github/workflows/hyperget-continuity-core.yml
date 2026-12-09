@@ -1,0 +1,41 @@
+name: HyperGet Continuity core tests
+on:
+  push:
+    branches: ['feature/hyperget-continuity']
+    paths:
+      - 'downloader/core/src/**'
+      - '.github/workflows/hyperget-continuity-core.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  continuity-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SKIP_ANDROID_BUILD: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned JetBrains JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          test -x "$RUNNER_TEMP/hyperget-jbr/bin/java"
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Continuity and existing HTTP identity tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :downloader:core:desktopTest --tests 'ir.amirab.downloader.continuity.*' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSignedLinkRecoveryTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: continuity-core-test-reports
+          path: downloader/core/build/test-results/
+          if-no-files-found: warn
