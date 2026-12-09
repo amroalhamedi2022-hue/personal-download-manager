@@ -88,6 +88,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var address by remember { mutableStateOf("") }
     var localVerified by remember { mutableStateOf<Long?>(null) }
     var confirmRelease by remember { mutableStateOf(false) }
+    var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searched by remember { mutableStateOf(false) }
+    var advertiseOffer by remember { mutableStateOf(true) }
     DisposableEffect(Unit) {
         onDispose { offer?.close() }
     }
@@ -308,6 +311,22 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 }
+                Text("Local devices · invitation required")
+                ContinuityAction("Search for devices", !busy) {
+                    runOperation {
+                        discovered = ContinuityDiscovery.search(context.applicationContext)
+                        searched = true
+                        notice = if (discovered.isEmpty()) "No active offers found. Ask the other device to offer parts; direct invitation still works."
+                            else "Nearby offers found. Ask the sender for its private invitation."
+                    }
+                }
+                if (searched) {
+                    Text(if (discovered.isEmpty()) "No offers discovered" else "Discovered offers (not verified identities)")
+                    for (name in discovered) Text(name)
+                }
+                ContinuityAction(if (advertiseOffer) "Discoverable during offer · On" else "Discoverable during offer · Off", !busy) {
+                    advertiseOffer = !advertiseOffer
+                }
                 Text("Direct LAN transfer · invitation only")
                 ContinuityAction("Find local addresses", !busy) {
                     runOperation {
@@ -329,10 +348,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         val active = withContext(Dispatchers.IO) { ContinuityLan.offer(address) }
                         offer = active
                         invitation = active.code
+                        val registration = if (advertiseOffer) runCatching {
+                            ContinuityDiscovery.advertise(context.applicationContext, active.port, s.deviceId)
+                        }.getOrNull() else null
                         try {
                             withContext(Dispatchers.IO) { active.serve(s, m.downloadId) }
                             notice = "Local transfer sent. Keep original parts until the other device verifies."
-                        } finally { active.close(); offer = null; invitation = "" }
+                        } finally { registration?.close(); active.close(); offer = null; invitation = "" }
                     }
                 }
                 if (invitation.isNotEmpty()) {

@@ -51,6 +51,7 @@ object ContinuityLan {
     class Offer internal constructor(private val listener: ServerSocket,
                                      private val secret: ByteArray) : Closeable {
         private var accepted = false
+        val port: Int get() = listener.localPort
         val code: String get() = "HG1:${listener.inetAddress.hostAddress}:${listener.localPort}:" +
             Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
         @Volatile private var peer: Socket? = null
