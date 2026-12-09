@@ -112,8 +112,15 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var pairingCode by remember { mutableStateOf("") }
     var confirmRevoke by remember { mutableStateOf<String?>(null) }
     var trustedOffer by remember { mutableStateOf(false) }
+    var remoteOffer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
+    var remoteEndpoint by remember { mutableStateOf("") }
+    var remoteListening by remember { mutableStateOf(false) }
+    var remoteNotice by remember { mutableStateOf("") }
+    var remoteStatus by remember { mutableStateOf<ContinuityRemoteStatus?>(null) }
+    var remoteInput by remember { mutableStateOf("") }
+    var armRemoteStart by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
-        onDispose { offer?.close() }
+        onDispose { offer?.close(); remoteOffer?.close() }
     }
 
     suspend fun refresh() {
@@ -132,6 +139,26 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { notice = "Operation failed. Existing data was retained; check the source or storage and retry." }
             finally { busy = false }
+        }
+    }
+
+    suspend fun downloadAssigned(id: String, link: String, clearPause: Boolean) {
+        val s = requireNotNull(store)
+        if (clearPause) withContext(Dispatchers.IO) { s.setLocalPaused(id, false) }
+        val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
+            .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build())
+        while (!stop) {
+            val next = withContext(Dispatchers.IO) { s.fetchNext(id, link, fetcher) }
+            refresh()
+            val coverage = next.passport.validate()
+            if (next.localPaused || coverage.allBytesClaimed ||
+                (next.jointPlan?.let { it.nextRange(s.deviceId, coverage) == null } == true)) break
+        }
+        val final = withContext(Dispatchers.IO) { requireNotNull(s.load(id)) }
+        notice = when {
+            stop || final.localPaused -> "Paused after the last committed chunk."
+            final.passport.validate().allBytesClaimed -> "Downloaded · assembly pending."
+            else -> "Your assigned parts are complete. Export updated .hget to share progress."
         }
     }
 
@@ -227,8 +254,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         }
     }
     val current = tasks.firstOrNull { it.passport.manifest.downloadId == selected }
-    Dialog(onDismissRequest = { if (!busy) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy)) {
+    Dialog(onDismissRequest = { if (!busy && !remoteListening) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy && !remoteListening, dismissOnClickOutside = !busy && !remoteListening)) {
         Column(Modifier.fillMaxWidth(.94f).widthIn(max = 580.dp).heightIn(max = 720.dp)
             .clip(RoundedCornerShape(24.dp)).background(myColors.background)
             .padding(20.dp).verticalScroll(rememberScrollState()),
@@ -407,8 +434,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     task.passport.validate().allBytesClaimed -> " · awaiting assembly"
                     else -> " · downloading parts"
                 }
-                ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy) {
-                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""
+                ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy && !remoteListening) {
+                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false
                 }
             }
             if (current != null) {
@@ -553,28 +580,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         textStyle = TextStyle(color = myColors.onBackground),
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                             .background(myColors.surface).padding(12.dp), singleLine = true)
+                    if (current.localPaused) Text("Local worker paused · retained after restart")
                     ContinuityAction(if (plan == null) "Continue download" else "Download my assigned parts", !busy && url.isNotBlank()) {
-                        val s = requireNotNull(store)
                         val link = url
-                        runOperation {
-                            val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
-                                .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build())
-                            while (!stop) {
-                                val next = withContext(Dispatchers.IO) { s.fetchNext(m.downloadId, link, fetcher) }
-                                refresh()
-                                val nextCoverage = next.passport.validate()
-                                if (nextCoverage.allBytesClaimed ||
-                                    (next.jointPlan?.let { it.nextRange(s.deviceId, nextCoverage) == null } == true)) break
-                            }
-                            val complete = withContext(Dispatchers.IO) {
-                                requireNotNull(s.load(m.downloadId)).passport.validate().allBytesClaimed
-                            }
-                            notice = when {
-                                stop -> "Paused after the last committed chunk."
-                                complete -> "Downloaded · assembly pending."
-                                else -> "Your assigned parts are complete. Export updated .hget to share progress."
-                            }
-                        }
+                        runOperation { downloadAssigned(m.downloadId, link, clearPause = true) }
                     }
                 }
                 ContinuityAction("Export updated .hget", !busy) {
@@ -672,6 +681,98 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         notice = "$staged staged bytes. They will be rechecked before resume."
                     }
                 }
+                }
+                if (!assemblyOnly && trustedPeer != null) {
+                    Text("Remote controls · trusted device only")
+                    Text("Open a one-command session on this device. No background listener runs when it is closed.")
+                    ContinuityAction(if (armRemoteStart) "Start on remote resume · armed" else "Start on remote resume · off",
+                        !busy && !remoteListening && url.isNotBlank() && !frozen) {
+                        armRemoteStart = !armRemoteStart
+                    }
+                    ContinuityAction("Allow one remote command (2 minutes)", !remoteListening && address.isNotBlank()) {
+                        val s = requireNotNull(store)
+                        val id = m.downloadId
+                        val peer = requireNotNull(trustedPeer)
+                        val link = url
+                        val start = armRemoteStart
+                        remoteListening = true
+                        remoteNotice = ""
+                        scope.launch {
+                            try {
+                                val active = withContext(Dispatchers.IO) {
+                                    ContinuityLan.offerRemote(address, requireNotNull(peerVault).load(peer), s, id)
+                                }
+                                remoteOffer = active
+                                remoteEndpoint = active.endpoint
+                                val registration = if (advertiseOffer) runCatching {
+                                    ContinuityDiscovery.advertise(context.applicationContext, active.port, s.deviceId)
+                                }.getOrNull() else null
+                                val command = try {
+                                    withContext(Dispatchers.IO) { active.serveRemote(s, id) }
+                                } finally { registration?.close(); active.close() }
+                                remoteNotice = "Authenticated command received: " + command.name
+                                refresh()
+                                if (command == ContinuityRemoteCommand.PAUSE) stop = true
+                                if (command == ContinuityRemoteCommand.RESUME && start && link.isNotBlank() && !busy) {
+                                    runOperation { downloadAssigned(id, link, clearPause = false) }
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { remoteNotice = "Remote session closed or command rejected." }
+                            finally {
+                                remoteOffer?.close(); remoteOffer = null; remoteEndpoint = ""; remoteListening = false
+                            }
+                        }
+                    }
+                    if (remoteEndpoint.isNotBlank()) {
+                        Text(remoteEndpoint)
+                        ContinuityAction("Copy remote connection address", true) {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet remote address", remoteEndpoint))
+                        }
+                        ContinuityAction("Close remote session", true) { remoteOffer?.close() }
+                    }
+                    Text("Control paired device · paste its remote connection address")
+                    ContinuityInput(remoteInput, { remoteInput = it }, !busy && !remoteListening)
+                    ContinuityAction("Find remote device address", !busy && !remoteListening) {
+                        val peer = requireNotNull(trustedPeer)
+                        runOperation {
+                            val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext, peer)
+                            if (endpoint != null) remoteInput = endpoint
+                            else remoteNotice = "No active paired offer found."
+                        }
+                    }
+                    for (command in ContinuityRemoteCommand.entries) {
+                        ContinuityAction(when (command) {
+                            ContinuityRemoteCommand.STATUS -> "Read remote status"
+                            ContinuityRemoteCommand.PAUSE -> "Pause remote worker"
+                            ContinuityRemoteCommand.RESUME -> "Resume remote worker"
+                        }, !busy && !remoteListening && remoteInput.isNotBlank()) {
+                            val code = remoteInput
+                            val peer = requireNotNull(trustedPeer)
+                            val id = m.downloadId
+                            runOperation {
+                                remoteStatus = withContext(Dispatchers.IO) {
+                                    ContinuityLan.commandRemote(requireNotNull(store), id, code,
+                                        requireNotNull(peerVault).load(peer), command)
+                                }
+                                remoteInput = ""
+                                remoteNotice = if (command == ContinuityRemoteCommand.RESUME)
+                                    "Remote resume permission granted; download starts only if armed on the other device."
+                                    else "Authenticated remote response received."
+                            }
+                        }
+                    }
+                    remoteStatus?.let { status ->
+                        Text("Last remote status · " + status.deviceId.take(8) +
+                            " · ${status.downloadedBytes}/${status.fileSize} bytes")
+                        Text(when {
+                            status.frozen -> "Remote allocation frozen"
+                            status.paused -> "Remote worker paused"
+                            !status.hasRemainingAssignment -> "No remaining remote assignment"
+                            else -> "Remote worker permitted to download (not proof of active transfer)"
+                        })
+                    }
+                    if (remoteNotice.isNotBlank()) Text(remoteNotice)
                 }
                 Text(if (trustedPeer == null) "Local devices · invitation required" else "Local devices · saved peer credential")
                 ContinuityAction("Search for devices", !busy) {
@@ -813,7 +914,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             }
             if (notice.isNotBlank()) Text(notice)
-            ContinuityAction("Close", !busy, onDismiss)
+            ContinuityAction("Close", !busy && !remoteListening, onDismiss)
         }
     }
 }
