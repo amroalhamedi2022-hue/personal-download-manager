@@ -1,0 +1,213 @@
+package ir.amirab.downloader.continuity
+
+import java.io.*
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Explicit one-shot LAN transfer, with a randomly generated 256-bit invitation
+ * secret shared out of band. No persistent trust, discovery or remote commands.
+ * Both endpoints prove possession of the secret; independent directional
+ * session keys protect bounded AES-GCM records. Never log invitation codes.
+ */
+object ContinuityLan {
+    private val random = SecureRandom()
+    private const val MAX_FRAME = 64 * 1024
+    private const val MAX_REQUEST = 2 * 1024 * 1024
+    private fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
+    private fun mac(key: ByteArray, vararg fields: ByteArray): ByteArray =
+        Mac.getInstance("HmacSHA256").run {
+            init(SecretKeySpec(key, "HmacSHA256"))
+            fields.forEach { update(it) }
+            doFinal()
+        }
+    private fun label(text: String) = ("HG-LAN-1:" + text).encodeToByteArray()
+
+    private fun localAddress(text: String): Inet4Address {
+        val octets = text.split('.')
+        require(octets.size == 4 && octets.all { p ->
+            p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } &&
+                p.toIntOrNull() in 0..255
+        })
+        val address = InetAddress.getByAddress(octets.map { it.toInt().toByte() }.toByteArray()) as Inet4Address
+        require(address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress)
+        return address
+    }
+    private fun requireLocal(address: InetAddress) {
+        require(address is Inet4Address &&
+            (address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress))
+    }
+    class Offer internal constructor(private val listener: ServerSocket,
+                                     private val secret: ByteArray) : Closeable {
+        private var accepted = false
+        val code: String get() = "HG1:${listener.inetAddress.hostAddress}:${listener.localPort}:" +
+            Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
+        @Volatile private var peer: Socket? = null
+        fun serve(store: ContinuityTaskStore, id: String) {
+            synchronized(this) {
+                check(!accepted)
+                accepted = true
+            }
+            listener.accept().use { socket ->
+                peer = socket
+                try {
+                    requireLocal(socket.inetAddress)
+                    socket.soTimeout = 30_000
+                    socket.tcpNoDelay = true
+                    val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                    val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                    val nonce = randomBytes(32)
+                    output.write(nonce); output.flush()
+                    val clientNonce = ByteArray(32).also(input::readFully)
+                    val proof = ByteArray(32).also(input::readFully)
+                    if (!MessageDigest.isEqual(proof, mac(secret, label("client"), nonce, clientNonce)))
+                        throw IOException("Invalid invitation")
+                    output.write(mac(secret, label("server"), nonce, clientNonce)); output.flush()
+                    val inbound = RecordsIn(input, mac(secret, label("c2s"), nonce, clientNonce))
+                    val outbound = RecordsOut(output, mac(secret, label("s2c"), nonce, clientNonce))
+                    val req = DataInputStream(inbound)
+                    val idLength = req.readInt()
+                    require(idLength in 1..512)
+                    val requestedId = ByteArray(idLength).also(req::readFully).decodeToString(throwOnInvalidSequence = true)
+                    require(requestedId == id) { "Wrong download task" }
+                    val count = req.readInt()
+                    require(count in -1..ContinuityCoverage.MAX_RECEIPTS)
+                    require(count < 0 || count.toLong() * 16 <= MAX_REQUEST)
+                    val wanted = if (count < 0) null else buildSet {
+                        repeat(count) { add(ContinuityRange(req.readLong(), req.readLong())) }
+                    }
+                    require(req.read() == -1)
+                    ContinuityBundle.write(store, id, outbound, wanted)
+                    outbound.finish()
+                } finally { peer = null }
+            }
+        }
+        override fun close() {
+            runCatching { listener.close() }
+            runCatching { peer?.close() }
+        }
+    }
+
+    fun offer(address: String): Offer {
+        val listener = ServerSocket()
+        try {
+            listener.bind(InetSocketAddress(localAddress(address), 0), 1)
+            listener.soTimeout = 120_000
+            return Offer(listener, randomBytes(32))
+        } catch (e: Exception) { listener.close(); throw e }
+    }
+
+    /** No connection is attempted until the user explicitly supplies a code. */
+    fun receive(store: ContinuityTaskStore, id: String, code: String,
+                requested: Set<ContinuityRange>? = null): ContinuityTaskState {
+        val fields = code.trim().split(':')
+        require(fields.size == 4 && fields[0] == "HG1" && fields[3].length == 43)
+        val address = localAddress(fields[1])
+        val port = fields[2].toInt()
+        require(port in 1024..65535)
+        val secret = Base64.getUrlDecoder().decode(fields[3])
+        require(secret.size == 32)
+        require(requested == null || requested.size <= ContinuityCoverage.MAX_RECEIPTS)
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(address, port), 10_000)
+            socket.soTimeout = 30_000
+            socket.tcpNoDelay = true
+            val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+            val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+            val nonce = ByteArray(32).also(input::readFully)
+            val clientNonce = randomBytes(32)
+            output.write(clientNonce)
+            output.write(mac(secret, label("client"), nonce, clientNonce))
+            output.flush()
+            val proof = ByteArray(32).also(input::readFully)
+            if (!MessageDigest.isEqual(proof, mac(secret, label("server"), nonce, clientNonce)))
+                throw IOException("Invalid peer proof")
+            val outbound = RecordsOut(output, mac(secret, label("c2s"), nonce, clientNonce))
+            val inbound = RecordsIn(input, mac(secret, label("s2c"), nonce, clientNonce))
+            val req = DataOutputStream(outbound)
+            val encodedId = id.encodeToByteArray()
+            require(encodedId.size in 1..512)
+            req.writeInt(encodedId.size); req.write(encodedId)
+            req.writeInt(requested?.size ?: -1)
+            requested?.forEach { req.writeLong(it.start); req.writeLong(it.endExclusive) }
+            outbound.finish()
+            return ContinuityBundle.read(store, inbound, id)
+        }
+    }
+
+    private fun cipher(mode: Int, key: ByteArray, index: Long, length: Int): Cipher =
+        Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128,
+                ByteBuffer.allocate(12).putInt(1).putLong(index).array()))
+            updateAAD(ByteBuffer.allocate(12).putLong(index).putInt(length).array())
+        }
+
+    private class RecordsOut(private val out: DataOutputStream, private val key: ByteArray) : OutputStream() {
+        private val buffer = ByteArray(MAX_FRAME)
+        private var used = 0
+        private var index = 0L
+        private var ended = false
+        private fun emit(length: Int) {
+            check(index < Long.MAX_VALUE)
+            out.writeInt(length)
+            out.write(cipher(Cipher.ENCRYPT_MODE, key, index++, length).doFinal(buffer, 0, length))
+            used = 0
+        }
+        override fun write(b: Int) {
+            check(!ended); buffer[used++] = b.toByte()
+            if (used == buffer.size) emit(used)
+        }
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            check(!ended)
+            var pos = off
+            var remaining = len
+            while (remaining > 0) {
+                val n = minOf(remaining, buffer.size - used)
+                b.copyInto(buffer, used, pos, pos + n)
+                used += n; pos += n; remaining -= n
+                if (used == buffer.size) emit(used)
+            }
+        }
+        override fun flush() { if (used > 0) emit(used); out.flush() }
+        fun finish() { if (!ended) { flush(); emit(0); out.flush(); ended = true } }
+    }
+
+    private class RecordsIn(private val input: DataInputStream, private val key: ByteArray) : InputStream() {
+        private var buffer = ByteArray(0)
+        private var offset = 0
+        private var index = 0L
+        private var ended = false
+        private fun ensure(): Boolean {
+            if (offset < buffer.size) return true
+            if (ended) return false
+            val n = input.readInt()
+            if (n !in 0..MAX_FRAME || index == Long.MAX_VALUE) throw IOException("Invalid encrypted frame")
+            val encrypted = ByteArray(n + 16).also(input::readFully)
+            buffer = try { cipher(Cipher.DECRYPT_MODE, key, index++, n).doFinal(encrypted) }
+            catch (e: Exception) { throw IOException("Transfer authentication failed", e) }
+            offset = 0
+            if (n == 0) { ended = true; return false }
+            return true
+        }
+        override fun read(): Int = if (ensure()) buffer[offset++].toInt() and 255 else -1
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (!ensure()) return -1
+            val n = minOf(len, buffer.size - offset)
+            buffer.copyInto(b, off, offset, offset + n)
+            offset += n
+            return n
+        }
+    }
+}
