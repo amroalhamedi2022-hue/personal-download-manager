@@ -16,6 +16,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import com.abdownloadmanager.android.ui.configurable.ConfigTemplate
 import com.abdownloadmanager.android.ui.configurable.NextIcon
 import com.abdownloadmanager.android.ui.configurable.TitleAndDescription
@@ -34,6 +36,7 @@ object StringConfigurableRenderer : ConfigurableRenderer<StringConfigurable> {
 
     @Composable
     fun RenderStringConfig(cfg: StringConfigurable, configurableUiProps: ConfigurableUiProps) {
+        val context = LocalContext.current
         val value by cfg.stateFlow.collectAsState()
         val setValue = cfg::set
         var isOpened by remember { mutableStateOf(false) }
@@ -73,8 +76,16 @@ object StringConfigurableRenderer : ConfigurableRenderer<StringConfigurable> {
                 )
             },
             onConfirm = {
-                cfg.set(it)
-                onDismiss()
+                if (cfg.isSecret) {
+                    try {
+                        if (cfg.set(it)) onDismiss()
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Could not save credential. Check the server address and try again.", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    cfg.set(it)
+                    onDismiss()
+                }
             },
         )
 

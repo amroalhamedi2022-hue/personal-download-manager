@@ -1,6 +1,14 @@
 package com.abdownloadmanager.android.ftp
 
 import ir.amirab.downloader.ftp.FtpTransferClient
+import ir.amirab.downloader.ftp.FtpDownloadCredentials
+import ir.amirab.downloader.ftp.FtpDownloadItem
+import ir.amirab.downloader.ftp.FtpDownloader
+import com.abdownloadmanager.android.di.Di
+import com.abdownloadmanager.shared.downloaderinui.DownloaderInUiRegistry
+import ir.amirab.downloader.DownloaderRegistry
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -66,6 +74,42 @@ class FtpAndroidDeviceTest {
         assertFalse(partial.exists())
     }
 
+    @Test
+    fun ftpRegistryAndEncryptedCredentialsAreBoundToOrigin() = withFixture { fixture, dir ->
+        val registry = Di.getKoin().get<DownloaderInUiRegistry>()
+        val ftp = requireNotNull(registry.bestMatchForThisLink(fixture.url))
+        assertTrue(ftp.createMinimumCredentials(fixture.url) is FtpDownloadCredentials)
+        assertTrue(Di.getKoin().get<DownloaderRegistry>().getAll().any { it is FtpDownloader })
+        assertNotNull(registry.bestMatchForThisLink("https://example.org/file.apk"))
+        assertNull(registry.bestMatchForThisLink("ftp://bad:user@localhost/file"))
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = AndroidFtpCredentialVault(context)
+        val reference = vault.save(fixture.url, "ftp-test", "fixture-password")
+        val credentials = FtpDownloadCredentials(fixture.url, username = "ftp-test", credentialRef = reference)
+        try {
+            assertEquals("fixture-password", AndroidFtpCredentialVault(context).resolve(credentials).password)
+            val record = File(context.noBackupFilesDir, "ftp-credentials/$reference")
+            assertFalse(record.readBytes().toString(Charsets.ISO_8859_1).contains("fixture-password"))
+            try {
+                vault.resolve(credentials.copy(link = "ftp://127.0.0.1:1/file.apk"))
+                fail("Cross-server credential reuse must fail")
+            } catch (_: IOException) { }
+            try {
+                vault.resolve(credentials.copy(username = "other-user"))
+                fail("Cross-account credential reuse must fail")
+            } catch (_: IOException) { }
+            val checker = FtpLinkChecker(credentials, vault)
+            runBlocking { checker.check() }
+            assertEquals(fixture.payload.size.toLong(), checker.downloadSize.value?.bytes)
+            val login = vault.resolve(credentials)
+            val target = File(dir, "authenticated.bin")
+            FtpTransferClient().download(credentials.link, target.toPath(), login.username, login.password)
+            assertArrayEquals(fixture.payload, target.readBytes())
+        } finally {
+            File(context.noBackupFilesDir, "ftp-credentials/$reference").delete()
+        }
+    }
+
     /** A loopback-only, deterministic, test-only FTP fixture. No real credentials. */
     private class Fixture : AutoCloseable {
         val payload = ByteArray(2 * 1024 * 1024) { ((it * 31 + 7) % 251).toByte() }
@@ -92,6 +136,7 @@ class FtpAndroidDeviceTest {
             fun reply(message: String) { output.write(message + "\r\n"); output.flush() }
             var passive: ServerSocket? = null
             var offset = 0L
+            var username = ""
             try {
                 reply("220 HyperGet loopback fixture")
                 while (true) {
@@ -99,8 +144,9 @@ class FtpAndroidDeviceTest {
                     val command = line.substringBefore(' ').uppercase(java.util.Locale.ROOT)
                     val argument = line.substringAfter(' ', "")
                     when (command) {
-                        "USER" -> reply("331 Password required")
-                        "PASS" -> reply("230 Logged in")
+                        "USER" -> { username = argument; reply("331 Password required") }
+                        "PASS" -> reply(if ((username == "anonymous" && argument == "anonymous@") ||
+                            (username == "ftp-test" && argument == "fixture-password")) "230 Logged in" else "530 Login denied")
                         "FEAT" -> reply("211-Features\r\n UTF8\r\n SIZE\r\n MDTM\r\n REST STREAM\r\n EPSV\r\n211 End")
                         "SYST" -> reply("215 UNIX Type: L8")
                         "TYPE", "OPTS", "NOOP" -> reply("200 OK")

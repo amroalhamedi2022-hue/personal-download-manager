@@ -193,11 +193,16 @@ class FtpTransferClient {
                 size = responseValue(ftp, "SIZE", endpoint.path)?.toLongOrNull(),
                 modificationTime = responseValue(ftp, "MDTM", endpoint.path)
             )
+            // Bind partial bytes to the FTP account as well as the endpoint.
+            val account = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(username.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
             val existing = ftpStagedBytes(part)
             if (existing > 0) {
                 val old = loadFtpResumeIdentity(meta)
                 val canResume = old != null &&
                     old.getProperty("endpoint") == endpoint.identity &&
+                    (old.getProperty("account") == account ||
+                        (old.getProperty("account") == null && username == "anonymous")) &&
                     identity.size != null &&
                     identity.modificationTime != null &&
                     old.getProperty("size") == identity.size.toString() &&
@@ -225,7 +230,7 @@ class FtpTransferClient {
                 // A server may advertise metadata for a path that is not readable.
                 // Don't leave a misleading resume sidecar unless RETR was accepted.
                 if (existing == 0L) {
-                    storeIdentity(meta, endpoint.identity, identity)
+                    storeIdentity(meta, endpoint.identity, identity, account)
                 }
                 stream.use { input ->
                     // Reuse the existing downloader's throttler, rather than inventing
@@ -298,9 +303,10 @@ class FtpTransferClient {
                 ?.trim()?.removePrefix("213")?.trim()?.takeIf { it.isNotEmpty() }
         }
 
-        private fun storeIdentity(path: Path, endpoint: String, identity: RemoteIdentity) {
+        private fun storeIdentity(path: Path, endpoint: String, identity: RemoteIdentity, account: String) {
             val properties = Properties()
             properties.setProperty("endpoint", endpoint)
+            properties.setProperty("account", account)
             identity.size?.let { properties.setProperty("size", it.toString()) }
             identity.modificationTime?.let { properties.setProperty("modificationTime", it) }
             val temp = Files.createTempFile(path.parent, ".ftp-sidecar-", ".tmp")

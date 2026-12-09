@@ -169,6 +169,11 @@ class FtpDownloadJob(
         val proposed = downloadItem.copy().apply(updater)
         proposed.validateItem()
         if (isDownloadActive.value) pause()
+        if (getDownloadedSize() > 0L || downloadItem.startTime != null) {
+            require(proposed.link == downloadItem.link && proposed.username == downloadItem.username) {
+                "Cannot change FTP source/account while retaining downloaded data"
+            }
+        }
         val oldOutput = downloadManager.calculateOutputFile(downloadItem)
         val newOutput = downloadManager.calculateOutputFile(proposed)
         if (oldOutput != newOutput) kotlinx.coroutines.withContext(Dispatchers.IO) {
