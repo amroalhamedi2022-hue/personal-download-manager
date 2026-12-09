@@ -25,3 +25,20 @@ data class ContinuityRemoteStatus(
         require(fileSize > 0 && downloadedBytes in 0..fileSize)
     }
 }
+
+/** Stable representation binding, deliberately excludes mutable progress. */
+internal fun ContinuityPassport.remoteIdentity(): ByteArray {
+    validate()
+    val encoded = java.io.ByteArrayOutputStream()
+    java.io.DataOutputStream(encoded).use {
+        it.writeUTF("HyperGet/remote-representation/v1")
+        it.writeUTF(manifest.downloadId)
+        it.writeUTF(manifest.fileName)
+        it.writeLong(manifest.fileSize)
+        it.writeUTF(resourceFingerprint)
+        it.writeUTF(strongETag)
+        it.writeBoolean(manifest.expectedSha256 != null)
+        manifest.expectedSha256?.let(it::writeUTF)
+    }
+    return java.security.MessageDigest.getInstance("SHA-256").digest(encoded.toByteArray())
+}

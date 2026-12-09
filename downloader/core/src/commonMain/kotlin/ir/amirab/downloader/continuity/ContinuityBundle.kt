@@ -35,10 +35,10 @@ object ContinuityBundle {
     private fun writeInternal(store: ContinuityTaskStore, id: String, output: OutputStream,
                               requested: Set<ContinuityRange>?, excluded: Set<ContinuityRange>,
                               allowEmpty: Boolean): Long {
-        val state = requireNotNull(store.load(id))
-        val passport = ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan, freezes = state.freezes))
-        val receipts = state.passport.manifest.receipts
-        val available = store.verifiedLocalReceipts(id)
+        val snapshot = store.transferSnapshot(id)
+        val passport = snapshot.document
+        val receipts = ContinuityDocumentCodec.decode(passport).passport.manifest.receipts
+        val available = snapshot.receipts
             .filter { (requested == null || it.range in requested) && it.range !in excluded }
         require(allowEmpty || available.isNotEmpty()) { "No verified local parts" }
         val indexByReceipt = receipts.withIndex().associate { it.value to it.index }

@@ -369,7 +369,16 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
     }
 
     @Synchronized
-    fun remoteControl(id: String, command: ContinuityRemoteCommand): ContinuityRemoteStatus {
+    fun remoteControl(id: String, command: ContinuityRemoteCommand): ContinuityRemoteStatus =
+        remoteControlBound(id, command, null)
+
+    @Synchronized
+    internal fun remoteControlBound(id: String, command: ContinuityRemoteCommand,
+                                    identity: ByteArray?): ContinuityRemoteStatus {
+        val before = requireNotNull(load(id))
+        if (identity != null) require(MessageDigest.isEqual(identity,before.passport.remoteIdentity())) {
+            "Remote task representation does not match"
+        }
         val state = when (command) {
             ContinuityRemoteCommand.STATUS -> requireNotNull(load(id))
             ContinuityRemoteCommand.PAUSE -> setLocalPaused(id, true)
@@ -527,8 +536,22 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
     }
     /** Receipt provenance is preserved even when copied onto another device. */
     @Synchronized
-    fun verifiedLocalReceipts(id: String): List<ContinuityReceipt> {
+    fun verifiedLocalReceipts(id: String): List<ContinuityReceipt> =
+        verifiedLocalReceipts(id, requireNotNull(load(id)))
+
+    /** Capture matching metadata and local inventory under one lock.
+     * Payload streaming is outside the lock; bytes are verified again. */
+    internal data class TransferSnapshot(val document: ByteArray, val receipts: List<ContinuityReceipt>)
+
+    @Synchronized
+    internal fun transferSnapshot(id: String): TransferSnapshot {
         val state = requireNotNull(load(id))
+        val doc = ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport,state.jointPlan,
+            freezes = state.freezes))
+        return TransferSnapshot(doc,verifiedLocalReceipts(id,state))
+    }
+
+    private fun verifiedLocalReceipts(id: String, state: ContinuityTaskState): List<ContinuityReceipt> {
         val copied = state.localParts.filter { verifyPart(id, it) }.map { it.receipt }
         val originals = state.originalSource?.receipts.orEmpty().filter { r ->
             digestMatches(r) { openOriginal(state, r) }

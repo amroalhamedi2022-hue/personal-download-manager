@@ -163,9 +163,10 @@ object ContinuityLan {
                     }
                     if (remoteOnly) {
                         require(count == -4)
+                        val identity = ByteArray(32).also(req::readFully)
                         val command = ContinuityRemoteCommand.fromWire(req.readUnsignedByte())
                         require(req.read() == -1)
-                        val status = store.remoteControl(id, command)
+                        val status = store.remoteControlBound(id, command, identity)
                         val response = DataOutputStream(outbound)
                         response.writeUTF(status.deviceId)
                         response.writeLong(status.downloadedBytes)
@@ -338,7 +339,9 @@ object ContinuityLan {
                 val encodedId = id.encodeToByteArray()
                 require(encodedId.size in 1..512)
                 req.writeInt(encodedId.size); req.write(encodedId)
-                req.writeInt(-4); req.writeByte(command.wire)
+                req.writeInt(-4)
+                req.write(requireNotNull(store.load(id)).passport.remoteIdentity())
+                req.writeByte(command.wire)
                 outbound.finish()
                 val response = DataInputStream(inbound)
                 val status = ContinuityRemoteStatus(response.readUTF(), response.readLong(),
@@ -466,8 +469,9 @@ object ContinuityLan {
                 return store.importPassport(merged)
             }
             if (missingOnly) {
-                val own = store.exportPassport(id)
-                val available = store.verifiedLocalReceipts(id).map { it.range }.distinct()
+                val snapshot = store.transferSnapshot(id)
+                val own = snapshot.document
+                val available = snapshot.receipts.map { it.range }.distinct()
                 require(available.size <= ContinuityCoverage.MAX_RECEIPTS)
                 req.writeInt(-3)
                 req.writeInt(own.size)
