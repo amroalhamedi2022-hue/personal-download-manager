@@ -51,6 +51,50 @@ class FtpAndroidDeviceTest {
     }
 
     @Test
+    fun slowFreshTransferPublishesDespiteMutableExternalStorageTimestamp() = withFixture { fixture, dir ->
+        val target = File(dir, "timestamp.bin")
+        val partial = File(target.path + ".ftp-part")
+        var changedTimestamp = false
+        FtpTransferClient().download(fixture.url, target.toPath(), onProgress = { bytes, _ ->
+            if (!changedTimestamp && bytes >= 128 * 1024) {
+                // Exercise a real public-storage metadata transition while RETR is active.
+                Thread.sleep(1100)
+                java.nio.file.Files.setLastModifiedTime(partial.toPath(),
+                    java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 10_000))
+                changedTimestamp = true
+            }
+        })
+        assertTrue(changedTimestamp)
+        assertArrayEquals(fixture.payload, target.readBytes())
+        assertFalse(partial.exists())
+    }
+
+    @Test
+    fun swappedStageCannotBePublishedEvenWithIdenticalSize() = withFixture { fixture, dir ->
+        val target = File(dir, "swapped.bin")
+        val partial = File(target.path + ".ftp-part")
+        val saved = File(dir, "original.bin")
+        val replacement = ByteArray(fixture.payload.size) { 91.toByte() }
+        var swapped = false
+        try {
+            FtpTransferClient().download(fixture.url, target.toPath(), onProgress = { bytes, _ ->
+                if (!swapped && bytes == fixture.payload.size.toLong()) {
+                    java.nio.file.Files.move(partial.toPath(), saved.toPath())
+                    partial.writeBytes(replacement)
+                    swapped = true
+                }
+            })
+            fail("A substituted staged path must not be published")
+        } catch (e: IOException) {
+            assertTrue(swapped)
+            assertTrue(e.message.orEmpty().contains("identity changed"))
+        }
+        assertFalse(target.exists())
+        assertArrayEquals(replacement, partial.readBytes())
+        assertArrayEquals(fixture.payload, saved.readBytes())
+    }
+
+    @Test
     fun interruptedTransferResumesFromVerifiedPartWithoutCorruptingBytes() = withFixture { fixture, dir ->
         val target = File(dir, "resume.bin")
         val client = FtpTransferClient()

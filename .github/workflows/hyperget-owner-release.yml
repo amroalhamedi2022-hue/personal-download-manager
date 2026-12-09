@@ -16,8 +16,8 @@ jobs:
     steps:
       - name: Require requested build and successful FTP and Android validation
         env:
-          APPROVED_SHA: '92a520fb042fcf191b63183569ae2ca07c03f397'
-          VALIDATION_RUN: '48336093092'
+          APPROVED_SHA: 'b5d557e4b58bfb85c91496097cc79388e7953e2f'
+          VALIDATION_RUN: '48338282556'
           OWNER_REQUESTED_BUILD: 'true'
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          git diff --exit-code 92a520fb042fcf191b63183569ae2ca07c03f397 HEAD -- . \
+          git diff --exit-code b5d557e4b58bfb85c91496097cc79388e7953e2f HEAD -- . \
             ':(exclude).github/workflows/hyperget-owner-release.yml'
       - uses: actions/setup-java@v4
         with:
@@ -103,7 +103,7 @@ jobs:
           cp "$tools/lib/apksigner.jar" "$RUNNER_TEMP/owner-input/"
           printf '%s\n' "$badging" > "$RUNNER_TEMP/owner-input/apk-badging.txt"
           printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/owner-input/source-commit.txt"
-          printf '%s\n' "92a520fb042fcf191b63183569ae2ca07c03f397" > "$RUNNER_TEMP/owner-input/validated-app-source.txt"
+          printf '%s\n' "b5d557e4b58bfb85c91496097cc79388e7953e2f" > "$RUNNER_TEMP/owner-input/validated-app-source.txt"
           (cd "$RUNNER_TEMP/owner-input"; sha256sum HyperGet-1.0.5-unsigned.apk apksigner.jar > SHA256SUMS; zip -q "$RUNNER_TEMP/owner-input.zip" *)
       - name: Encrypt owner signing input using public recipient only
         run: |
