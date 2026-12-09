@@ -5,6 +5,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
+import java.io.ByteArrayInputStream
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
@@ -55,5 +57,17 @@ class FtpResumeIdentityTest {
         assertFailsWith<IOException> { loadFtpResumeIdentity(path) }
         Files.writeString(path, "size=\\uZZZZ\n")
         assertFailsWith<IOException> { loadFtpResumeIdentity(path) }
+    }
+    @Test
+    fun androidCompatibleReaderStopsAtLimitAndHandlesShortReads() {
+        val data = ByteArray(20_000) { (it % 251).toByte() }
+        val input = object : ByteArrayInputStream(data) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+                super.read(b, off, minOf(len, 7))
+        }
+        assertContentEquals(data.copyOf(16_385), readFtpIdentityBytes(input, 16_385))
+        assertEquals(data[16_385].toInt() and 0xff, input.read())
+        assertContentEquals(byteArrayOf(1, 2), readFtpIdentityBytes(ByteArrayInputStream(byteArrayOf(1, 2)), 16_385))
+        assertEquals(0, readFtpIdentityBytes(ByteArrayInputStream(byteArrayOf()), 16_385).size)
     }
 }

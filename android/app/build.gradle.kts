@@ -26,6 +26,7 @@ android {
     val compileSdkVersion = libs.versions.androidCompileSdk.get().toInt()
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = compileSdkVersion
         applicationId = getApplicationPackageName()
         // Keep Android updates monotonic even on untagged development branches.
@@ -58,6 +59,8 @@ dependencies {
     implementation(libs.aboutLibraries.core)
     implementation(project(":shared:app"))
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("junit:junit:4.13.2")
     ksp(libs.arrow.opticKsp)
 }
 

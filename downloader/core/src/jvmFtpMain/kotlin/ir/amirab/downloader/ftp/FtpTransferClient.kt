@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Desktop FTP transport, implemented using Apache Commons Net 3.13.0 (Apache-2.0).
+ * Shared JVM FTP transport, implemented using Apache Commons Net 3.13.0 (Apache-2.0).
  *
  * The remote protocol is FTP (unencrypted); never log user/password or URL user-info.
  * Output is staged in a .ftp-part file, and committed only after a successful 226

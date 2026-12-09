@@ -1,6 +1,7 @@
 package ir.amirab.downloader.ftp
 
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -25,7 +26,7 @@ internal fun loadFtpResumeIdentity(path: Path): Properties? {
     val maxBytes = 16 * 1024
     if (before.size() > maxBytes) throw IOException("FTP resume identity exceeds size limit")
     val bytes = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use {
-        it.readNBytes(maxBytes + 1)
+        readFtpIdentityBytes(it, maxBytes + 1)
     }
     if (bytes.size > maxBytes) throw IOException("FTP resume identity exceeds size limit")
     val after = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -37,4 +38,23 @@ internal fun loadFtpResumeIdentity(path: Path): Properties? {
     } catch (_: IllegalArgumentException) {
         throw IOException("FTP resume identity is malformed")
     }
+}
+
+/** Bounded read compatible with Android API 26; readNBytes is API 33. */
+internal fun readFtpIdentityBytes(input: InputStream, limit: Int): ByteArray {
+    require(limit > 0)
+    val buffer = ByteArray(limit)
+    var offset = 0
+    while (offset < limit) {
+        val count = input.read(buffer, offset, limit - offset)
+        if (count < 0) break
+        if (count == 0) {
+            val next = input.read()
+            if (next < 0) break
+            buffer[offset++] = next.toByte()
+        } else {
+            offset += count
+        }
+    }
+    return buffer.copyOf(offset)
 }

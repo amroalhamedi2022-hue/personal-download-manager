@@ -25,9 +25,20 @@ kotlin {
                 api("io.lindstrom:m3u8-parser:0.29")
             }
         }
-        getByName("desktopMain").dependencies {
-            implementation("commons-net:commons-net:3.13.0")
-            implementation(libs.jna.platform)
+        // One physical implementation, compiled for both JVM targets.
+        // Windows credential storage remains desktop-only.
+        getByName("desktopMain") {
+            kotlin.srcDir("src/jvmFtpMain/kotlin")
+            dependencies {
+                implementation("commons-net:commons-net:3.13.0")
+                implementation(libs.jna.platform)
+            }
+        }
+        getByName("androidMain") {
+            kotlin.srcDir("src/jvmFtpMain/kotlin")
+            dependencies {
+                implementation("commons-net:commons-net:3.13.0")
+            }
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

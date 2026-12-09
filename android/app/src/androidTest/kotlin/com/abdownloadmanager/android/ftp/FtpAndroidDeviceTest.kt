@@ -1,0 +1,164 @@
+package com.abdownloadmanager.android.ftp
+
+import androidx.test.platform.app.InstrumentationRegistry
+import ir.amirab.downloader.ftp.FtpTransferClient
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+/** Exercises real FTP data/control sockets and Android's external-storage file provider. */
+class FtpAndroidDeviceTest {
+    private fun withFixture(block: (Fixture, File) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val parent = requireNotNull(context.getExternalFilesDir(null))
+        val dir = File(parent, "ftp-test-" + java.util.UUID.randomUUID())
+        check(dir.mkdirs())
+        try {
+            Fixture().use { block(it, dir) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun downloadsArbitraryBinaryWithSpacesAndCustomPort() = withFixture { fixture, dir ->
+        val target = File(dir, "archive [1].apk")
+        val client = FtpTransferClient()
+        assertEquals(fixture.payload.size.toLong(), client.inspectRemote(fixture.url).size)
+        val result = client.download(fixture.url, target.toPath())
+        assertEquals(fixture.payload.size.toLong(), result.transferredBytes)
+        assertArrayEquals(fixture.payload, target.readBytes())
+        assertFalse(File(target.path + ".ftp-part").exists())
+        assertFalse(File(target.path + ".ftp-part.properties").exists())
+        try {
+            client.download(fixture.url, target.toPath())
+            fail("Existing final file must not be overwritten")
+        } catch (_: IOException) {
+            assertArrayEquals(fixture.payload, target.readBytes())
+        }
+    }
+
+    @Test
+    fun interruptedTransferResumesFromVerifiedPartWithoutCorruptingBytes() = withFixture { fixture, dir ->
+        val target = File(dir, "resume.bin")
+        val client = FtpTransferClient()
+        try {
+            client.download(fixture.url, target.toPath(), onProgress = { bytes, _ ->
+                if (bytes >= 128 * 1024) throw IOException("test interruption")
+            })
+            fail("Expected interruption")
+        } catch (failure: IOException) {
+            assertEquals("test interruption", failure.message)
+        }
+        val partial = File(target.path + ".ftp-part")
+        val count = partial.length()
+        assertTrue(count > 0 && count < fixture.payload.size)
+        assertFalse(target.exists())
+        val result = FtpTransferClient().download(fixture.url, target.toPath())
+        assertEquals(count, result.resumedFrom)
+        assertTrue(fixture.offsets.contains(count))
+        assertArrayEquals(fixture.payload, target.readBytes())
+        assertFalse(partial.exists())
+    }
+
+    /** A loopback-only, deterministic, test-only FTP fixture. No real credentials. */
+    private class Fixture : AutoCloseable {
+        val payload = ByteArray(2 * 1024 * 1024) { ((it * 31 + 7) % 251).toByte() }
+        private val loopback = InetAddress.getByName("127.0.0.1")
+        private val server = ServerSocket(0, 8, loopback)
+        private val connections = CopyOnWriteArrayList<Socket>()
+        val offsets = CopyOnWriteArrayList<Long>()
+        val url = "ftp://127.0.0.1:${server.localPort}/archive%20%5B1%5D.apk"
+        private val worker = thread(isDaemon = true, name = "ftp-fixture") {
+            while (!server.isClosed) {
+                val socket = try { server.accept() } catch (_: IOException) { break }
+                connections.add(socket)
+                thread(isDaemon = true) {
+                    try { socket.use { handle(it) } }
+                    finally { connections.remove(socket) }
+                }
+            }
+        }
+
+        private fun handle(socket: Socket) {
+            socket.soTimeout = 15_000
+            val input = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+            val output = socket.getOutputStream().bufferedWriter(Charsets.UTF_8)
+            fun reply(message: String) { output.write(message + "\r\n"); output.flush() }
+            var passive: ServerSocket? = null
+            var offset = 0L
+            try {
+                reply("220 HyperGet loopback fixture")
+                while (true) {
+                    val line = input.readLine() ?: break
+                    val command = line.substringBefore(' ').uppercase(java.util.Locale.ROOT)
+                    val argument = line.substringAfter(' ', "")
+                    when (command) {
+                        "USER" -> reply("331 Password required")
+                        "PASS" -> reply("230 Logged in")
+                        "FEAT" -> reply("211-Features\r\n UTF8\r\n SIZE\r\n MDTM\r\n REST STREAM\r\n EPSV\r\n211 End")
+                        "SYST" -> reply("215 UNIX Type: L8")
+                        "TYPE", "OPTS", "NOOP" -> reply("200 OK")
+                        "SIZE" -> reply("213 ${payload.size}")
+                        "MDTM" -> reply("213 20261023000000")
+                        "REST" -> {
+                            offset = argument.toLong()
+                            offsets.add(offset)
+                            reply("350 Restarting at $offset")
+                        }
+                        "PASV", "EPSV" -> {
+                            passive?.close()
+                            val listener = ServerSocket(0, 1, loopback).apply { soTimeout = 15_000 }
+                            passive = listener
+                            val port = listener.localPort
+                            if (command == "EPSV") reply("229 Entering Extended Passive Mode (|||$port|)")
+                            else reply("227 Entering Passive Mode (127,0,0,1,${port / 256},${port % 256})")
+                        }
+                        "RETR" -> {
+                            val listener = passive ?: error("Expected passive mode")
+                            passive = null
+                            reply("150 Binary transfer")
+                            var ok = false
+                            try {
+                                listener.use {
+                                    it.accept().use { data ->
+                                        data.getOutputStream().use { stream ->
+                                            var position = offset.toInt()
+                                            while (position < payload.size) {
+                                                val n = minOf(16 * 1024, payload.size - position)
+                                                stream.write(payload, position, n)
+                                                position += n
+                                                Thread.sleep(2)
+                                            }
+                                        }
+                                    }
+                                }
+                                ok = true
+                            } catch (_: IOException) { }
+                            offset = 0
+                            reply(if (ok) "226 Complete" else "426 Aborted")
+                        }
+                        "QUIT" -> { reply("221 Goodbye"); return }
+                        else -> reply("502 Not implemented")
+                    }
+                }
+            } catch (_: IOException) {
+                // A cancelled FTP client may close either control or data socket.
+            } finally {
+                passive?.close()
+            }
+        }
+
+        override fun close() {
+            server.close()
+            connections.forEach { runCatching { it.close() } }
+            worker.join(2_000)
+        }
+    }
+}

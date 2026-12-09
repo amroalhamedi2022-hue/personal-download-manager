@@ -21,8 +21,8 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Desktop FTP job integrated with the existing manager, host/speed limits and
- * the transient WinCred-backed credential provider. GUI and LAN/WAN acceptance
+ * FTP job integrated with the existing manager, host/speed limits and
+ * a platform-provided transient credential provider. GUI and LAN/WAN acceptance
  * remain separate gates; a green local transfer is not a public-network test.
  */
 class FtpDownloadJob(
