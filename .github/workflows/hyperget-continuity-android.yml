@@ -1,0 +1,78 @@
+name: HyperGet Continuity Android compile
+on:
+  push:
+    branches: ['feature/hyperget-continuity']
+    paths:
+      - 'android/app/src/main/**'
+      - 'downloader/core/src/**'
+      - '.github/workflows/hyperget-continuity-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: continuity-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned previously successful JetBrains JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 \
+            'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' \
+            -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          test -x "$RUNNER_TEMP/hyperget-jbr/bin/java"
+          "$RUNNER_TEMP/hyperget-jbr/bin/java" -version
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install required Android platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK=$(sed -n 's/^androidCompileSdk = "\([0-9]*\)"/\1/p' gradle/libs.versions.toml)
+          test -n "$SDK"
+          sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "::error::Android SDK root is missing"
+            exit 1
+          fi
+          # API 37 is distributed as the 37.0 platform. Older major SDKs use integer names.
+          platform="android-$SDK"
+          if (( SDK >= 37 )); then
+            platform="android-$SDK.0"
+          fi
+          if [[ -s "$sdk_root/platforms/$platform/android.jar" ]]; then
+            echo "Using preinstalled $platform"
+            exit 0
+          fi
+          manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(command -v sdkmanager || true)
+          fi
+          if [[ ! -x "$manager" ]]; then
+            for candidate in "$sdk_root"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                manager="$candidate"
+                break
+              fi
+            done
+          fi
+          if [[ ! -x "$manager" ]]; then
+            echo "::error::$platform is not installed and sdkmanager was not found"
+            exit 1
+          fi
+          "$manager" --sdk_root="$sdk_root" "platforms;$platform"
+          test -s "$sdk_root/platforms/$platform/android.jar"
+      - name: Compile Android Kotlin without packaging APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :android:app:compileDebugKotlin
