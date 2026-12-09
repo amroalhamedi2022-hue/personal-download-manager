@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.Inet4Address
 import java.io.Closeable
 
 /** Foreground-only service discovery. The name is a hint, not an identity.
@@ -48,6 +51,58 @@ internal object ContinuityDiscovery {
                 }
             }
         }
+    }
+
+    /** Resolve a currently advertised peer. The DNS-SD name and endpoint are
+     * untrusted routing hints; the saved pair credential authenticates later.
+     * A spoofed service cannot authenticate, and no connection is automatic.
+     */
+    @Suppress("DEPRECATION")
+    suspend fun resolveTrusted(context: Context, peerId: String): String? {
+        val nsd = manager(context)
+        val expected = "HyperGet-" + peerId.take(8)
+        val found = CompletableDeferred<NsdServiceInfo?>()
+        val lock = Any()
+        var closed = false
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) {
+                synchronized(lock) {
+                    if (closed) runCatching { nsd.stopServiceDiscovery(this) }
+                }
+            }
+            override fun onServiceFound(info: NsdServiceInfo) {
+                synchronized(lock) {
+                    if (!closed && info.serviceType.trimEnd('.') == TYPE.trimEnd('.') &&
+                        info.serviceName == expected) found.complete(info)
+                }
+            }
+            override fun onServiceLost(info: NsdServiceInfo) = Unit
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                found.complete(null)
+                runCatching { nsd.stopServiceDiscovery(this) }
+            }
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+        }
+        nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+        val service = try { withTimeoutOrNull(5_000) { found.await() } }
+            finally {
+                synchronized(lock) { closed = true }
+                runCatching { nsd.stopServiceDiscovery(listener) }
+            } ?: return null
+        val resolved = CompletableDeferred<String?>()
+        nsd.resolveService(service, object : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                resolved.complete(null)
+            }
+            override fun onServiceResolved(info: NsdServiceInfo) {
+                val host = info.host as? Inet4Address
+                val endpoint = if (host != null && (host.isSiteLocalAddress || host.isLinkLocalAddress) &&
+                    info.port in 1024..65535) "HGT1:${host.hostAddress}:${info.port}" else null
+                resolved.complete(endpoint)
+            }
+        })
+        return withTimeoutOrNull(5_000) { resolved.await() }
     }
 
     suspend fun search(context: Context): List<String> {

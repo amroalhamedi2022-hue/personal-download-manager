@@ -17,7 +17,8 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Explicit one-shot LAN transfer, with a randomly generated 256-bit invitation
- * secret shared out of band. No persistent trust, discovery or remote commands.
+ * secret shared out of band, or a task-scoped key derived from a saved peer credential.
+ * No background service or remote commands.
  * Both endpoints prove possession of the secret; independent directional
  * session keys protect bounded AES-GCM records. Never log invitation codes.
  */
@@ -50,7 +51,8 @@ object ContinuityLan {
     }
     class Offer internal constructor(private val listener: ServerSocket,
                                      private val secret: ByteArray,
-                                     private val trusted: Boolean = false) : Closeable {
+                                     private val trusted: Boolean = false,
+                                     private val scope: Triple<String, String, Boolean>? = null) : Closeable {
         private var accepted = false
         val port: Int get() = listener.localPort
         val endpoint: String get() = "HGT1:${listener.inetAddress.hostAddress}:${listener.localPort}"
@@ -66,6 +68,7 @@ object ContinuityLan {
         fun serveProgress(store: ContinuityTaskStore, id: String) = serveInternal(store, id, true)
 
         private fun serveInternal(store: ContinuityTaskStore, id: String, progressOnly: Boolean) {
+            scope?.let { require(it.first == store.deviceId && it.second == id && it.third == progressOnly) }
             synchronized(this) {
                 check(!accepted)
                 accepted = true
@@ -128,15 +131,17 @@ object ContinuityLan {
                      id: String, progressOnly: Boolean): Offer {
         require(credential.localId == store.deviceId)
         requireNotNull(store.load(id))
-        return createOffer(address, credential.sessionKey(id, true, progressOnly), true)
+        return createOffer(address, credential.sessionKey(id, true, progressOnly), true,
+            Triple(store.deviceId, id, progressOnly))
     }
 
-    private fun createOffer(address: String, key: ByteArray, trusted: Boolean): Offer {
+    private fun createOffer(address: String, key: ByteArray, trusted: Boolean,
+                            scope: Triple<String, String, Boolean>? = null): Offer {
         val listener = ServerSocket()
         try {
             listener.bind(InetSocketAddress(localAddress(address), 0), 1)
             listener.soTimeout = 120_000
-            return Offer(listener, key, trusted)
+            return Offer(listener, key, trusted, scope)
         } catch (e: Exception) { listener.close(); throw e }
     }
 

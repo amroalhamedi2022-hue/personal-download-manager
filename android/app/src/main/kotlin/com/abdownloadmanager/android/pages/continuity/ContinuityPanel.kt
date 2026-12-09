@@ -665,9 +665,28 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     Text(invitation)
                     ContinuityAction("Copy invitation", true) {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet LAN invitation", invitation))
+                        val clip = ClipData.newPlainText(if (trustedOffer) "HyperGet connection address" else "HyperGet LAN invitation", invitation)
+                        if (!trustedOffer && android.os.Build.VERSION.SDK_INT >= 33)
+                            clip.description.extras = android.os.PersistableBundle().apply {
+                                putBoolean("android.content.extra.IS_SENSITIVE", true)
+                            }
+                        clipboard.setPrimaryClip(clip)
                     }
                     ContinuityAction("Cancel invitation", true) { offer?.close() }
+                }
+                val selectedPeer = trustedPeer
+                if (selectedPeer != null) {
+                    ContinuityAction("Find paired device address", !busy) {
+                        runOperation {
+                            val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext, selectedPeer)
+                            if (endpoint != null) {
+                                incomingCode = endpoint
+                                notice = "Address found. Connect to authenticate the paired device."
+                            } else {
+                                notice = "No matching active offer found. Paste its connection address instead."
+                            }
+                        }
+                    }
                 }
                 Text(if (trustedPeer == null) "Receiver: paste invitation" else "Receiver: paste trusted connection address")
                 ContinuityInput(incomingCode, { incomingCode = it }, !busy)
