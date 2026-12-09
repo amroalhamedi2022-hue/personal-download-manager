@@ -1,6 +1,5 @@
 package com.abdownloadmanager.android.ftp
 
-import androidx.test.platform.app.InstrumentationRegistry
 import ir.amirab.downloader.ftp.FtpTransferClient
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,10 +14,10 @@ import kotlin.concurrent.thread
 /** Exercises real FTP data/control sockets and Android's external-storage file provider. */
 class FtpAndroidDeviceTest {
     private fun withFixture(block: (Fixture, File) -> Unit) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val parent = requireNotNull(context.getExternalFilesDir(null))
-        val dir = File(parent, "ftp-test-" + java.util.UUID.randomUUID())
-        check(dir.mkdirs())
+        // The emulator grants the same storage access required by the main app.
+        val parent = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        val dir = File(parent, "HyperGet-ftp-test-" + java.util.UUID.randomUUID())
+        check(dir.mkdirs()) { "Could not create isolated public Downloads test folder" }
         try {
             Fixture().use { block(it, dir) }
         } finally {
@@ -105,8 +104,8 @@ class FtpAndroidDeviceTest {
                         "FEAT" -> reply("211-Features\r\n UTF8\r\n SIZE\r\n MDTM\r\n REST STREAM\r\n EPSV\r\n211 End")
                         "SYST" -> reply("215 UNIX Type: L8")
                         "TYPE", "OPTS", "NOOP" -> reply("200 OK")
-                        "SIZE" -> reply("213 ${payload.size}")
-                        "MDTM" -> reply("213 20261023000000")
+                        "SIZE" -> reply(if (argument == "/archive [1].apk") "213 ${payload.size}" else "550 File unavailable")
+                        "MDTM" -> reply(if (argument == "/archive [1].apk") "213 20261023000000" else "550 File unavailable")
                         "REST" -> {
                             offset = argument.toLong()
                             offsets.add(offset)
@@ -121,6 +120,10 @@ class FtpAndroidDeviceTest {
                             else reply("227 Entering Passive Mode (127,0,0,1,${port / 256},${port % 256})")
                         }
                         "RETR" -> {
+                            if (argument != "/archive [1].apk") {
+                                reply("550 File unavailable")
+                                continue
+                            }
                             val listener = passive ?: error("Expected passive mode")
                             passive = null
                             reply("150 Binary transfer")

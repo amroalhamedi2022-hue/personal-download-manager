@@ -91,14 +91,18 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
+          ftp_tests=()
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-android-ftp-core" ]]; then
+            ftp_tests=(--tests 'ir.amirab.downloader.ftp.Ftp*')
+          fi
           ./gradlew --no-daemon \
-            :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSingleAttemptRetryTest' --tests '*SimpleDownloadDestinationPublicationTest' \
+            :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSingleAttemptRetryTest' --tests '*SimpleDownloadDestinationPublicationTest' "${ftp_tests[@]}" \
             :android:app:testDebugUnitTest :android:app:assembleDebug
-      - name: Compile FTP device tests and verify shared desktop FTP transport
+      - name: Compile FTP device tests
         if: github.ref_name == 'feature/hyperget-android-ftp-core'
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon :downloader:core:desktopTest --tests 'ir.amirab.downloader.ftp.Ftp*' :android:app:assembleDebugAndroidTest
+          ./gradlew --no-daemon :android:app:assembleDebugAndroidTest
       - name: Verify cache regression XML
         shell: bash
         run: |
