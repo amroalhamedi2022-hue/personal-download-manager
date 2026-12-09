@@ -180,27 +180,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
                         file.inputStream().use { it.copyTo(output, 64 * 1024) }
                     }
-                    // SAF providers can fail during copying or change the output.
-                    // Do not announce a successful save until the selected URI
-                    // has been reopened and checked against the staged file.
-                    val digest = java.security.MessageDigest.getInstance("SHA-256")
-                    var readBytes = 0L
-                    requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            if (n == 0 || n.toLong() > file.length() - readBytes)
-                                throw java.io.IOException("Unexpected saved file length")
-                            readBytes += n
-                            digest.update(buffer, 0, n)
-                        }
+                    s.verifySavedAssembly(id, result) {
+                        requireNotNull(context.contentResolver.openInputStream(uri))
                     }
-                    val savedHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                    check(readBytes == file.length() && savedHash == result.sha256) { "Saved document verification failed" }
                     result
                 } finally { staging.deleteRecursively() }
             }
+            refresh()
             notice = if (verified.matchesExpectedHash) "File saved · original SHA-256 matched." else
                 "File saved · all recorded range checks passed. No trusted original checksum was supplied."
         }
@@ -226,7 +212,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val visibleTasks = if (assemblyOnly) tasks.sortedByDescending { it.passport.validate().allBytesClaimed } else tasks
             for (task in visibleTasks) {
                 val m = task.passport.manifest
-                val state = if (task.passport.validate().allBytesClaimed) " · awaiting assembly" else " · downloading parts"
+                val state = when {
+                    task.lastAssembly != null -> " · saved previously"
+                    task.passport.validate().allBytesClaimed -> " · awaiting assembly"
+                    else -> " · downloading parts"
+                }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy) {
                     selected = m.downloadId; url = ""; localVerified = null
                 }
@@ -238,7 +228,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 Text(m.fileName)
                 Text("$percent% · ${coverage.downloadedBytes} / ${m.fileSize} bytes")
                 DeviceProgress(coverage, store?.deviceId, busy)
-                Text(if (coverage.allBytesClaimed) "All bytes claimed · awaiting verified assembly" else "Missing ranges remain")
+                Text(when {
+                    current.lastAssembly != null -> "Saved and verified previously · output may have been moved"
+                    coverage.allBytesClaimed -> "All bytes claimed · awaiting verified assembly"
+                    else -> "Missing ranges remain"
+                })
                 if (!assemblyOnly && !coverage.allBytesClaimed) {
                     Text("Current download URL (required; not stored in passport)")
                     BasicTextField(url, { url = it }, enabled = !busy,
@@ -288,6 +282,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         val count = withContext(Dispatchers.IO) { s.verifiedLocalBytes(m.downloadId) }
                         localVerified = count
                         if (count != m.fileSize) notice = "Some parts are still on another device."
+                        else if (withContext(Dispatchers.IO) { context.filesDir.usableSpace } < m.fileSize)
+                            notice = "Not enough private storage to stage the verified final file."
                         else {
                             pendingAssembly = m.downloadId
                             assemblySave.launch(m.fileName)

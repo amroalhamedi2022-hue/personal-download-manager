@@ -18,11 +18,16 @@ data class ContinuityLocalPart(val receipt: ContinuityReceipt, val fileId: Strin
 @Serializable
 data class ContinuityOriginalSource(val absolutePath: String, val receipts: List<ContinuityReceipt>)
 
+/** Historical record of a successful readback, not proof the output still exists. */
+@Serializable
+data class ContinuityAssemblyRecord(val sha256: String, val size: Long, val verifiedAt: Long)
+
 @Serializable
 data class ContinuityTaskState(
     val passport: ContinuityPassport,
     val localParts: List<ContinuityLocalPart> = emptyList(),
     val originalSource: ContinuityOriginalSource? = null,
+    val lastAssembly: ContinuityAssemblyRecord? = null,
 )
 
 /**
@@ -56,6 +61,13 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require(File(source.absolutePath).isAbsolute)
             require(source.receipts.all { it in claims && it.deviceId == deviceId })
             require(source.receipts.distinctBy { it.range }.size == source.receipts.size)
+        }
+        state.lastAssembly?.let {
+            require(it.size == state.passport.manifest.fileSize && it.verifiedAt >= 0)
+            require(it.sha256.length == 64 && it.sha256.all { c -> c in '0'..'9' || c in 'a'..'f' })
+            require(state.passport.manifest.expectedSha256 == null ||
+                state.passport.manifest.expectedSha256 == it.sha256)
+            require(state.passport.validate().allBytesClaimed)
         }
         return state
     }
@@ -300,6 +312,36 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         } ?: throw IOException("Part not present locally")
         if (!digestMatches(original) { openOriginal(state, original) }) throw IOException("Original part changed")
         return openOriginal(state, original)
+    }
+
+    /** Re-open a published destination and verify every byte before recording a
+     * successful save. The expected digest is the result of verified assembly,
+     * and must not be supplied by a remote device as a success assertion.
+     */
+    @Synchronized
+    fun verifySavedAssembly(id: String, assembled: ContinuityAssembler.Result,
+                            openSaved: () -> InputStream): ContinuityAssemblyRecord {
+        val state = requireNotNull(load(id))
+        val m = state.passport.manifest
+        require(state.passport.validate().allBytesClaimed)
+        require(assembled.sha256.length == 64 && assembled.sha256.all { it in '0'..'9' || it in 'a'..'f' })
+        require(m.expectedSha256 == null || m.expectedSha256 == assembled.sha256)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var remaining = m.fileSize
+        val buffer = ByteArray(64 * 1024)
+        openSaved().use { input ->
+            while (remaining > 0) {
+                val n = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                if (n <= 0) throw IOException("Incomplete saved file")
+                remaining -= n
+                digest.update(buffer, 0, n)
+            }
+            if (input.read() != -1) throw IOException("Unexpected extra saved data")
+        }
+        if (digest.digest().continuityHex() != assembled.sha256) throw IOException("Saved file checksum mismatch")
+        val record = ContinuityAssemblyRecord(assembled.sha256, m.fileSize, System.currentTimeMillis())
+        persist(state.copy(lastAssembly = record))
+        return record
     }
 
     @Synchronized

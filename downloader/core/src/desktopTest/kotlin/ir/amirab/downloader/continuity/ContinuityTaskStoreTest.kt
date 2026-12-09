@@ -56,8 +56,20 @@ class ContinuityTaskStoreTest {
             store.receivePart("id", receipt) { ByteArrayInputStream(a) }
             store = ContinuityTaskStore(root, "phone")
             assertEquals(100L, store.verifiedLocalBytes("id"))
-            assertTrue(store.assemble("id", target).matchesExpectedHash)
+            val result = store.assemble("id", target)
+            assertTrue(result.matchesExpectedHash)
             assertContentEquals(data, target.readBytes())
+            assertFailsWith<IOException> {
+                store.verifySavedAssembly("id", result) { ByteArrayInputStream(ByteArray(100)) }
+            }
+            assertFailsWith<IOException> {
+                store.verifySavedAssembly("id", result) { ByteArrayInputStream(data.copyOf(99)) }
+            }
+            assertEquals(null, store.load("id")?.lastAssembly)
+            val record = store.verifySavedAssembly("id", result) { target.inputStream() }
+            store = ContinuityTaskStore(root, "phone")
+            assertEquals(record, store.load("id")?.lastAssembly)
+            assertEquals(hash(data), record.sha256)
             val next = ContinuityPassportCodec.decode(store.exportPassport("id"))
             assertEquals(2L, next.manifest.generation)
             assertFailsWith<IllegalArgumentException> {
