@@ -55,7 +55,12 @@ object ContinuityLan {
         val code: String get() = "HG1:${listener.inetAddress.hostAddress}:${listener.localPort}:" +
             Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
         @Volatile private var peer: Socket? = null
-        fun serve(store: ContinuityTaskStore, id: String) {
+        fun serve(store: ContinuityTaskStore, id: String) = serveInternal(store, id, false)
+
+        /** Only exchanges bounded metadata, never actual file parts. */
+        fun serveProgress(store: ContinuityTaskStore, id: String) = serveInternal(store, id, true)
+
+        private fun serveInternal(store: ContinuityTaskStore, id: String, progressOnly: Boolean) {
             synchronized(this) {
                 check(!accepted)
                 accepted = true
@@ -83,6 +88,18 @@ object ContinuityLan {
                     val requestedId = ByteArray(idLength).also(req::readFully).decodeToString(throwOnInvalidSequence = true)
                     require(requestedId == id) { "Wrong download task" }
                     val count = req.readInt()
+                    if (progressOnly) {
+                        require(count == -2) { "This invitation only allows progress synchronization" }
+                        val incoming = readDocument(req, id)
+                        require(req.read() == -1)
+                        store.importPassport(incoming)
+                        val merged = store.exportPassport(id)
+                        val response = DataOutputStream(outbound)
+                        response.writeInt(merged.size)
+                        response.write(merged)
+                        outbound.finish()
+                        return
+                    }
                     require(count in -1..ContinuityCoverage.MAX_RECEIPTS)
                     require(count < 0 || count.toLong() * 16 <= MAX_REQUEST)
                     val wanted: Set<ContinuityRange>? = if (count < 0) null else buildSet<ContinuityRange> {
@@ -111,7 +128,14 @@ object ContinuityLan {
 
     /** No connection is attempted until the user explicitly supplies a code. */
     fun receive(store: ContinuityTaskStore, id: String, code: String,
-                requested: Set<ContinuityRange>? = null): ContinuityTaskState {
+                requested: Set<ContinuityRange>? = null): ContinuityTaskState =
+        exchange(store, id, code, requested, false)
+
+    fun synchronizeProgress(store: ContinuityTaskStore, id: String, code: String): ContinuityTaskState =
+        exchange(store, id, code, null, true)
+
+    private fun exchange(store: ContinuityTaskStore, id: String, code: String,
+                         requested: Set<ContinuityRange>?, progressOnly: Boolean): ContinuityTaskState {
         val fields = code.trim().split(':')
         require(fields.size == 4 && fields[0] == "HG1" && fields[3].length == 43)
         val address = localAddress(fields[1])
@@ -140,11 +164,31 @@ object ContinuityLan {
             val encodedId = id.encodeToByteArray()
             require(encodedId.size in 1..512)
             req.writeInt(encodedId.size); req.write(encodedId)
+            if (progressOnly) {
+                val own = store.exportPassport(id)
+                req.writeInt(-2)
+                req.writeInt(own.size)
+                req.write(own)
+                outbound.finish()
+                val response = DataInputStream(inbound)
+                val merged = readDocument(response, id)
+                require(response.read() == -1)
+                return store.importPassport(merged)
+            }
             req.writeInt(requested?.size ?: -1)
             requested?.forEach { req.writeLong(it.start); req.writeLong(it.endExclusive) }
             outbound.finish()
             return ContinuityBundle.read(store, inbound, id)
         }
+    }
+
+    private fun readDocument(input: DataInputStream, id: String): ByteArray {
+        val size = input.readInt()
+        require(size in 1..ContinuityDocumentCodec.MAX_BYTES)
+        val bytes = ByteArray(size)
+        input.readFully(bytes)
+        require(ContinuityDocumentCodec.decode(bytes).passport.manifest.downloadId == id) { "Wrong task" }
+        return bytes
     }
 
     private fun cipher(mode: Int, key: ByteArray, index: Long, length: Int): Cipher =

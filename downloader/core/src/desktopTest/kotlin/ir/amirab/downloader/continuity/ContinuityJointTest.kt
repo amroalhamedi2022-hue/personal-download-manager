@@ -58,7 +58,16 @@ class ContinuityJointTest {
             val updated = ContinuityDocumentCodec.decode(b)
             assertEquals(plan, updated.jointPlan)
             assertEquals(71L, updated.passport.validate().downloadedBytes)
-            assertEquals(100L,tablet.importPassport(b).passport.validate().downloadedBytes)
+            val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+            try {
+                ContinuityLan.offer("127.0.0.1").use { offer ->
+                    val serving = executor.submit { offer.serveProgress(tablet, "joint") }
+                    val merged = ContinuityLan.synchronizeProgress(phone, "joint", offer.code)
+                    assertEquals(100L, merged.passport.validate().downloadedBytes)
+                    serving.get(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            } finally { executor.shutdownNow() }
+            assertEquals(100L,tablet.load("joint")?.passport?.validate()?.downloadedBytes)
             assertEquals(100L,phone.importPassport(a).passport.validate().downloadedBytes)
             assertEquals(100L, phone.importPassport(initialDocument).passport.validate().downloadedBytes)
             val conflicting = plan.copy(planId = "different-plan")
