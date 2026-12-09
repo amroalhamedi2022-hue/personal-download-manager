@@ -43,16 +43,21 @@ class ContinuityLiveSyncTest {
             val fetcher = ContinuityRangeFetcher(OkHttpClient())
             a.fetchNext("task",url,fetcher)
             val changed = CountDownLatch(1)
+            val fetched = java.util.concurrent.atomic.AtomicBoolean(false)
             ContinuityLan.offerLive("127.0.0.1",key,a,"task").use { offer ->
                 val host = exec.submit<Int> { offer.serveLive(a,"task") }
                 val client = exec.submit<Int> {
                     ContinuityLan.liveClient().use {
                         it.synchronize(b,"task",offer.endpoint,peer,rounds=4,intervalMillis=100,
-                            onChanged={ changed.countDown() })
+                            onChanged={
+                                if (fetched.compareAndSet(false,true)) {
+                                    b.fetchNext("task",url,fetcher)
+                                    changed.countDown()
+                                }
+                            })
                     }
                 }
                 assertTrue(changed.await(5,TimeUnit.SECONDS))
-                b.fetchNext("task",url,fetcher)
                 assertEquals(4,client.get(10,TimeUnit.SECONDS))
                 assertEquals(4,host.get(10,TimeUnit.SECONDS))
             }

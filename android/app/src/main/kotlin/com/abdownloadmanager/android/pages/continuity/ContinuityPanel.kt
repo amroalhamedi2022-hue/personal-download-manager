@@ -123,8 +123,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var remoteStatus by remember { mutableStateOf<ContinuityRemoteStatus?>(null) }
     var remoteInput by remember { mutableStateOf("") }
     var armRemoteStart by remember { mutableStateOf(false) }
+    var liveRunning by remember { mutableStateOf(false) }
+    var liveResource by remember { mutableStateOf<java.io.Closeable?>(null) }
+    var liveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var liveEndpoint by remember { mutableStateOf("") }
+    var liveInput by remember { mutableStateOf("") }
+    var liveNotice by remember { mutableStateOf("") }
     DisposableEffect(Unit) {
-        onDispose { offer?.close(); remoteOffer?.close(); remoteJob?.cancel() }
+        onDispose {
+            offer?.close(); remoteOffer?.close(); remoteJob?.cancel()
+            liveResource?.close(); liveJob?.cancel()
+        }
     }
 
     suspend fun refresh() {
@@ -133,8 +142,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         if (selected == null) selected = (if (assemblyOnly) tasks.firstOrNull { it.passport.validate().allBytesClaimed }
             ?: tasks.firstOrNull() else tasks.firstOrNull())?.passport?.manifest?.downloadId
     }
-    fun runOperation(block: suspend () -> Unit) {
-        if (busy || remoteListening) return
+    fun runOperation(allowLive: Boolean = false, block: suspend () -> Unit) {
+        if (busy || remoteListening || (liveRunning && !allowLive)) return
         busy = true
         stop = false
         notice = ""
@@ -258,8 +267,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         }
     }
     val current = tasks.firstOrNull { it.passport.manifest.downloadId == selected }
-    Dialog(onDismissRequest = { if (!busy && !remoteListening) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy && !remoteListening, dismissOnClickOutside = !busy && !remoteListening)) {
+    Dialog(onDismissRequest = { if (!busy && !remoteListening && !liveRunning) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy && !remoteListening && !liveRunning, dismissOnClickOutside = !busy && !remoteListening && !liveRunning)) {
         Column(Modifier.fillMaxWidth(.94f).widthIn(max = 580.dp).heightIn(max = 720.dp)
             .clip(RoundedCornerShape(24.dp)).background(myColors.background)
             .padding(20.dp).verticalScroll(rememberScrollState()),
@@ -268,14 +277,14 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             Text(if (assemblyOnly) "Find parts · verify · assemble" else "Continue anywhere")
             Text(if (assemblyOnly) "Gather the parts saved on your devices. No internet is required when all parts exist."
                 else "Only metadata travels at handoff. Keep all original parts until verified assembly.")
-            ContinuityAction("Import .hget", !busy && !remoteListening && store != null) { open.launch(arrayOf("*/*")) }
+            ContinuityAction("Import .hget", !busy && !remoteListening && !liveRunning && store != null) { open.launch(arrayOf("*/*")) }
             if (protectedImport != null) {
                 Text("Unlock protected passport")
                 BasicTextField(unlockCode, { unlockCode = it }, enabled = !busy,
                     singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     textStyle = TextStyle(color = myColors.onBackground),
                     modifier = Modifier.fillMaxWidth().background(myColors.surface).padding(12.dp))
-                ContinuityAction("Unlock and import", !busy && !remoteListening && unlockCode.isNotBlank()) {
+                ContinuityAction("Unlock and import", !busy && !remoteListening && !liveRunning && unlockCode.isNotBlank()) {
                     val bytes = requireNotNull(protectedImport)
                     val code = unlockCode
                     runOperation {
@@ -316,12 +325,12 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     notice = "Device ID copied. This identifies an assignment; it is not an authentication secret."
                 }
                 Text("Import .hget to join a shared plan or update progress.")
-                ContinuityAction(if (newJoint && !newRemote) "Cancel new download" else "New shared download", !busy && !remoteListening && store != null) {
+                ContinuityAction(if (newJoint && !newRemote) "Cancel new download" else "New shared download", !busy && !remoteListening && !liveRunning && store != null) {
                     newJoint = !(newJoint && !newRemote)
                     newRemote = false
                     newLink = ""; newName = ""; newPeers = ""
                 }
-                ContinuityAction(if (newJoint && newRemote) "Cancel remote download" else "Download on another device", !busy && !remoteListening && store != null) {
+                ContinuityAction(if (newJoint && newRemote) "Cancel remote download" else "Download on another device", !busy && !remoteListening && !liveRunning && store != null) {
                     newJoint = !(newJoint && newRemote)
                     newRemote = newJoint
                     newLink = ""; newName = ""; newPeers = trustedPeer.orEmpty()
@@ -381,7 +390,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if (!assemblyOnly) {
                     Text("Other device ID")
                     ContinuityInput(pairingTarget, { pairingTarget = it }, !busy)
-                    ContinuityAction("Create private pairing code", !busy && !remoteListening && pairingTarget.isNotBlank()) {
+                    ContinuityAction("Create private pairing code", !busy && !remoteListening && !liveRunning && pairingTarget.isNotBlank()) {
                         val target = pairingTarget.trim()
                         runOperation {
                             val credential = ContinuityPeerCredential.create(requireNotNull(store).deviceId, target)
@@ -409,7 +418,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         textStyle = TextStyle(color = myColors.onBackground),
                         modifier = Modifier.fillMaxWidth().background(myColors.surface).padding(12.dp))
-                    ContinuityAction("Accept pairing", !busy && !remoteListening && pairingInput.isNotBlank()) {
+                    ContinuityAction("Accept pairing", !busy && !remoteListening && !liveRunning && pairingInput.isNotBlank()) {
                         val code = pairingInput.trim()
                         runOperation {
                             val credential = ContinuityPeerCredential.accept(requireNotNull(store).deviceId, code)
@@ -420,17 +429,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 }
-                ContinuityAction("Use one-time invitation", !busy && !remoteListening) { trustedPeer = null; armRemoteStart = false; remoteStatus = null }
+                ContinuityAction("Use one-time invitation", !busy && !remoteListening && !liveRunning) { trustedPeer = null; armRemoteStart = false; remoteStatus = null }
                 for (id in trustedIds) {
-                    ContinuityAction("Device $id" + if (trustedPeer == id) " · selected" else "", !busy && !remoteListening) {
+                    ContinuityAction("Device $id" + if (trustedPeer == id) " · selected" else "", !busy && !remoteListening && !liveRunning) {
                         trustedPeer = id; confirmRevoke = null; armRemoteStart = false; remoteStatus = null
                     }
                     if (!assemblyOnly) {
-                        ContinuityAction("Forget device $id", !busy && !remoteListening) { confirmRevoke = id }
+                        ContinuityAction("Forget device $id", !busy && !remoteListening && !liveRunning) { confirmRevoke = id }
                         if (confirmRevoke == id) {
                             Text("Remove this device's local trust? Existing parts remain intact. The other device should forget this pairing too.")
                             ContinuityAction("Cancel", !busy) { confirmRevoke = null }
-                            ContinuityAction("Confirm forget", !busy && !remoteListening) {
+                            ContinuityAction("Confirm forget", !busy && !remoteListening && !liveRunning) {
                                 runOperation {
                                     val vault = requireNotNull(peerVault)
                                     trustedIds = withContext(Dispatchers.IO) { vault.revoke(id); vault.ids() }
@@ -454,8 +463,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     task.passport.validate().allBytesClaimed -> " · awaiting assembly"
                     else -> " · downloading parts"
                 }
-                ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy && !remoteListening) {
-                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""
+                ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy && !remoteListening && !liveRunning) {
+                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""; liveInput = ""; liveNotice = ""
                 }
             }
             if (current != null) {
@@ -480,7 +489,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     })
                 if (!assemblyOnly && !coverage.allBytesClaimed && canHandoff) {
                     ContinuityAction(if (confirmHandoff) "Cancel handoff" else "Continue on another device",
-                        !busy && !remoteListening) { confirmHandoff = !confirmHandoff }
+                        !busy && !remoteListening && !liveRunning) { confirmHandoff = !confirmHandoff }
                     if (confirmHandoff) {
                         Text("Transfer the remaining allocation to one device. This device will stop and keep its downloaded bytes. Share the new .hget only with the named target.")
                         Text("Target device ID")
@@ -636,7 +645,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     if (current.localPaused) Text("Local worker paused · retained after restart")
                     ContinuityAction(if (plan == null) "Continue download" else "Download my assigned parts", !busy && !remoteListening && url.isNotBlank()) {
                         val link = url
-                        runOperation { downloadAssigned(m.downloadId, link, clearPause = true) }
+                        runOperation(allowLive = true) { downloadAssigned(m.downloadId, link, clearPause = true) }
                     }
                 }
                 ContinuityAction("Export updated .hget", !busy) {
@@ -736,13 +745,107 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 }
                 if (!assemblyOnly && trustedPeer != null) {
+                    Text("Live progress sync · trusted device only")
+                    Text("Start a temporary session on both devices before downloading. Changed progress and allocation metadata are exchanged automatically; actual file parts stay on their devices.")
+                    ContinuityAction("Open live sync session", !busy && !liveRunning && !remoteListening && address.isNotBlank()) {
+                        val s = requireNotNull(store)
+                        val id = m.downloadId
+                        val peer = requireNotNull(trustedPeer)
+                        val bindAddress = address
+                        liveRunning = true
+                        liveNotice = "Opening live session"
+                        liveJob = scope.launch {
+                            val created = java.util.concurrent.atomic.AtomicReference<ContinuityLan.Offer?>(null)
+                            val refreshQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+                            try {
+                                val active = withContext(Dispatchers.IO) {
+                                    ContinuityLan.offerLive(bindAddress, requireNotNull(peerVault).load(peer), s, id)
+                                        .also { created.set(it) }
+                                }
+                                liveResource = active
+                                liveEndpoint = active.endpoint
+                                liveNotice = "Waiting for the paired device to connect"
+                                val registration = if (advertiseOffer) runCatching {
+                                    ContinuityDiscovery.advertise(context.applicationContext, active.port, s.deviceId)
+                                }.getOrNull() else null
+                                val rounds = try {
+                                    withContext(Dispatchers.IO) {
+                                        active.serveLive(s, id) {
+                                            if (refreshQueued.compareAndSet(false, true)) scope.launch {
+                                                try { refresh(); liveNotice = "New peer progress received" }
+                                                finally { refreshQueued.set(false) }
+                                            }
+                                        }
+                                    }
+                                } finally { registration?.close(); active.close() }
+                                refresh()
+                                liveNotice = "Live session finished · $rounds metadata exchanges"
+                            } catch (e: CancellationException) { liveNotice = "Live session closed"; throw e }
+                            catch (_: Exception) { liveNotice = "Live session ended. Previously merged progress is retained." }
+                            finally {
+                                created.getAndSet(null)?.close()
+                                liveResource?.close(); liveResource = null; liveEndpoint = ""; liveRunning = false
+                            }
+                        }
+                    }
+                    if (liveEndpoint.isNotBlank()) {
+                        Text(liveEndpoint)
+                        ContinuityAction("Copy live connection address", true) {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet live address", liveEndpoint))
+                        }
+                    }
+                    ContinuityInput(liveInput, { liveInput = it }, !busy && !liveRunning && !remoteListening)
+                    ContinuityAction("Find paired live session", !busy && !liveRunning && !remoteListening) {
+                        val peer = requireNotNull(trustedPeer)
+                        runOperation {
+                            val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext, peer)
+                            if (endpoint != null) liveInput = endpoint
+                            else liveNotice = "No active paired offer found."
+                        }
+                    }
+                    ContinuityAction("Join live sync session", !busy && !liveRunning && !remoteListening && liveInput.isNotBlank()) {
+                        val s = requireNotNull(store)
+                        val peer = requireNotNull(trustedPeer)
+                        val endpoint = liveInput
+                        val id = m.downloadId
+                        val client = ContinuityLan.liveClient()
+                        liveResource = client
+                        liveRunning = true
+                        liveNotice = "Connecting to paired device"
+                        liveJob = scope.launch {
+                            val refreshQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+                            try {
+                                val rounds = withContext(Dispatchers.IO) {
+                                    client.synchronize(s, id, endpoint, requireNotNull(peerVault).load(peer),
+                                        onChanged = {
+                                            if (refreshQueued.compareAndSet(false, true)) scope.launch {
+                                                try { refresh(); liveNotice = "New peer progress received" }
+                                                finally { refreshQueued.set(false) }
+                                            }
+                                        })
+                                }
+                                refresh()
+                                liveNotice = "Live session finished · $rounds metadata exchanges"
+                            } catch (e: CancellationException) { liveNotice = "Live session closed"; throw e }
+                            catch (_: Exception) { liveNotice = "Live connection ended. Previously merged progress is retained." }
+                            finally {
+                                client.close()
+                                liveResource = null; liveRunning = false
+                            }
+                        }
+                    }
+                    if (liveRunning) ContinuityAction("Stop live sync", true) {
+                        liveResource?.close(); liveJob?.cancel()
+                    }
+                    if (liveNotice.isNotBlank()) Text(liveNotice)
                     Text("Remote controls · trusted device only")
                     Text("Open a one-command session on this device. No background listener runs when it is closed.")
                     ContinuityAction(if (armRemoteStart) "Start on remote resume · armed" else "Start on remote resume · off",
-                        !busy && !remoteListening && url.isNotBlank() && !frozen) {
+                        !busy && !remoteListening && !liveRunning && url.isNotBlank() && !frozen) {
                         armRemoteStart = !armRemoteStart
                     }
-                    ContinuityAction("Allow one remote command (2 minutes)", !remoteListening && offer == null && address.isNotBlank()) {
+                    ContinuityAction("Allow one remote command (2 minutes)", !remoteListening && !liveRunning && offer == null && address.isNotBlank()) {
                         val s = requireNotNull(store)
                         val id = m.downloadId
                         val peer = requireNotNull(trustedPeer)
@@ -793,8 +896,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         remoteOffer?.close(); remoteJob?.cancel()
                     }
                     Text("Control paired device · paste its remote connection address")
-                    ContinuityInput(remoteInput, { remoteInput = it }, !busy && !remoteListening)
-                    ContinuityAction("Find remote device address", !busy && !remoteListening) {
+                    ContinuityInput(remoteInput, { remoteInput = it }, !busy && !remoteListening && !liveRunning)
+                    ContinuityAction("Find remote device address", !busy && !remoteListening && !liveRunning) {
                         val peer = requireNotNull(trustedPeer)
                         runOperation {
                             val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext, peer)
@@ -807,7 +910,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             ContinuityRemoteCommand.STATUS -> "Read remote status"
                             ContinuityRemoteCommand.PAUSE -> "Pause remote worker"
                             ContinuityRemoteCommand.RESUME -> "Resume remote worker"
-                        }, !busy && !remoteListening && remoteInput.isNotBlank()) {
+                        }, !busy && !remoteListening && !liveRunning && remoteInput.isNotBlank()) {
                             val code = remoteInput
                             val peer = requireNotNull(trustedPeer)
                             val id = m.downloadId
@@ -975,7 +1078,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             }
             if (notice.isNotBlank()) Text(notice)
-            ContinuityAction("Close", !busy && !remoteListening, onDismiss)
+            ContinuityAction("Close", !busy && !remoteListening && !liveRunning, onDismiss)
         }
     }
 }
