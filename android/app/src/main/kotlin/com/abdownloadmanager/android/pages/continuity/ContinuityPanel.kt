@@ -113,6 +113,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var confirmRevoke by remember { mutableStateOf<String?>(null) }
     var trustedOffer by remember { mutableStateOf(false) }
     var remoteOffer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
+    var remoteJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var remoteEndpoint by remember { mutableStateOf("") }
     var remoteListening by remember { mutableStateOf(false) }
     var remoteNotice by remember { mutableStateOf("") }
@@ -120,7 +121,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var remoteInput by remember { mutableStateOf("") }
     var armRemoteStart by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
-        onDispose { offer?.close(); remoteOffer?.close() }
+        onDispose { offer?.close(); remoteOffer?.close(); remoteJob?.cancel() }
     }
 
     suspend fun refresh() {
@@ -130,7 +131,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             ?: tasks.firstOrNull() else tasks.firstOrNull())?.passport?.manifest?.downloadId
     }
     fun runOperation(block: suspend () -> Unit) {
-        if (busy) return
+        if (busy || remoteListening) return
         busy = true
         stop = false
         notice = ""
@@ -264,14 +265,14 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             Text(if (assemblyOnly) "Find parts · verify · assemble" else "Continue anywhere")
             Text(if (assemblyOnly) "Gather the parts saved on your devices. No internet is required when all parts exist."
                 else "Only metadata travels at handoff. Keep all original parts until verified assembly.")
-            ContinuityAction("Import .hget", !busy && store != null) { open.launch(arrayOf("*/*")) }
+            ContinuityAction("Import .hget", !busy && !remoteListening && store != null) { open.launch(arrayOf("*/*")) }
             if (protectedImport != null) {
                 Text("Unlock protected passport")
                 BasicTextField(unlockCode, { unlockCode = it }, enabled = !busy,
                     singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     textStyle = TextStyle(color = myColors.onBackground),
                     modifier = Modifier.fillMaxWidth().background(myColors.surface).padding(12.dp))
-                ContinuityAction("Unlock and import", !busy && unlockCode.isNotBlank()) {
+                ContinuityAction("Unlock and import", !busy && !remoteListening && unlockCode.isNotBlank()) {
                     val bytes = requireNotNull(protectedImport)
                     val code = unlockCode
                     runOperation {
@@ -361,7 +362,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if (!assemblyOnly) {
                     Text("Other device ID")
                     ContinuityInput(pairingTarget, { pairingTarget = it }, !busy)
-                    ContinuityAction("Create private pairing code", !busy && pairingTarget.isNotBlank()) {
+                    ContinuityAction("Create private pairing code", !busy && !remoteListening && pairingTarget.isNotBlank()) {
                         val target = pairingTarget.trim()
                         runOperation {
                             val credential = ContinuityPeerCredential.create(requireNotNull(store).deviceId, target)
@@ -389,7 +390,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         textStyle = TextStyle(color = myColors.onBackground),
                         modifier = Modifier.fillMaxWidth().background(myColors.surface).padding(12.dp))
-                    ContinuityAction("Accept pairing", !busy && pairingInput.isNotBlank()) {
+                    ContinuityAction("Accept pairing", !busy && !remoteListening && pairingInput.isNotBlank()) {
                         val code = pairingInput.trim()
                         runOperation {
                             val credential = ContinuityPeerCredential.accept(requireNotNull(store).deviceId, code)
@@ -400,17 +401,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 }
-                ContinuityAction("Use one-time invitation", !busy) { trustedPeer = null }
+                ContinuityAction("Use one-time invitation", !busy && !remoteListening) { trustedPeer = null; armRemoteStart = false; remoteStatus = null }
                 for (id in trustedIds) {
-                    ContinuityAction("Device $id" + if (trustedPeer == id) " · selected" else "", !busy) {
-                        trustedPeer = id; confirmRevoke = null
+                    ContinuityAction("Device $id" + if (trustedPeer == id) " · selected" else "", !busy && !remoteListening) {
+                        trustedPeer = id; confirmRevoke = null; armRemoteStart = false; remoteStatus = null
                     }
                     if (!assemblyOnly) {
-                        ContinuityAction("Forget device $id", !busy) { confirmRevoke = id }
+                        ContinuityAction("Forget device $id", !busy && !remoteListening) { confirmRevoke = id }
                         if (confirmRevoke == id) {
                             Text("Remove this device's local trust? Existing parts remain intact. The other device should forget this pairing too.")
                             ContinuityAction("Cancel", !busy) { confirmRevoke = null }
-                            ContinuityAction("Confirm forget", !busy) {
+                            ContinuityAction("Confirm forget", !busy && !remoteListening) {
                                 runOperation {
                                     val vault = requireNotNull(peerVault)
                                     trustedIds = withContext(Dispatchers.IO) { vault.revoke(id); vault.ids() }
@@ -581,7 +582,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                             .background(myColors.surface).padding(12.dp), singleLine = true)
                     if (current.localPaused) Text("Local worker paused · retained after restart")
-                    ContinuityAction(if (plan == null) "Continue download" else "Download my assigned parts", !busy && url.isNotBlank()) {
+                    ContinuityAction(if (plan == null) "Continue download" else "Download my assigned parts", !busy && !remoteListening && url.isNotBlank()) {
                         val link = url
                         runOperation { downloadAssigned(m.downloadId, link, clearPause = true) }
                     }
@@ -689,7 +690,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         !busy && !remoteListening && url.isNotBlank() && !frozen) {
                         armRemoteStart = !armRemoteStart
                     }
-                    ContinuityAction("Allow one remote command (2 minutes)", !remoteListening && address.isNotBlank()) {
+                    ContinuityAction("Allow one remote command (2 minutes)", !remoteListening && offer == null && address.isNotBlank()) {
                         val s = requireNotNull(store)
                         val id = m.downloadId
                         val peer = requireNotNull(trustedPeer)
@@ -697,10 +698,12 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         val start = armRemoteStart
                         remoteListening = true
                         remoteNotice = ""
-                        scope.launch {
+                        remoteJob = scope.launch {
+                            val created = java.util.concurrent.atomic.AtomicReference<ContinuityLan.Offer?>(null)
                             try {
                                 val active = withContext(Dispatchers.IO) {
                                     ContinuityLan.offerRemote(address, requireNotNull(peerVault).load(peer), s, id)
+                                        .also { created.set(it) }
                                 }
                                 remoteOffer = active
                                 remoteEndpoint = active.endpoint
@@ -713,13 +716,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 remoteNotice = "Authenticated command received: " + command.name
                                 refresh()
                                 if (command == ContinuityRemoteCommand.PAUSE) stop = true
+                                remoteOffer = null; remoteEndpoint = ""; remoteListening = false
+                                armRemoteStart = false
                                 if (command == ContinuityRemoteCommand.RESUME && start && link.isNotBlank() && !busy) {
                                     runOperation { downloadAssigned(id, link, clearPause = false) }
                                 }
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { remoteNotice = "Remote session closed or command rejected." }
                             finally {
+                                created.getAndSet(null)?.close()
                                 remoteOffer?.close(); remoteOffer = null; remoteEndpoint = ""; remoteListening = false
+                                armRemoteStart = false
                             }
                         }
                     }
@@ -729,7 +736,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet remote address", remoteEndpoint))
                         }
-                        ContinuityAction("Close remote session", true) { remoteOffer?.close() }
+                    }
+                    if (remoteListening) ContinuityAction("Close remote session", true) {
+                        remoteOffer?.close(); remoteJob?.cancel()
                     }
                     Text("Control paired device · paste its remote connection address")
                     ContinuityInput(remoteInput, { remoteInput = it }, !busy && !remoteListening)

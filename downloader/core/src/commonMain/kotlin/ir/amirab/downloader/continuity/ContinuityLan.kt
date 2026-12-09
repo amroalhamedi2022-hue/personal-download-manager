@@ -55,6 +55,7 @@ object ContinuityLan {
                                      private val scope: Triple<String, String, Boolean>? = null,
                                      private val remoteOnly: Boolean = false) : Closeable {
         private var accepted = false
+        private var closed = false
         val port: Int get() = listener.localPort
         val endpoint: String get() = "HGT1:${listener.inetAddress.hostAddress}:${listener.localPort}"
         val code: String get() {
@@ -87,11 +88,14 @@ object ContinuityLan {
                                   executed: (ContinuityRemoteCommand) -> Unit = {}) {
             scope?.let { require(it.first == store.deviceId && it.second == id && it.third == progressOnly) }
             synchronized(this) {
-                check(!accepted)
+                check(!accepted && !closed)
                 accepted = true
             }
             listener.accept().use { socket ->
-                peer = socket
+                synchronized(this) {
+                    check(!closed)
+                    peer = socket
+                }
                 try {
                     requireLocal(socket.inetAddress)
                     socket.soTimeout = 30_000
@@ -185,8 +189,11 @@ object ContinuityLan {
             }
         }
         override fun close() {
-            runCatching { listener.close() }
-            runCatching { peer?.close() }
+            synchronized(this) {
+                closed = true
+                runCatching { listener.close() }
+                runCatching { peer?.close() }
+            }
         }
     }
 

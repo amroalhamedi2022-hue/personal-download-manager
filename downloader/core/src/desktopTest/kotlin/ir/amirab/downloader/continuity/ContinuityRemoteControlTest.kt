@@ -54,4 +54,55 @@ class ContinuityRemoteControlTest {
             }
         } finally { executor.shutdownNow(); root.deleteRecursively() }
     }
+
+    @Test fun pauseDuringDownloadPreservesCommittedChunkAndStopsNextFetch() {
+        val root = Files.createTempDirectory("hg-control-chunk").toFile()
+        val executor = Executors.newFixedThreadPool(3)
+        val started = java.util.concurrent.CountDownLatch(1)
+        val allowResponse = java.util.concurrent.CountDownLatch(1)
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1",0),0)
+        val length = ContinuityJointPlan.CHUNK + 1
+        server.createContext("/file") { ex ->
+            try {
+                started.countDown()
+                check(allowResponse.await(10,TimeUnit.SECONDS))
+                ex.responseHeaders.set("Content-Range","bytes 0-${ContinuityJointPlan.CHUNK-1}/$length")
+                ex.responseHeaders.set("ETag","\"v1\"")
+                ex.sendResponseHeaders(206,ContinuityJointPlan.CHUNK)
+                ex.responseBody.use { out ->
+                    val buf = ByteArray(64*1024)
+                    repeat((ContinuityJointPlan.CHUNK/buf.size).toInt()) { out.write(buf) }
+                }
+            } finally { ex.close() }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/file"
+            val p = ContinuityPassport(ContinuityManifest(downloadId="task",fileName="file.bin",
+                fileSize=length,generation=0,receipts=emptyList()),continuityResourceFingerprint(url),"\"v1\"")
+            val host = ContinuityTaskStore(root.resolve("host"),"host")
+            val controller = ContinuityTaskStore(root.resolve("controller"),"controller")
+            host.importPassport(ContinuityPassportCodec.encode(p))
+            controller.importPassport(ContinuityPassportCodec.encode(p))
+            val key = ContinuityPeerCredential.create("host","controller")
+            val peer = ContinuityPeerCredential.accept("controller",key.privateCode())
+            ContinuityLan.offerRemote("127.0.0.1",key,host,"task").use { offer ->
+                val listening = executor.submit<ContinuityRemoteCommand> { offer.serveRemote(host,"task") }
+                val fetcher = ContinuityRangeFetcher(OkHttpClient())
+                val fetching = executor.submit<ContinuityTaskState> { host.fetchNext("task",url,fetcher) }
+                assertTrue(started.await(10,TimeUnit.SECONDS))
+                val pausing = executor.submit<ContinuityRemoteStatus> {
+                    ContinuityLan.commandRemote(controller,"task",offer.endpoint,peer,ContinuityRemoteCommand.PAUSE)
+                }
+                allowResponse.countDown()
+                assertEquals(ContinuityJointPlan.CHUNK,fetching.get(20,TimeUnit.SECONDS).passport.validate().downloadedBytes)
+                assertTrue(pausing.get(20,TimeUnit.SECONDS).paused)
+                assertEquals(ContinuityRemoteCommand.PAUSE,listening.get(20,TimeUnit.SECONDS))
+                assertEquals(ContinuityJointPlan.CHUNK,host.fetchNext("task","invalid",fetcher).passport.validate().downloadedBytes)
+                assertEquals(ContinuityJointPlan.CHUNK,host.verifiedLocalBytes("task"))
+            }
+        } finally {
+            allowResponse.countDown(); server.stop(0); executor.shutdownNow(); root.deleteRecursively()
+        }
+    }
 }
