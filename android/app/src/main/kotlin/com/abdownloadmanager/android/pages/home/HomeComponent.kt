@@ -24,8 +24,8 @@ import com.abdownloadmanager.shared.action.createPerHostSettingsPage
 import com.abdownloadmanager.shared.action.createStartQueueGroupAction
 import com.abdownloadmanager.shared.action.createStopAllAction
 import com.abdownloadmanager.shared.action.createStopQueueGroupAction
-import com.abdownloadmanager.shared.action.donate
-import com.abdownloadmanager.shared.action.supportActionGroup
+import com.abdownloadmanager.shared.util.SharedConstants
+import ir.amirab.util.URLOpener
 import com.abdownloadmanager.shared.downloaderinui.DownloaderInUiRegistry
 import com.abdownloadmanager.shared.pagemanager.AboutPageManager
 import com.abdownloadmanager.shared.pagemanager.AddDownloadDialogManager
@@ -351,11 +351,16 @@ class HomeComponent(
     val activeQueuesFlow = queueManager.activeQueuesFlow()
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
     val helpMenu = buildMenu {
-        +supportActionGroup
+        item(Res.string.hyperget_project_help.asStringSource(), MyIcons.question) {
+            URLOpener.openUrl(SharedConstants.projectSourceCode)
+        }
+        item(Res.string.hyperget_report_feedback.asStringSource(), MyIcons.info) {
+            URLOpener.openUrl(SharedConstants.projectSourceCode.trimEnd('/') + "/issues")
+        }
         separator()
         +createOpenOpenSourceThirdPartyLibrariesPage(openSourceLibrariesPageManager = openSourceLibrariesPageManager)
         +createOpenTranslatorsPageAction(opeTranslatorsPageManager = translatorsPageManager)
-        +donate
+
         separator()
         +createCheckForUpdateAction(updateComponent)
         +createOpenAboutPage(aboutPageManager)
@@ -396,11 +401,16 @@ class HomeComponent(
         +createOpenSettingsAction(settingsPageManager = settingsPageManager)
         separator()
         subMenu(Res.string.help.asStringSource(), MyIcons.question) {
-            +supportActionGroup
+            item(Res.string.hyperget_project_help.asStringSource(), MyIcons.question) {
+                URLOpener.openUrl(SharedConstants.projectSourceCode)
+            }
+            item(Res.string.hyperget_report_feedback.asStringSource(), MyIcons.info) {
+                URLOpener.openUrl(SharedConstants.projectSourceCode.trimEnd('/') + "/issues")
+            }
             separator()
             +createOpenOpenSourceThirdPartyLibrariesPage(openSourceLibrariesPageManager = openSourceLibrariesPageManager)
             +createOpenTranslatorsPageAction(opeTranslatorsPageManager = translatorsPageManager)
-            +donate
+
             separator()
             +createCheckForUpdateAction(updateComponent)
             +createOpenAboutPage(aboutPageManager)

@@ -96,25 +96,12 @@ fun AboutPage(
                         .background(myColors.surface)
                 ) {
                     Spacer(Modifier.height(mySpacings.largeSpace))
-                    DevelopedWithLove(
-                        Modifier
-                            .fillMaxWidth()
-                            .wrapContentWidth()
+                    Text(
+                        myStringResource(Res.string.hyperget_personal_owner),
+                        Modifier.fillMaxWidth().wrapContentWidth(),
+                        fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(mySpacings.mediumSpace))
-                    SocialAndLinks(
-                        Modifier
-                            .fillMaxWidth()
-                            .wrapContentWidth(),
-                        horizontalPadding = 8.dp,
-                    )
-                    Spacer(Modifier.height(mySpacings.mediumSpace))
-                    Spacer(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(myColors.onBackground / 0.05f)
-                            .height(1.dp)
-                    )
                     MainWebsite(Modifier)
                 }
             }
@@ -314,10 +301,10 @@ private fun CreditsSection(
         AboutPageListItemButton(
             itemModifier,
             icon = MyIcons.hearth,
-            title = Res.string.this_is_a_free_and_open_source_software.asStringSource(),
+            title = Res.string.hyperget_upstream_credit.asStringSource(),
             description = Res.string.view_the_source_code.asStringSource(),
             onClick = {
-                URLOpener.openUrl(SharedConstants.projectSourceCode)
+                URLOpener.openUrl("https://github.com/amir1376/ab-download-manager")
             }
         )
         AboutPageListItemButton(
