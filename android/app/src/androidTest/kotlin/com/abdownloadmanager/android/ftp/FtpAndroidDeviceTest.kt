@@ -3,7 +3,6 @@ package com.abdownloadmanager.android.ftp
 import ir.amirab.downloader.ftp.FtpTransferClient
 import ir.amirab.downloader.ftp.FtpDownloadCredentials
 import ir.amirab.downloader.ftp.FtpDownloadItem
-import ir.amirab.downloader.ftp.FtpDownloader
 import com.abdownloadmanager.android.di.Di
 import com.abdownloadmanager.shared.downloaderinui.DownloaderInUiRegistry
 import ir.amirab.downloader.DownloaderRegistry
@@ -79,7 +78,7 @@ class FtpAndroidDeviceTest {
         val registry = Di.getKoin().get<DownloaderInUiRegistry>()
         val ftp = requireNotNull(registry.bestMatchForThisLink(fixture.url))
         assertTrue(ftp.createMinimumCredentials(fixture.url) is FtpDownloadCredentials)
-        assertTrue(Di.getKoin().get<DownloaderRegistry>().getAll().any { it is FtpDownloader })
+        assertTrue(Di.getKoin().get<DownloaderRegistry>().getAll().any { it.downloadItemClass.qualifiedName == FtpDownloadItem::class.qualifiedName })
         assertNotNull(registry.bestMatchForThisLink("https://example.org/file.apk"))
         assertNull(registry.bestMatchForThisLink("ftp://bad:user@localhost/file"))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
