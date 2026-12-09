@@ -591,7 +591,8 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
      * and verified separately by verifySavedAssembly. A failed save retains
      * this checkpoint, so retry does not copy the source parts a second time. */
     @Synchronized
-    fun prepareAssembly(id: String, checkpoint: (Long) -> Unit = {}): PreparedAssembly {
+    fun prepareAssembly(id: String, checkpoint: (Long) -> Unit = {},
+                        shouldStop: () -> Boolean = { false }): PreparedAssembly {
         val state = requireNotNull(load(id))
         val stage = folder(id).resolve("assembly.work")
         val copied = state.localParts.associateBy { it.receipt.range }
@@ -605,7 +606,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
                 // The assembly primitive checks the digest as it copies.
                 openOriginal(state, original)
             } else throw IOException("Assembly part is not available locally")
-        }, checkpoint)
+        }, checkpoint, shouldStop)
         return PreparedAssembly(stage, result)
     }
 

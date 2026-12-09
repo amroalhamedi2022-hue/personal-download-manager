@@ -113,6 +113,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var pendingBundle by remember { mutableStateOf<String?>(null) }
     var pendingAssembly by remember { mutableStateOf<String?>(null) }
     var assemblyProgress by remember { mutableStateOf<Long?>(null) }
+    var assemblyPreparing by remember { mutableStateOf(false) }
+    val cancelAssembly = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    var confirmDiscardCheckpoint by remember { mutableStateOf(false) }
     var offer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
     var invitation by remember { mutableStateOf("") }
     var incomingCode by remember { mutableStateOf("") }
@@ -148,6 +151,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         onDispose {
             offer?.close(); remoteOffer?.close(); remoteJob?.cancel()
             liveResource?.close(); liveJob?.cancel()
+            cancelAssembly.set(true)
         }
     }
 
@@ -582,7 +586,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> " · ready / incomplete"
                 }
                 ContinuityAction(m.fileName + state + if (selected == m.downloadId) " · selected" else "", !busy && !remoteListening && !liveRunning) {
-                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""; liveInput = ""; liveNotice = ""
+                    selected = m.downloadId; url = ""; localVerified = null; assemblyProgress = null; confirmDiscardCheckpoint = false; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""; liveInput = ""; liveNotice = ""
                 }
             }
             if (current != null) {
@@ -775,7 +779,31 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         save.launch("continuity.hget")
                     }
                 }
+                ContinuityAction("Share .hget directly", !busy && !remoteListening && !liveRunning) {
+                    runOperation {
+                        val s = requireNotNull(store)
+                        val intent = withContext(Dispatchers.IO) {
+                            ContinuityShare.prepare(context,s.exportPassport(m.downloadId))
+                        }
+                        context.startActivity(android.content.Intent.createChooser(intent,"Share Continuity passport"))
+                        notice = "Metadata-only passport ready to share. No file parts are included."
+                    }
+                }
                 if (!assemblyOnly && url.isNotBlank()) {
+                    ContinuityAction("Share protected .hget with current URL", !busy && !remoteListening && !liveRunning) {
+                        val link = url.trim()
+                        runOperation {
+                            val s = requireNotNull(store)
+                            val (intent,code) = withContext(Dispatchers.IO) {
+                                val doc = ContinuityDocumentCodec.decode(s.exportPassport(m.downloadId))
+                                val sealed = ContinuityProtectedPassport.seal(doc,link)
+                                ContinuityShare.prepare(context,sealed.bytes) to sealed.code
+                            }
+                            exportCode = code
+                            context.startActivity(android.content.Intent.createChooser(intent,"Share protected passport"))
+                            notice = "Send the private unlock code separately."
+                        }
+                    }
                     ContinuityAction("Export protected .hget with current URL", !busy) {
                         val link = url.trim()
                         runOperation {
@@ -845,13 +873,46 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     runOperation {
                         val s = requireNotNull(store)
                         val id = m.downloadId
-                        val prepared = withContext(Dispatchers.IO) {
-                            s.prepareAssembly(id)
+                        assemblyPreparing = true
+                        cancelAssembly.set(false)
+                        assemblyProgress = 0L
+                        val progress = java.util.concurrent.atomic.AtomicLong(0L)
+                        val updater = scope.launch {
+                            while (true) {
+                                assemblyProgress = progress.get()
+                                kotlinx.coroutines.delay(250)
+                            }
                         }
-                        assemblyProgress = prepared.file.length()
-                        notice = "Assembly verified. Choose where to save the final file."
-                        pendingAssembly = id
-                        assemblySave.launch(m.fileName)
+                        try {
+                            val prepared = withContext(Dispatchers.IO) {
+                                s.prepareAssembly(id, checkpoint = { progress.set(it) },
+                                    shouldStop = { cancelAssembly.get() })
+                            }
+                            assemblyProgress = prepared.file.length()
+                            notice = "Assembly verified. Choose where to save the final file."
+                            pendingAssembly = id
+                            assemblySave.launch(m.fileName)
+                        } catch (_: ContinuityAssemblyPausedException) {
+                            assemblyProgress = progress.get()
+                            notice = "Assembly paused. Verified checkpoint and all source parts retained."
+                        } finally {
+                            updater.cancel()
+                            assemblyPreparing = false
+                        }
+                    }
+                }
+                if (assemblyPreparing) ContinuityAction("Pause assembly", true) { cancelAssembly.set(true) }
+                ContinuityAction("Discard temporary assembly checkpoint", !busy) { confirmDiscardCheckpoint = true }
+                if (confirmDiscardCheckpoint) {
+                    Text("Discard only the private temporary assembled copy? Original downloaded parts remain unchanged.")
+                    ContinuityAction("Keep checkpoint", !busy) { confirmDiscardCheckpoint = false }
+                    ContinuityAction("Confirm discard checkpoint", !busy) {
+                        runOperation {
+                            withContext(Dispatchers.IO) { requireNotNull(store).discardAssemblyCheckpoint(m.downloadId) }
+                            confirmDiscardCheckpoint = false
+                            assemblyProgress = null
+                            notice = "Temporary assembly checkpoint removed. Source parts retained."
+                        }
                     }
                 }
                 ContinuityAction("Check assembly checkpoint", !busy) {

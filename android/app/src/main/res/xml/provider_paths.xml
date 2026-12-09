@@ -2,4 +2,5 @@
 <paths>
     <external-path name="external_files" path="."/>
     <files-path name="updates" path=".abdm/system/update/downloads"/>
+    <cache-path name="continuity_share" path="continuity-share/"/>
 </paths>
