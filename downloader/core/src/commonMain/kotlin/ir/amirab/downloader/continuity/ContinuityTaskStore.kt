@@ -31,6 +31,7 @@ data class ContinuityTaskState(
     val jointPlan: ContinuityJointPlan? = null,
     val freezes: List<JointFreeze> = emptyList(),
     val measuredBytesPerSecond: Long = 0,
+    val localPaused: Boolean = false,
 )
 
 /**
@@ -292,6 +293,32 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport, state.jointPlan, freezes = state.freezes))
         }
 
+    /** Local-only gate. Neither a portable passport nor progress sync may
+     * clear it. Remote commands are authorized by the separate trusted
+     * control session; a resume never bypasses a frozen allocation. */
+    @Synchronized
+    fun setLocalPaused(id: String, paused: Boolean): ContinuityTaskState {
+        val state = requireNotNull(load(id))
+        if (!paused) check(state.freezes.none { it.deviceId == deviceId }) { "Allocation is frozen" }
+        if (state.localPaused == paused) return state
+        return state.copy(localPaused = paused).also { persist(it) }
+    }
+
+    @Synchronized
+    fun remoteControl(id: String, command: ContinuityRemoteCommand): ContinuityRemoteStatus {
+        val state = when (command) {
+            ContinuityRemoteCommand.STATUS -> requireNotNull(load(id))
+            ContinuityRemoteCommand.PAUSE -> setLocalPaused(id, true)
+            ContinuityRemoteCommand.RESUME -> setLocalPaused(id, false)
+        }
+        val coverage = state.passport.validate()
+        val frozen = state.freezes.any { it.deviceId == deviceId }
+        val more = if (state.jointPlan == null) !coverage.allBytesClaimed
+            else state.jointPlan.nextRange(deviceId, coverage) != null
+        return ContinuityRemoteStatus(deviceId, coverage.downloadedBytes, coverage.fileSize,
+            state.localPaused, frozen, more)
+    }
+
     /** One bounded, durable chunk per call; callers may stop between chunks.
      * A crash before metadata publication can leave an unclaimed orphan, never
      * a false completed receipt. Do not reuse or delete orphan data implicitly.
@@ -301,6 +328,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val state = requireNotNull(load(id))
         val passport = state.passport
         val coverage = passport.validate()
+        if (state.localPaused) return state
         check(state.freezes.none { it.deviceId == deviceId }) { "Allocation is frozen; import a successor plan" }
         val range = if (state.jointPlan != null) state.jointPlan.nextRange(deviceId, coverage) ?: return state
         else {

@@ -52,7 +52,8 @@ object ContinuityLan {
     class Offer internal constructor(private val listener: ServerSocket,
                                      private val secret: ByteArray,
                                      private val trusted: Boolean = false,
-                                     private val scope: Triple<String, String, Boolean>? = null) : Closeable {
+                                     private val scope: Triple<String, String, Boolean>? = null,
+                                     private val remoteOnly: Boolean = false) : Closeable {
         private var accepted = false
         val port: Int get() = listener.localPort
         val endpoint: String get() = "HGT1:${listener.inetAddress.hostAddress}:${listener.localPort}"
@@ -62,12 +63,28 @@ object ContinuityLan {
                 Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
         }
         @Volatile private var peer: Socket? = null
-        fun serve(store: ContinuityTaskStore, id: String) = serveInternal(store, id, false)
+        fun serve(store: ContinuityTaskStore, id: String) {
+            check(!remoteOnly)
+            serveInternal(store, id, false)
+        }
 
         /** Only exchanges bounded metadata, never actual file parts. */
-        fun serveProgress(store: ContinuityTaskStore, id: String) = serveInternal(store, id, true)
+        fun serveProgress(store: ContinuityTaskStore, id: String) {
+            check(!remoteOnly)
+            serveInternal(store, id, true)
+        }
 
-        private fun serveInternal(store: ContinuityTaskStore, id: String, progressOnly: Boolean) {
+        /** A host explicitly opens this one-command session for a paired peer.
+         * No arbitrary URL, shell, deletion, or filesystem operations. */
+        fun serveRemote(store: ContinuityTaskStore, id: String): ContinuityRemoteCommand {
+            check(remoteOnly && trusted)
+            var executed: ContinuityRemoteCommand? = null
+            serveInternal(store, id, false) { executed = it }
+            return requireNotNull(executed)
+        }
+
+        private fun serveInternal(store: ContinuityTaskStore, id: String, progressOnly: Boolean,
+                                  executed: (ContinuityRemoteCommand) -> Unit = {}) {
             scope?.let { require(it.first == store.deviceId && it.second == id && it.third == progressOnly) }
             synchronized(this) {
                 check(!accepted)
@@ -96,6 +113,22 @@ object ContinuityLan {
                     val requestedId = ByteArray(idLength).also(req::readFully).decodeToString(throwOnInvalidSequence = true)
                     require(requestedId == id) { "Wrong download task" }
                     val count = req.readInt()
+                    if (remoteOnly) {
+                        require(count == -4)
+                        val command = ContinuityRemoteCommand.fromWire(req.readUnsignedByte())
+                        require(req.read() == -1)
+                        val status = store.remoteControl(id, command)
+                        val response = DataOutputStream(outbound)
+                        response.writeUTF(status.deviceId)
+                        response.writeLong(status.downloadedBytes)
+                        response.writeLong(status.fileSize)
+                        response.writeBoolean(status.paused)
+                        response.writeBoolean(status.frozen)
+                        response.writeBoolean(status.hasRemainingAssignment)
+                        outbound.finish()
+                        executed(command)
+                        return
+                    }
                     if (progressOnly) {
                         require(count == -2) { "This invitation only allows progress synchronization" }
                         val incoming = readDocument(req, id)
@@ -167,13 +200,22 @@ object ContinuityLan {
             Triple(store.deviceId, id, progressOnly))
     }
 
+    fun offerRemote(address: String, credential: ContinuityPeerCredential,
+                    store: ContinuityTaskStore, id: String): Offer {
+        require(credential.localId == store.deviceId)
+        requireNotNull(store.load(id))
+        return createOffer(address, credential.sessionKey(id, true, false, remoteControl = true), true,
+            Triple(store.deviceId, id, false), remoteOnly = true)
+    }
+
     private fun createOffer(address: String, key: ByteArray, trusted: Boolean,
-                            scope: Triple<String, String, Boolean>? = null): Offer {
+                            scope: Triple<String, String, Boolean>? = null,
+                            remoteOnly: Boolean = false): Offer {
         val listener = ServerSocket()
         try {
             listener.bind(InetSocketAddress(localAddress(address), 0), 1)
             listener.soTimeout = 120_000
-            return Offer(listener, key, trusted, scope)
+            return Offer(listener, key, trusted, scope, remoteOnly)
         } catch (e: Exception) { listener.close(); throw e }
     }
 
@@ -201,6 +243,53 @@ object ContinuityLan {
             return exchange(store, id, "HG1:${fields[1]}:${fields[2]}:" +
                 Base64.getUrlEncoder().withoutPadding().encodeToString(key), requested, progressOnly, missingOnly)
         } finally { key.fill(0) }
+    }
+
+    /** Remote status is distinct from the controller's local task state.
+     * Each command uses a fresh authenticated session and explicit host offer. */
+    fun commandRemote(store: ContinuityTaskStore, id: String, endpoint: String,
+                      credential: ContinuityPeerCredential,
+                      command: ContinuityRemoteCommand): ContinuityRemoteStatus {
+        require(credential.localId == store.deviceId)
+        requireNotNull(store.load(id))
+        val fields = endpoint.trim().split(':')
+        require(fields.size == 3 && fields[0] == "HGT1")
+        val address = localAddress(fields[1])
+        val port = fields[2].toInt()
+        require(port in 1024..65535)
+        val secret = credential.sessionKey(id, false, false, remoteControl = true)
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(address, port), 10_000)
+                socket.soTimeout = 120_000
+                socket.tcpNoDelay = true
+                val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                val nonce = ByteArray(32).also(input::readFully)
+                val clientNonce = randomBytes(32)
+                output.write(clientNonce)
+                output.write(mac(secret, label("client"), nonce, clientNonce))
+                output.flush()
+                val proof = ByteArray(32).also(input::readFully)
+                if (!MessageDigest.isEqual(proof, mac(secret, label("server"), nonce, clientNonce)))
+                    throw IOException("Invalid remote peer proof")
+                val outbound = RecordsOut(output, mac(secret, label("c2s"), nonce, clientNonce))
+                val inbound = RecordsIn(input, mac(secret, label("s2c"), nonce, clientNonce))
+                val req = DataOutputStream(outbound)
+                val encodedId = id.encodeToByteArray()
+                require(encodedId.size in 1..512)
+                req.writeInt(encodedId.size); req.write(encodedId)
+                req.writeInt(-4); req.writeByte(command.wire)
+                outbound.finish()
+                val response = DataInputStream(inbound)
+                val status = ContinuityRemoteStatus(response.readUTF(), response.readLong(),
+                    response.readLong(), response.readBoolean(), response.readBoolean(), response.readBoolean())
+                require(status.deviceId == credential.peerId)
+                require(status.fileSize == requireNotNull(store.load(id)).passport.manifest.fileSize)
+                require(response.read() == -1)
+                return status
+            }
+        } finally { secret.fill(0) }
     }
 
     private fun exchange(store: ContinuityTaskStore, id: String, code: String,

@@ -22,7 +22,8 @@ class ContinuityPeerCredential private constructor(
     fun privateCode(): String =
         "HGP1:$localId:$peerId:" + Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
 
-    internal fun sessionKey(taskId: String, localIsServer: Boolean, progressOnly: Boolean): ByteArray {
+    internal fun sessionKey(taskId: String, localIsServer: Boolean, progressOnly: Boolean,
+                            remoteControl: Boolean = false): ByteArray {
         require(taskId.isNotBlank() && taskId.length <= 128)
         val server = if (localIsServer) localId else peerId
         val client = if (localIsServer) peerId else localId
@@ -31,6 +32,7 @@ class ContinuityPeerCredential private constructor(
             it.writeUTF("HyperGet/trusted-peer/v1")
             it.writeUTF(server); it.writeUTF(client); it.writeUTF(taskId)
             it.writeBoolean(progressOnly)
+            if (remoteControl) it.writeUTF("remote-control-v1")
         }
         return Mac.getInstance("HmacSHA256").run {
             init(SecretKeySpec(secret, "HmacSHA256"))
