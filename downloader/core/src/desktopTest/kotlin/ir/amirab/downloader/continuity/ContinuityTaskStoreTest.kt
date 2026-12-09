@@ -1,0 +1,69 @@
+package ir.amirab.downloader.continuity
+
+import com.sun.net.httpserver.HttpServer
+import okhttp3.OkHttpClient
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.security.MessageDigest
+import kotlin.test.*
+
+class ContinuityTaskStoreTest {
+    private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).continuityHex()
+
+    @Test
+    fun durableImportFetchRestartManualAssemblyAndStalePassport() {
+        val data = ByteArray(100) { (it * 23).toByte() }
+        val a = data.copyOfRange(0, 42)
+        val b = data.copyOfRange(42, 100)
+        val root = Files.createTempDirectory("continuity-store").toFile()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/file") { ex ->
+            try {
+                assertEquals("bytes=42-99", ex.requestHeaders.getFirst("Range"))
+                ex.responseHeaders.set("Content-Range", "bytes 42-99/100")
+                ex.responseHeaders.set("ETag", "\"v1\"")
+                ex.sendResponseHeaders(206, b.size.toLong())
+                ex.responseBody.use { it.write(b) }
+            } finally { ex.close() }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/file"
+            val receipt = ContinuityReceipt(ContinuityRange(0, 42), hash(a), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId = "id",
+                fileName = "video.mp4", fileSize = 100, generation = 1,
+                receipts = listOf(receipt), expectedSha256 = hash(data)),
+                continuityResourceFingerprint(url), "\"v1\"")
+            val bytes = ContinuityPassportCodec.encode(passport)
+            var store = ContinuityTaskStore(root, "phone")
+            assertEquals(42L, store.importPassport(bytes).passport.validate().downloadedBytes)
+            assertEquals(0L, store.verifiedLocalBytes("id"))
+            store = ContinuityTaskStore(root, "phone")
+            assertEquals(42L, store.list().single().passport.validate().downloadedBytes)
+            store.fetchNext("id", url, ContinuityRangeFetcher(OkHttpClient()))
+            store = ContinuityTaskStore(root, "phone")
+            assertEquals(100L, store.importPassport(bytes).passport.validate().downloadedBytes)
+            assertEquals(58L, store.verifiedLocalBytes("id"))
+            val target = root.resolve("output.mp4")
+            assertFailsWith<IOException> { store.assemble("id", target) }
+            assertFalse(target.exists())
+            assertFailsWith<IOException> {
+                store.receivePart("id", receipt) { ByteArrayInputStream(ByteArray(42)) }
+            }
+            assertEquals(58L, store.verifiedLocalBytes("id"))
+            store.receivePart("id", receipt) { ByteArrayInputStream(a) }
+            store = ContinuityTaskStore(root, "phone")
+            assertEquals(100L, store.verifiedLocalBytes("id"))
+            assertTrue(store.assemble("id", target).matchesExpectedHash)
+            assertContentEquals(data, target.readBytes())
+            val next = ContinuityPassportCodec.decode(store.exportPassport("id"))
+            assertEquals(2L, next.manifest.generation)
+            assertFailsWith<IllegalArgumentException> {
+                store.importPassport(ContinuityPassportCodec.encode(passport.copy(
+                    manifest = passport.manifest.copy(generation = 3))))
+            }
+        } finally { server.stop(0); root.deleteRecursively() }
+    }
+}
