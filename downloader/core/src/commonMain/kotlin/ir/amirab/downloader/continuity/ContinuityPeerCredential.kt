@@ -23,7 +23,8 @@ class ContinuityPeerCredential private constructor(
         "HGP1:$localId:$peerId:" + Base64.getUrlEncoder().withoutPadding().encodeToString(secret)
 
     internal fun sessionKey(taskId: String, localIsServer: Boolean, progressOnly: Boolean,
-                            remoteControl: Boolean = false): ByteArray {
+                            remoteControl: Boolean = false, liveSync: Boolean = false): ByteArray {
+        require(!remoteControl || !liveSync)
         require(taskId.isNotBlank() && taskId.length <= 128)
         val server = if (localIsServer) localId else peerId
         val client = if (localIsServer) peerId else localId
@@ -33,6 +34,7 @@ class ContinuityPeerCredential private constructor(
             it.writeUTF(server); it.writeUTF(client); it.writeUTF(taskId)
             it.writeBoolean(progressOnly)
             if (remoteControl) it.writeUTF("remote-control-v1")
+            if (liveSync) it.writeUTF("live-sync-v1")
         }
         return Mac.getInstance("HmacSHA256").run {
             init(SecretKeySpec(secret, "HmacSHA256"))

@@ -26,6 +26,9 @@ object ContinuityLan {
     private val random = SecureRandom()
     private const val MAX_FRAME = 64 * 1024
     private const val MAX_REQUEST = 2 * 1024 * 1024
+    const val LIVE_MAX_ROUNDS = 40
+    const val LIVE_INTERVAL_MILLIS = 3_000L
+    private const val LIVE_MAX_NANOS = 180_000_000_000L
     private fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
     private fun mac(key: ByteArray, vararg fields: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run {
@@ -53,7 +56,8 @@ object ContinuityLan {
                                      private val secret: ByteArray,
                                      private val trusted: Boolean = false,
                                      private val scope: Triple<String, String, Boolean>? = null,
-                                     private val remoteOnly: Boolean = false) : Closeable {
+                                     private val remoteOnly: Boolean = false,
+                                     private val liveOnly: Boolean = false) : Closeable {
         private var accepted = false
         private var closed = false
         val port: Int get() = listener.localPort
@@ -65,13 +69,13 @@ object ContinuityLan {
         }
         @Volatile private var peer: Socket? = null
         fun serve(store: ContinuityTaskStore, id: String) {
-            check(!remoteOnly)
+            check(!remoteOnly && !liveOnly)
             serveInternal(store, id, false)
         }
 
         /** Only exchanges bounded metadata, never actual file parts. */
         fun serveProgress(store: ContinuityTaskStore, id: String) {
-            check(!remoteOnly)
+            check(!remoteOnly && !liveOnly)
             serveInternal(store, id, true)
         }
 
@@ -80,12 +84,21 @@ object ContinuityLan {
         fun serveRemote(store: ContinuityTaskStore, id: String): ContinuityRemoteCommand {
             check(remoteOnly && trusted)
             var executed: ContinuityRemoteCommand? = null
-            serveInternal(store, id, false) { executed = it }
+            serveInternal(store, id, false, executed = { executed = it })
             return requireNotNull(executed)
         }
 
+        /** Bounded foreground session, no file payload and no remote control. */
+        fun serveLive(store: ContinuityTaskStore, id: String, onChanged: () -> Unit = {}): Int {
+            check(liveOnly && trusted)
+            var rounds = 0
+            serveInternal(store, id, true, liveChanged = onChanged, liveFinished = { rounds = it })
+            return rounds
+        }
+
         private fun serveInternal(store: ContinuityTaskStore, id: String, progressOnly: Boolean,
-                                  executed: (ContinuityRemoteCommand) -> Unit = {}) {
+                                  executed: (ContinuityRemoteCommand) -> Unit = {},
+                                  liveChanged: () -> Unit = {}, liveFinished: (Int) -> Unit = {}) {
             scope?.let { require(it.first == store.deviceId && it.second == id && it.third == progressOnly) }
             synchronized(this) {
                 check(!accepted && !closed)
@@ -117,6 +130,37 @@ object ContinuityLan {
                     val requestedId = ByteArray(idLength).also(req::readFully).decodeToString(throwOnInvalidSequence = true)
                     require(requestedId == id) { "Wrong download task" }
                     val count = req.readInt()
+                    if (liveOnly) {
+                        require(count == -5)
+                        socket.soTimeout = 120_000
+                        val response = DataOutputStream(outbound)
+                        var lastSent: ByteArray? = null
+                        var rounds = 0
+                        val started = System.nanoTime()
+                        while (true) {
+                            val size = req.readInt()
+                            if (size == -1) {
+                                require(req.read() == -1)
+                                outbound.finish()
+                                liveFinished(rounds)
+                                return
+                            }
+                            require(rounds < LIVE_MAX_ROUNDS && System.nanoTime() - started <= LIVE_MAX_NANOS)
+                            require(size in 0..ContinuityDocumentCodec.MAX_BYTES)
+                            if (size > 0) {
+                                val bytes = ByteArray(size).also(req::readFully)
+                                require(ContinuityDocumentCodec.decode(bytes).passport.manifest.downloadId == id)
+                                val before = store.exportPassport(id)
+                                store.importPassport(bytes)
+                                if (!before.contentEquals(store.exportPassport(id))) liveChanged()
+                            } else require(rounds > 0)
+                            val current = store.exportPassport(id)
+                            if (lastSent?.contentEquals(current) == true) response.writeInt(0)
+                            else { response.writeInt(current.size); response.write(current); lastSent = current }
+                            outbound.flush()
+                            rounds++
+                        }
+                    }
                     if (remoteOnly) {
                         require(count == -4)
                         val command = ContinuityRemoteCommand.fromWire(req.readUnsignedByte())
@@ -215,14 +259,22 @@ object ContinuityLan {
             Triple(store.deviceId, id, false), remoteOnly = true)
     }
 
+    fun offerLive(address: String, credential: ContinuityPeerCredential,
+                  store: ContinuityTaskStore, id: String): Offer {
+        require(credential.localId == store.deviceId)
+        requireNotNull(store.load(id))
+        return createOffer(address, credential.sessionKey(id, true, true, liveSync = true), true,
+            Triple(store.deviceId, id, true), liveOnly = true)
+    }
+
     private fun createOffer(address: String, key: ByteArray, trusted: Boolean,
                             scope: Triple<String, String, Boolean>? = null,
-                            remoteOnly: Boolean = false): Offer {
+                            remoteOnly: Boolean = false, liveOnly: Boolean = false): Offer {
         val listener = ServerSocket()
         try {
             listener.bind(InetSocketAddress(localAddress(address), 0), 1)
             listener.soTimeout = 120_000
-            return Offer(listener, key, trusted, scope, remoteOnly)
+            return Offer(listener, key, trusted, scope, remoteOnly, liveOnly)
         } catch (e: Exception) { listener.close(); throw e }
     }
 
@@ -298,6 +350,78 @@ object ContinuityLan {
             }
         } finally { secret.fill(0) }
     }
+
+    /** Closeable client, scoped to one explicit foreground session. No
+     * background reconnect loop. Only changed portable metadata is sent.
+     * Each round has authenticated records and bounded message lengths. */
+    class LiveClient internal constructor() : Closeable {
+        private val socket = Socket()
+        override fun close() { runCatching { socket.close() } }
+
+        fun synchronize(store: ContinuityTaskStore, id: String, endpoint: String,
+                        credential: ContinuityPeerCredential,
+                        rounds: Int = LIVE_MAX_ROUNDS,
+                        intervalMillis: Long = LIVE_INTERVAL_MILLIS,
+                        onChanged: () -> Unit = {}): Int {
+            require(credential.localId == store.deviceId)
+            require(rounds in 1..LIVE_MAX_ROUNDS && intervalMillis in 0..LIVE_INTERVAL_MILLIS)
+            val fields = endpoint.trim().split(':')
+            require(fields.size == 3 && fields[0] == "HGT1")
+            val address = localAddress(fields[1])
+            val port = fields[2].toInt()
+            require(port in 1024..65535)
+            val secret = credential.sessionKey(id, false, true, liveSync = true)
+            try {
+                socket.connect(InetSocketAddress(address, port), 10_000)
+                socket.soTimeout = 120_000
+                socket.tcpNoDelay = true
+                val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                val nonce = ByteArray(32).also(input::readFully)
+                val clientNonce = randomBytes(32)
+                output.write(clientNonce)
+                output.write(mac(secret, label("client"), nonce, clientNonce))
+                output.flush()
+                val proof = ByteArray(32).also(input::readFully)
+                if (!MessageDigest.isEqual(proof, mac(secret, label("server"), nonce, clientNonce)))
+                    throw IOException("Invalid live peer proof")
+                val outbound = RecordsOut(output, mac(secret, label("c2s"), nonce, clientNonce))
+                val inbound = RecordsIn(input, mac(secret, label("s2c"), nonce, clientNonce))
+                val req = DataOutputStream(outbound)
+                val response = DataInputStream(inbound)
+                val encodedId = id.encodeToByteArray()
+                require(encodedId.size in 1..512)
+                req.writeInt(encodedId.size); req.write(encodedId); req.writeInt(-5)
+                var lastSent: ByteArray? = null
+                val started = System.nanoTime()
+                var done = 0
+                while (done < rounds && System.nanoTime() - started < LIVE_MAX_NANOS) {
+                    if (socket.isClosed) throw IOException("Live session closed")
+                    val own = store.exportPassport(id)
+                    if (lastSent?.contentEquals(own) == true) req.writeInt(0)
+                    else { req.writeInt(own.size); req.write(own); lastSent = own }
+                    outbound.flush()
+                    val size = response.readInt()
+                    require(size in 0..ContinuityDocumentCodec.MAX_BYTES)
+                    if (size > 0) {
+                        val bytes = ByteArray(size).also(response::readFully)
+                        require(ContinuityDocumentCodec.decode(bytes).passport.manifest.downloadId == id)
+                        val before = store.exportPassport(id)
+                        store.importPassport(bytes)
+                        if (!before.contentEquals(store.exportPassport(id))) onChanged()
+                    } else require(done > 0)
+                    done++
+                    if (done < rounds && intervalMillis > 0) Thread.sleep(intervalMillis)
+                }
+                req.writeInt(-1)
+                outbound.finish()
+                require(response.read() == -1)
+                return done
+            } finally { secret.fill(0); close() }
+        }
+    }
+
+    fun liveClient(): LiveClient = LiveClient()
 
     private fun exchange(store: ContinuityTaskStore, id: String, code: String,
                          requested: Set<ContinuityRange>?, progressOnly: Boolean,
