@@ -78,6 +78,7 @@ private fun InputStream.readPassport(): ByteArray {
 internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: Boolean = false,
                              initialTaskId: String? = null,
                              initialSource: Triple<Long,String,String>? = null,
+                             externalUri: android.net.Uri? = null,
                              onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -85,6 +86,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var tasks by remember { mutableStateOf<List<ContinuityTaskState>>(emptyList()) }
     var selected by remember { mutableStateOf(initialTaskId) }
     var sourceRequest by remember { mutableStateOf(initialSource) }
+    var pendingExternal by remember { mutableStateOf(externalUri) }
+    var previewPassport by remember { mutableStateOf<ByteArray?>(null) }
+    var externalArchiveReady by remember { mutableStateOf(false) }
     var unreadableTasks by remember { mutableStateOf(0) }
     var preferences by remember { mutableStateOf(ContinuityPreferences.load(context)) }
     var showPreferences by remember { mutableStateOf(false) }
@@ -334,6 +338,76 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
                 ContinuityAction("Cancel selected download", !busy) { sourceRequest = null }
+            }
+            pendingExternal?.let { uri ->
+                Text("Incoming Continuity file")
+                Text("Only import a passport or archive from a device you trust. Nothing is downloaded from the internet automatically.")
+                ContinuityAction("Inspect shared file", !busy && !remoteListening && !liveRunning && store != null) {
+                    runOperation {
+                        previewPassport = null; externalArchiveReady = false
+                        val result = withContext(Dispatchers.IO) {
+                            require(uri.scheme == "content")
+                            requireNotNull(context.contentResolver.openInputStream(uri)).buffered().use { input ->
+                                input.mark(4)
+                                val prefix = ByteArray(4)
+                                java.io.DataInputStream(input).readFully(prefix)
+                                input.reset()
+                                if (ContinuityBundle.hasArchivePrefix(prefix)) null else input.readPassport()
+                            }
+                        }
+                        if (result == null) {
+                            notice = "Part archive detected. Confirm importing its verified file parts below."
+                            previewPassport = null
+                            // Keep URI permission; read the actual archive only after explicit confirmation.
+                            externalArchiveReady = true
+                        } else if (ContinuityProtectedPassport.isProtected(result)) {
+                            protectedImport = result; unlockCode = ""
+                            pendingExternal = null
+                            notice = "Protected passport detected. Unlock to import."
+                        } else {
+                            withContext(Dispatchers.IO) { ContinuityDocumentCodec.decode(result) }
+                            previewPassport = result
+                            notice = "Passport inspected. Review the file and confirm import."
+                        }
+                    }
+                }
+                if (externalArchiveReady) {
+                    ContinuityAction("Import verified .hgparts archive", !busy && store != null) {
+                        runOperation {
+                            val s = requireNotNull(store)
+                            val imported = withContext(Dispatchers.IO) {
+                                requireNotNull(context.contentResolver.openInputStream(uri)).buffered().use {
+                                    ContinuityBundle.read(s,it)
+                                }
+                            }
+                            selected = imported.passport.manifest.downloadId
+                            localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
+                            pendingExternal = null; externalArchiveReady = false
+                            refresh()
+                            notice = "Archive parts verified and imported. Open Assembly to save the completed file."
+                        }
+                    }
+                }
+                previewPassport?.let { bytes ->
+                    val preview = remember(bytes) { ContinuityDocumentCodec.decode(bytes) }
+                    val p = preview.passport
+                    Text(p.manifest.fileName)
+                    Text("${p.validate().downloadedBytes} / ${p.manifest.fileSize} bytes claimed")
+                    ContinuityAction("Confirm passport import", !busy && store != null) {
+                        runOperation {
+                            val s = requireNotNull(store)
+                            val imported = withContext(Dispatchers.IO) { s.importPassport(bytes) }
+                            selected = imported.passport.manifest.downloadId
+                            url = ""; localVerified = null; showJointSetup = false
+                            pendingExternal = null; previewPassport = null
+                            refresh()
+                            notice = "Passport imported. No download has started."
+                        }
+                    }
+                }
+                ContinuityAction("Dismiss shared file", !busy) {
+                    pendingExternal = null; previewPassport = null; externalArchiveReady = false
+                }
             }
             if (unreadableTasks > 0) Text("$unreadableTasks task record(s) cannot be read. Their files were retained; healthy tasks remain available.")
             ContinuityAction(if (showPreferences) "Hide Continuity settings" else "Continuity settings",

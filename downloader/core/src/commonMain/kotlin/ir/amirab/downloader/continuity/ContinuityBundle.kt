@@ -15,6 +15,11 @@ import java.io.IOException
 object ContinuityBundle {
     private const val MAGIC = 0x48475031 // HGP1
 
+    /** Format detection only. A matching prefix is not validation or trust. */
+    fun hasArchivePrefix(prefix: ByteArray): Boolean =
+        prefix.size >= 4 && prefix[0] == 0x48.toByte() && prefix[1] == 0x47.toByte() &&
+            prefix[2] == 0x50.toByte() && prefix[3] == 0x31.toByte()
+
     fun write(store: ContinuityTaskStore, id: String, output: OutputStream,
               requested: Set<ContinuityRange>? = null) {
         writeInternal(store, id, output, requested, emptySet(), false)

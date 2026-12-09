@@ -27,7 +27,7 @@ internal object ContinuityShare {
             file.outputStream().use { it.write(bytes) }
             val uri = FileProvider.getUriForFile(context,"${context.packageName}.provider",file)
             return Intent(Intent.ACTION_SEND).apply {
-                type = "application/octet-stream"
+                type = ContinuityImportActivity.PASSPORT_MIME
                 putExtra(Intent.EXTRA_STREAM,uri)
                 clipData = ClipData.newRawUri("continuity.hget",uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
