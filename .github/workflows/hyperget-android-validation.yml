@@ -280,7 +280,7 @@ jobs:
             [[ ${#test_apks[@]} == 1 ]]
             timeout 90 adb install -g "${test_apks[0]}" | tee "$evidence/ftp-test-install.txt" | grep -x Success
             timeout 180 adb shell am instrument -w -r -e class com.abdownloadmanager.android.ftp.FtpAndroidDeviceTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/ftp-device-test.txt"
-            grep -F 'OK (3 tests)' "$evidence/ftp-device-test.txt"
+            grep -F 'OK (5 tests)' "$evidence/ftp-device-test.txt"
             ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$evidence/ftp-device-test.txt"
             timeout 20 adb shell am start -n "$component.ui.MainActivity"
           fi

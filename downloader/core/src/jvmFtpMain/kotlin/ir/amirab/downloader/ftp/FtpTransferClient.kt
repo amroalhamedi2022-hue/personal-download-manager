@@ -244,7 +244,7 @@ class FtpTransferClient {
                     rateLimited.buffer().use { received ->
                         val openedStage = openFtpStagedOutput(part, existing)
                         stagedFileKey = openedStage.fileKey
-                        stagedCreationTime = openedStage.creationTime
+                        stagedCreationTime = openedStage.publicationCreationTime
                         openedStage.buffered().use { outputStream ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {

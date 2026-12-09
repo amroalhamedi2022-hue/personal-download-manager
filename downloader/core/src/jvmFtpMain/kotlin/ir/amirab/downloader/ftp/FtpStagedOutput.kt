@@ -33,6 +33,7 @@ internal class FtpStagedOutput internal constructor(
     private val delegate: OutputStream,
     val fileKey: Any?,
     val creationTime: FileTime,
+    val publicationCreationTime: FileTime?,
 ) : OutputStream() {
     override fun write(b: Int) = delegate.write(b)
     override fun write(b: ByteArray, off: Int, len: Int) = delegate.write(b, off, len)
@@ -55,6 +56,7 @@ internal fun openFtpStagedOutput(part: Path, expectedSize: Long): FtpStagedOutpu
     if (before != null && !before.isRegularFile) {
         throw IOException("FTP staged path is not a regular file")
     }
+    val beforeKey = before?.let { ftpPlatformFileKey(part, it) }
     val options: Set<OpenOption> = setOf(
         StandardOpenOption.CREATE,
         StandardOpenOption.WRITE,
@@ -67,13 +69,16 @@ internal fun openFtpStagedOutput(part: Path, expectedSize: Long): FtpStagedOutpu
         if (!after.isRegularFile || channel.size() != expectedSize || after.size() != expectedSize) {
             throw IOException("FTP staged file changed while opening; refusing unsafe resume")
         }
-        if (before != null && before.creationTime() != after.creationTime()) {
+        val afterKey = ftpPlatformFileKey(part, after)
+        val beforeTime = before?.let { ftpPlatformCreationTime(it) }
+        val afterTime = ftpPlatformCreationTime(after)
+        if (beforeTime != null && beforeTime != afterTime) {
             throw IOException("FTP staged file creation time changed while opening")
         }
-        if (before?.fileKey() != null && before.fileKey() != after.fileKey()) {
+        if (beforeKey != null && beforeKey != afterKey) {
             throw IOException("FTP staged file identity changed while opening")
         }
-        return FtpStagedOutput(Channels.newOutputStream(channel), after.fileKey(), after.creationTime())
+        return FtpStagedOutput(Channels.newOutputStream(channel), afterKey, after.creationTime(), afterTime)
     } catch (failure: Throwable) {
         channel.close()
         throw failure

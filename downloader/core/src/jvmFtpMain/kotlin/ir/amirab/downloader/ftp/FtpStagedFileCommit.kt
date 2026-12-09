@@ -22,7 +22,9 @@ import java.nio.file.attribute.FileTime
  *
  * The pre-publish check rejects a staged path swapped after its stream was
  * opened. On providers without fileKey (including some Windows providers),
- * creationTime adds a best-effort identity check. A hostile actor able to
+ * creationTime adds a best-effort identity check on desktop. Android uses
+ * lstat device/inode identity, because emulated external storage may expose
+ * last-modified time as creation time and change it during normal writes. A hostile actor able to
  * forge timestamps or race the final check is not fully prevented.
  */
 internal fun publishFtpStagedFile(
@@ -42,7 +44,7 @@ internal fun publishFtpStagedFile(
     if (expectedCreationTime != null && attributes.creationTime() != expectedCreationTime) {
         throw IOException("FTP staged creation time changed before publication")
     }
-    if (expectedFileKey != null && attributes.fileKey() != expectedFileKey) {
+    if (expectedFileKey != null && ftpPlatformFileKey(part, attributes) != expectedFileKey) {
         throw IOException("FTP staged identity changed before publication")
     }
     try {
