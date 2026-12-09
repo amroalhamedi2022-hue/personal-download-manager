@@ -22,14 +22,30 @@ class ContinuityRangeFetcher(client: OkHttpClient) {
         range: ContinuityRange,
         deviceId: String,
         destination: File,
-    ): ContinuityReceipt {
+    ): ContinuityReceipt = fetchChecked(passport, currentUrl, range, deviceId, destination, null)
+
+    /** Repair a known claimed interval; the new bytes must match its recorded
+     * digest, not just the server validator. Preserve original provenance. */
+    internal fun repair(passport: ContinuityPassport, currentUrl: String,
+                        receipt: ContinuityReceipt, destination: File): ContinuityReceipt {
+        require(receipt in passport.manifest.receipts)
+        return fetchChecked(passport, currentUrl, receipt.range, receipt.deviceId, destination, receipt.sha256)
+    }
+
+    private fun fetchChecked(passport: ContinuityPassport, currentUrl: String,
+                             range: ContinuityRange, deviceId: String, destination: File,
+                             expectedDigest: String?): ContinuityReceipt {
         val coverage = passport.validate()
         require(passport.acceptsLocation(currentUrl)) { "Unverified replacement URL" }
         require(deviceId.isNotBlank() && deviceId.length <= 128)
         require(range.length <= 16L * 1024 * 1024)
-        require(coverage.missing().any {
-            range.start >= it.start && range.endExclusive <= it.endExclusive
-        }) { "Requested bytes are already claimed or out of bounds" }
+        if (expectedDigest == null) {
+            require(coverage.missing().any {
+                range.start >= it.start && range.endExclusive <= it.endExclusive
+            }) { "Requested bytes are already claimed or out of bounds" }
+        } else {
+            require(coverage.receipts.any { it.range == range && it.sha256 == expectedDigest })
+        }
         val target = destination.absoluteFile.toPath()
         val parent = target.parent
         require(Files.isDirectory(parent))
@@ -68,6 +84,8 @@ class ContinuityRangeFetcher(client: OkHttpClient) {
                 }
             }
             val receipt = ContinuityReceipt(range, digest.digest().continuityHex(), deviceId)
+            if (expectedDigest != null && expectedDigest != receipt.sha256)
+                throw IOException("Repair bytes do not match the original part")
             Files.move(temp, target)
             return receipt
         } finally {

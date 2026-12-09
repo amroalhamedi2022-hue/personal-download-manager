@@ -224,6 +224,24 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
                 ContinuityLocalPart(receipt, fileId)).also { persist(it) }
         } finally { Files.deleteIfExists(staged) }
     }
+    /** Explicit repair of one claimed-but-unavailable local interval using HTTP.
+     * Never changes the global downloaded byte count or original device color.
+     * May use internet data, so the UI must obtain explicit user action. */
+    @Synchronized
+    fun repairFirstLocalPart(id: String, currentUrl: String, fetcher: ContinuityRangeFetcher): ContinuityTaskState {
+        val state = requireNotNull(load(id))
+        val available = verifiedLocalReceipts(id).map { it.range }.toHashSet()
+        val receipt = state.passport.validate().receipts.distinctBy { it.range }
+            .firstOrNull { it.range !in available } ?: return state
+        val fileId = UUID.randomUUID().toString()
+        val repaired = fetcher.repair(state.passport, currentUrl, receipt, fileFor(id, fileId))
+        require(repaired == receipt)
+        val next = state.copy(localParts = state.localParts.filterNot { it.receipt.range == receipt.range } +
+            ContinuityLocalPart(receipt, fileId))
+        persist(next)
+        return next
+    }
+
     private fun openOriginal(state: ContinuityTaskState, receipt: ContinuityReceipt): InputStream {
         val source = state.originalSource ?: throw IOException("Original source missing")
         require(receipt in source.receipts)

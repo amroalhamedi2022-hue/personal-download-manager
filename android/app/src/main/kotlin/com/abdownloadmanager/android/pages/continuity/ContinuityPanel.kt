@@ -293,6 +293,24 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 }
+                if (localVerified != null && localVerified!! < coverage.downloadedBytes) {
+                    Text("Repair from internet (optional). Downloads one unavailable claimed part; LAN transfer is preferred.")
+                    ContinuityInput(url, { url = it }, !busy)
+                    ContinuityAction("Repair one missing local part", !busy && url.isNotBlank()) {
+                        val link = url
+                        runOperation {
+                            val s = requireNotNull(store)
+                            localVerified = withContext(Dispatchers.IO) {
+                                val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
+                                    .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build())
+                                s.repairFirstLocalPart(m.downloadId, link, fetcher)
+                                s.verifiedLocalBytes(m.downloadId)
+                            }
+                            refresh()
+                            notice = "Repair checked against original part digest."
+                        }
+                    }
+                }
                 ContinuityAction("Export local parts (.hgparts)", !busy) {
                     pendingBundle = m.downloadId
                     bundleSave.launch("continuity.hgparts")
