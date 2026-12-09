@@ -218,6 +218,7 @@ fun HomePage(component: HomeComponent) {
     var showContinuity by remember { mutableStateOf(false) }
     var showAssembly by remember { mutableStateOf(false) }
     var selectedContinuityTask by remember { mutableStateOf<String?>(null) }
+    var continuitySource by remember { mutableStateOf<Triple<Long,String,String>?>(null) }
     var continuitySummary by remember { mutableStateOf<ir.amirab.downloader.continuity.ContinuityQueueSummary?>(null) }
     // No store creation, background service, polling or hashing on an unused feature.
     // Refresh only when entering Home or closing a Continuity dialog.
@@ -346,6 +347,12 @@ fun HomePage(component: HomeComponent) {
                         Footer(
                             Modifier,
                             component,
+                            onContinuity = { id, name, mode ->
+                                continuitySource = Triple(id,name,mode)
+                                selectedContinuityTask = null
+                                component.clearSelection()
+                                showContinuity = true
+                            },
                         )
                     }
                 },
@@ -549,7 +556,8 @@ fun HomePage(component: HomeComponent) {
         com.abdownloadmanager.android.pages.continuity.ContinuityPanel(
             existing = unfinished.map { it.id to it.name },
             initialTaskId = selectedContinuityTask,
-            onDismiss = { showContinuity = false },
+            initialSource = continuitySource,
+            onDismiss = { showContinuity = false; continuitySource = null },
         )
     }
     if (showAssembly) {
@@ -623,6 +631,7 @@ private fun DrawerItem(icon: IconSource, label: String, selected: Boolean = fals
 fun Footer(
     modifier: Modifier,
     component: HomeComponent,
+    onContinuity: ((Long,String,String) -> Unit)? = null,
 ) {
     Column(
         modifier,
@@ -645,6 +654,7 @@ fun Footer(
                 RenderDownloadOptions(
                     modifier = commonModifier,
                     component = component,
+                    onContinuity = onContinuity,
                 )
             } else {
                 BottomNavigation(
@@ -668,11 +678,31 @@ fun RenderAboveBottonNavigation(component: HomeComponent, modifier: Modifier) {
 private fun RenderDownloadOptions(
     modifier: Modifier,
     component: HomeComponent,
+    onContinuity: ((Long,String,String) -> Unit)? = null,
 ) {
     val selection by component.selectionList.collectAsState()
     val downloadList by component.sortedDownloadList.collectAsState()
     val filterMode by component.filterMode
     val selectedQueue = (filterMode as? HomeComponent.FilterMode.Queue)?.queue
+    val source = downloadList.firstOrNull { it.id == selection.singleOrNull() }
+        as? ir.amirab.downloader.monitor.RangeBasedProcessingDownloadItemState
+    Column {
+    // A visible, opt-in action for one eligible ordinary HTTP download.
+    // Opening the panel alone must never pause or export a task.
+    if (onContinuity != null && source != null && source.contentLength > 0 &&
+        source.supportResume == true && source.downloadLink.startsWith("http",ignoreCase = true)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Continue elsewhere", Modifier.weight(1f)
+                .hyperGetGlass(12.dp,surface = GlassSurface.Control)
+                .clickable { onContinuity(source.id,source.name,"handoff") }.padding(10.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Download together", Modifier.weight(1f)
+                .hyperGetGlass(12.dp,surface = GlassSurface.Control)
+                .clickable { onContinuity(source.id,source.name,"joint") }.padding(10.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
     SelectionMenuBox(
         modifier = modifier,
         options = component.downloadActions.androidMenu,
@@ -728,4 +758,5 @@ private fun RenderDownloadOptions(
             )
         }
     )
+    }
 }

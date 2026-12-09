@@ -76,12 +76,15 @@ private fun InputStream.readPassport(): ByteArray {
 
 @Composable
 internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: Boolean = false,
-                             initialTaskId: String? = null, onDismiss: () -> Unit) {
+                             initialTaskId: String? = null,
+                             initialSource: Triple<Long,String,String>? = null,
+                             onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<ContinuityTaskStore?>(null) }
     var tasks by remember { mutableStateOf<List<ContinuityTaskState>>(emptyList()) }
     var selected by remember { mutableStateOf(initialTaskId) }
+    var sourceRequest by remember { mutableStateOf(initialSource) }
     var unreadableTasks by remember { mutableStateOf(0) }
     var preferences by remember { mutableStateOf(ContinuityPreferences.load(context)) }
     var showPreferences by remember { mutableStateOf(false) }
@@ -301,6 +304,32 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             Text(if (assemblyOnly) "Find parts · verify · assemble" else "Continue anywhere")
             Text(if (assemblyOnly) "Gather the parts saved on your devices. No internet is required when all parts exist."
                 else "Only metadata travels at handoff. Keep all original parts until verified assembly.")
+            sourceRequest?.let { request ->
+                Text("Selected download · " + request.second)
+                Text("The original download will pause and its committed parts will be protected. No parts are deleted. Confirm before capturing the task.")
+                ContinuityAction("Capture selected download", !busy && !remoteListening && !liveRunning && store != null) {
+                    runOperation {
+                        val s = requireNotNull(store)
+                        val id = "${s.deviceId}:${request.first}"
+                        val saved = withContext(Dispatchers.IO) { s.load(id) }
+                        if (saved == null) {
+                            GlobalContext.get().get<DownloadManager>().exportContinuityPassport(
+                                request.first,id,s.deviceId,System.currentTimeMillis(),
+                                onCaptured = { passport,file -> s.registerOriginal(passport,file) })
+                        }
+                        selected = id
+                        refresh()
+                        val current = withContext(Dispatchers.IO) { requireNotNull(s.load(id)) }
+                        confirmHandoff = request.third == "handoff" &&
+                            (current.jointPlan == null || current.jointPlan.devices.first().id == s.deviceId)
+                        showJointSetup = request.third == "joint" && current.jointPlan == null
+                        handoffTarget = trustedPeer.orEmpty()
+                        sourceRequest = null
+                        notice = "Existing download protected. Choose the target device or shared plan below."
+                    }
+                }
+                ContinuityAction("Cancel selected download", !busy) { sourceRequest = null }
+            }
             if (unreadableTasks > 0) Text("$unreadableTasks task record(s) cannot be read. Their files were retained; healthy tasks remain available.")
             ContinuityAction(if (showPreferences) "Hide Continuity settings" else "Continuity settings",
                 !busy && !remoteListening && !liveRunning) { showPreferences = !showPreferences }
@@ -1197,8 +1226,8 @@ private fun deviceColor(id: String): Color {
 
 @Composable
 private fun DeviceProgress(coverage: ContinuityCoverage, localId: String?, busy: Boolean) {
-    val unique = coverage.receipts.distinctBy { it.range }
-    val groups = unique.groupBy { it.deviceId }.toSortedMap()
+    val unique = remember(coverage) { coverage.receipts.distinctBy { it.range } }
+    val groups = remember(unique) { unique.groupBy { it.deviceId }.toSortedMap() }
     val total = coverage.fileSize.toDouble()
     val track = myColors.surface
     LiquidProgressClock(busy) {
