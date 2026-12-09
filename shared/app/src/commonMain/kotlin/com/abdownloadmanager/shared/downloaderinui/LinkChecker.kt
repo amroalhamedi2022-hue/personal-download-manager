@@ -44,7 +44,9 @@ abstract class LinkChecker<
 
     abstract fun infoUpdated(responseInfo: ResponseInfo?)
     abstract suspend fun actualCheck(credentials: Credentials): ResponseInfo
-    fun isValidCredentials(credentials: Credentials): Boolean {
+    protected open fun acceptsLink(link: String): Boolean = HttpUrlUtils.isValidUrl(link)
+
+    open fun isValidCredentials(credentials: Credentials): Boolean {
         return runCatching {
             credentials.validateCredentials()
             true
@@ -66,7 +68,7 @@ abstract class LinkChecker<
     suspend fun check() {
         val downloadCredentials = credentials.value
         val link = downloadCredentials.link
-        val isValidUrl = HttpUrlUtils.isValidUrl(link)
+        val isValidUrl = acceptsLink(link)
         _checkedCredentials.value = null
         setResult(null)
         if (link.isBlank() || !isValidUrl) {

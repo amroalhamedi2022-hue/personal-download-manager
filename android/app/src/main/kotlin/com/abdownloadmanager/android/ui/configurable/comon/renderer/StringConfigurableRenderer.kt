@@ -1,6 +1,10 @@
 package com.abdownloadmanager.android.ui.configurable.comon.renderer
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,6 +68,8 @@ object StringConfigurableRenderer : ConfigurableRenderer<StringConfigurable> {
                     placeholder = "",
                     interactionSource = interactionSource,
                     keyboardActions = params.keyboardActions,
+                    visualTransformation = if (cfg.isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = if (cfg.isSecret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
                 )
             },
             onConfirm = {

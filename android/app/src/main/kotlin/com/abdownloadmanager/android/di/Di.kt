@@ -39,6 +39,9 @@ import ir.amirab.downloader.utils.IDiskStat
 import com.abdownloadmanager.resources.ABDMLanguageResources
 import com.abdownloadmanager.shared.IApplicationBackgroundTracker
 import com.abdownloadmanager.shared.downloaderinui.DownloaderInUiRegistry
+import com.abdownloadmanager.android.ftp.AndroidFtpCredentialVault
+import com.abdownloadmanager.android.ftp.FtpDownloaderInUi
+import ir.amirab.downloader.ftp.FtpDownloader
 import com.abdownloadmanager.shared.downloaderinui.hls.HLSDownloaderInUi
 import com.abdownloadmanager.shared.downloaderinui.http.HttpDownloaderInUi
 import com.abdownloadmanager.shared.platformApplicationBackgroundTracker
@@ -231,16 +234,21 @@ val downloaderModule = module {
     single {
         HttpDownloaderInUi(get(), get())
     }
+    single { AndroidFtpCredentialVault(get<Context>()) }
+    single { FtpDownloader(get<AndroidFtpCredentialVault>()) }
+    single { FtpDownloaderInUi(get(), get(), get()) }
     single {
         DownloaderInUiRegistry().apply {
             add(get<HttpDownloaderInUi>())
             add(get<HLSDownloaderInUi>())
+            add(get<FtpDownloaderInUi>())
         }
     }.bind<DownloadItemStateFactory<IDownloadItem, DownloadJob>>()
     single {
         DownloaderRegistry().apply {
             add(get<HttpDownloader>())
             add(get<HLSDownloader>())
+            add(get<FtpDownloader>())
         }
     }
     single {
