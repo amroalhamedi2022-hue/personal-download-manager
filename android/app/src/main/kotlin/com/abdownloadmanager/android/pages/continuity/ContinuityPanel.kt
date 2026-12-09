@@ -102,6 +102,14 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
     var searched by remember { mutableStateOf(false) }
     var advertiseOffer by remember { mutableStateOf(true) }
+    var peerVault by remember { mutableStateOf<ContinuityPeerVault?>(null) }
+    var trustedIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var trustedPeer by remember { mutableStateOf<String?>(null) }
+    var pairingTarget by remember { mutableStateOf("") }
+    var pairingInput by remember { mutableStateOf("") }
+    var pairingCode by remember { mutableStateOf("") }
+    var confirmRevoke by remember { mutableStateOf<String?>(null) }
+    var trustedOffer by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose { offer?.close() }
     }
@@ -129,6 +137,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         try {
             store = withContext(Dispatchers.IO) { AndroidContinuity.store(context.applicationContext) }
             refresh()
+            val vault = ContinuityPeerVault(context.applicationContext, requireNotNull(store).deviceId)
+            peerVault = vault
+            trustedIds = withContext(Dispatchers.IO) { vault.ids() }
         } catch (_: Exception) { notice = "Unable to open Continuity storage." }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -315,6 +326,74 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             if (assemblyOnly) ContinuityAction("Import parts from file (.hgparts)", !busy && store != null) {
                 bundleOpen.launch(arrayOf("*/*"))
+            }
+            if (peerVault != null) {
+                Text("Trusted devices")
+                Text("Pair once using a private code. Verify the full device ID in person or through a trusted channel.")
+                if (!assemblyOnly) {
+                    Text("Other device ID")
+                    ContinuityInput(pairingTarget, { pairingTarget = it }, !busy)
+                    ContinuityAction("Create private pairing code", !busy && pairingTarget.isNotBlank()) {
+                        val target = pairingTarget.trim()
+                        runOperation {
+                            val credential = ContinuityPeerCredential.create(requireNotNull(store).deviceId, target)
+                            val vault = requireNotNull(peerVault)
+                            trustedIds = withContext(Dispatchers.IO) { vault.save(credential); vault.ids() }
+                            pairingCode = credential.privateCode()
+                            pairingTarget = ""; trustedPeer = target
+                            notice = "Credential saved. Trust is not confirmed until the peer accepts and connects."
+                        }
+                    }
+                    if (pairingCode.isNotBlank()) {
+                        Text("Private pairing code · do not send publicly")
+                        ContinuityAction("Copy pairing code", !busy) {
+                            val clip = ClipData.newPlainText("HyperGet private pairing code", pairingCode)
+                            if (android.os.Build.VERSION.SDK_INT >= 33)
+                                clip.description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                }
+                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                        }
+                        ContinuityAction("Hide pairing code", !busy) { pairingCode = "" }
+                    }
+                    Text("Accept private pairing code")
+                    BasicTextField(pairingInput, { pairingInput = it }, enabled = !busy, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        textStyle = TextStyle(color = myColors.onBackground),
+                        modifier = Modifier.fillMaxWidth().background(myColors.surface).padding(12.dp))
+                    ContinuityAction("Accept pairing", !busy && pairingInput.isNotBlank()) {
+                        val code = pairingInput.trim()
+                        runOperation {
+                            val credential = ContinuityPeerCredential.accept(requireNotNull(store).deviceId, code)
+                            val vault = requireNotNull(peerVault)
+                            trustedIds = withContext(Dispatchers.IO) { vault.save(credential); vault.ids() }
+                            pairingInput = ""; trustedPeer = credential.peerId
+                            notice = "Pair credential saved. Each connection must authenticate."
+                        }
+                    }
+                }
+                ContinuityAction("Use one-time invitation", !busy) { trustedPeer = null }
+                for (id in trustedIds) {
+                    ContinuityAction("Device $id" + if (trustedPeer == id) " · selected" else "", !busy) {
+                        trustedPeer = id; confirmRevoke = null
+                    }
+                    if (!assemblyOnly) {
+                        ContinuityAction("Forget device $id", !busy) { confirmRevoke = id }
+                        if (confirmRevoke == id) {
+                            Text("Remove this device's local trust? Existing parts remain intact. The other device should forget this pairing too.")
+                            ContinuityAction("Cancel", !busy) { confirmRevoke = null }
+                            ContinuityAction("Confirm forget", !busy) {
+                                runOperation {
+                                    val vault = requireNotNull(peerVault)
+                                    trustedIds = withContext(Dispatchers.IO) { vault.revoke(id); vault.ids() }
+                                    if (trustedPeer == id) trustedPeer = null
+                                    confirmRevoke = null; pairingCode = ""
+                                    notice = "Local trust removed."
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (tasks.isNotEmpty()) Text(if (assemblyOnly) "Files to assemble" else "Continuity tasks")
             if (tasks.isEmpty() && store != null) Text(if (assemblyOnly)
@@ -524,7 +603,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
                 }
-                Text("Local devices · invitation required")
+                Text(if (trustedPeer == null) "Local devices · invitation required" else "Local devices · saved peer credential")
                 ContinuityAction("Search for devices", !busy) {
                     runOperation {
                         discovered = ContinuityDiscovery.search(context.applicationContext)
@@ -558,9 +637,15 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 ContinuityAction(if (assemblyOnly) "Offer my verified parts" else "Create progress sync invitation", !busy && address.isNotBlank()) {
                     runOperation {
                         val s = requireNotNull(store)
-                        val active = withContext(Dispatchers.IO) { ContinuityLan.offer(address) }
+                        val peer = trustedPeer
+                        val active = withContext(Dispatchers.IO) {
+                            if (peer == null) ContinuityLan.offer(address)
+                            else ContinuityLan.offerTrusted(address, requireNotNull(peerVault).load(peer),
+                                s, m.downloadId, !assemblyOnly)
+                        }
                         offer = active
-                        invitation = active.code
+                        trustedOffer = peer != null
+                        invitation = if (peer == null) active.code else active.endpoint
                         val registration = if (advertiseOffer) runCatching {
                             ContinuityDiscovery.advertise(context.applicationContext, active.port, s.deviceId)
                         }.getOrNull() else null
@@ -572,11 +657,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             refresh()
                             notice = if (assemblyOnly) "Local transfer sent. Keep original parts until the other device verifies."
                                 else "Progress synchronized. File parts stayed on their original devices."
-                        } finally { registration?.close(); active.close(); offer = null; invitation = "" }
+                        } finally { registration?.close(); active.close(); offer = null; invitation = ""; trustedOffer = false }
                     }
                 }
                 if (invitation.isNotEmpty()) {
-                    Text("One-use secret invitation. Send privately to the receiving device.")
+                    Text(if (trustedOffer) "Connection address only. Select the paired device on the receiver." else "One-use secret invitation. Send privately to the receiving device.")
                     Text(invitation)
                     ContinuityAction("Copy invitation", true) {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -584,7 +669,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                     ContinuityAction("Cancel invitation", true) { offer?.close() }
                 }
-                Text("Receiver: paste invitation")
+                Text(if (trustedPeer == null) "Receiver: paste invitation" else "Receiver: paste trusted connection address")
                 ContinuityInput(incomingCode, { incomingCode = it }, !busy)
                 ContinuityAction(if (assemblyOnly) "Receive parts over LAN" else "Sync progress with device", !busy && incomingCode.isNotBlank()) {
                     val code = incomingCode
@@ -592,13 +677,18 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     runOperation {
                         val s = requireNotNull(store)
                         val imported = withContext(Dispatchers.IO) {
-                            if (!assemblyOnly) ContinuityLan.synchronizeProgress(s, m.downloadId, code)
-                            else {
+                            val peer = trustedPeer
+                            val credential = peer?.let { requireNotNull(peerVault).load(it) }
+                            if (!assemblyOnly) {
+                                if (credential == null) ContinuityLan.synchronizeProgress(s, m.downloadId, code)
+                                else ContinuityLan.connectTrusted(s, m.downloadId, code, credential, true)
+                            } else {
                                 val verified = s.verifiedLocalReceipts(m.downloadId).map { it.range }.toSet()
                                 val wanted = if (coverage.allBytesClaimed)
                                     coverage.covered.filterNot { it in verified }.toSet() else null
                                 require(wanted == null || wanted.isNotEmpty()) { "All parts are local" }
-                                ContinuityLan.receive(s, m.downloadId, code, wanted)
+                                if (credential == null) ContinuityLan.receive(s, m.downloadId, code, wanted)
+                                else ContinuityLan.connectTrusted(s, m.downloadId, code, credential, false, wanted)
                             }
                         }
                         refresh()
