@@ -6,6 +6,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -15,9 +16,13 @@ import java.util.UUID
 data class ContinuityLocalPart(val receipt: ContinuityReceipt, val fileId: String)
 
 @Serializable
+data class ContinuityOriginalSource(val absolutePath: String, val receipts: List<ContinuityReceipt>)
+
+@Serializable
 data class ContinuityTaskState(
     val passport: ContinuityPassport,
     val localParts: List<ContinuityLocalPart> = emptyList(),
+    val originalSource: ContinuityOriginalSource? = null,
 )
 
 /**
@@ -46,6 +51,11 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         state.localParts.forEach {
             require(it.receipt in claims)
             fileFor(state.passport.manifest.downloadId, it.fileId)
+        }
+        state.originalSource?.let { source ->
+            require(File(source.absolutePath).isAbsolute)
+            require(source.receipts.all { it in claims && it.deviceId == deviceId })
+            require(source.receipts.distinctBy { it.range }.size == source.receipts.size)
         }
         return state
     }
@@ -111,6 +121,34 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         require((newClaims - priorClaims).none { it.deviceId == deviceId }) { "Unknown local claims" }
         return old.copy(passport = incoming).also { persist(it) }
     }
+    /**
+     * Register locally captured bytes without copying the partial file.
+     * Only the download manager calls this after a durable pause; paths are
+     * never accepted from portable passports. Recheck each range before use.
+     */
+    @Synchronized
+    fun registerOriginal(passport: ContinuityPassport, file: File): ContinuityTaskState {
+        passport.validate()
+        val m = passport.manifest
+        require(file.isFile && file.length() == m.fileSize)
+        require(m.receipts.all { it.deviceId == deviceId })
+        val previous = load(m.downloadId)
+        if (previous != null) {
+            require(previous.passport.resourceFingerprint == passport.resourceFingerprint &&
+                previous.passport.strongETag == passport.strongETag &&
+                previous.passport.manifest.fileSize == m.fileSize &&
+                previous.passport.manifest.fileName == m.fileName &&
+                previous.originalSource?.receipts?.toSet() == m.receipts.toSet()) {
+                "Existing continuity task differs; use its saved passport"
+            }
+            return previous
+        }
+        val state = ContinuityTaskState(passport, originalSource =
+            ContinuityOriginalSource(file.absolutePath, m.receipts))
+        persist(state)
+        return state
+    }
+
     @Synchronized
     fun exportPassport(id: String): ByteArray =
         ContinuityPassportCodec.encode(requireNotNull(load(id)).passport)
@@ -174,6 +212,51 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
                 ContinuityLocalPart(receipt, fileId)).also { persist(it) }
         } finally { Files.deleteIfExists(staged) }
     }
+    private fun openOriginal(state: ContinuityTaskState, receipt: ContinuityReceipt): InputStream {
+        val source = state.originalSource ?: throw IOException("Original source missing")
+        require(receipt in source.receipts)
+        val file = File(source.absolutePath)
+        if (!file.isFile || file.length() != state.passport.manifest.fileSize)
+            throw IOException("Original partial moved or removed")
+        val handle = RandomAccessFile(file, "r")
+        try { handle.seek(receipt.range.start) } catch (e: Exception) { handle.close(); throw e }
+        return object : InputStream() {
+            private var remaining = receipt.range.length
+            override fun read(): Int {
+                if (remaining == 0L) return -1
+                val value = handle.read()
+                if (value >= 0) remaining--
+                return value
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                if (remaining == 0L) return -1
+                val count = handle.read(b, off, minOf(len.toLong(), remaining).toInt())
+                if (count > 0) remaining -= count
+                return count
+            }
+            override fun close() = handle.close()
+        }
+    }
+
+    private fun digestMatches(receipt: ContinuityReceipt, open: () -> InputStream): Boolean {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            open().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (n == 0 || n.toLong() > receipt.range.length - total) return false
+                    total += n
+                    digest.update(buffer, 0, n)
+                }
+            }
+            total == receipt.range.length && digest.digest().continuityHex() == receipt.sha256
+        } catch (_: IOException) { false }
+    }
+
     private fun verifyPart(id: String, local: ContinuityLocalPart): Boolean {
         val file = fileFor(id, local.fileId)
         if (!file.isFile || file.length() != local.receipt.range.length) return false
@@ -189,16 +272,41 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         }
         return digest.digest().continuityHex() == local.receipt.sha256
     }
+    /** Receipt provenance is preserved even when copied onto another device. */
     @Synchronized
-    fun verifiedLocalBytes(id: String): Long = requireNotNull(load(id)).localParts
-        .filter { verifyPart(id, it) }.sumOf { it.receipt.range.length }
+    fun verifiedLocalReceipts(id: String): List<ContinuityReceipt> {
+        val state = requireNotNull(load(id))
+        val copied = state.localParts.filter { verifyPart(id, it) }.map { it.receipt }
+        val originals = state.originalSource?.receipts.orEmpty().filter { r ->
+            digestMatches(r) { openOriginal(state, r) }
+        }
+        return (copied + originals).distinctBy { it.range }
+    }
+
+    @Synchronized
+    fun verifiedLocalBytes(id: String): Long =
+        verifiedLocalReceipts(id).sumOf { it.range.length }
+
+    @Synchronized
+    fun openLocalPart(id: String, receipt: ContinuityReceipt): InputStream {
+        val state = requireNotNull(load(id))
+        require(receipt in state.passport.manifest.receipts)
+        val local = state.localParts.firstOrNull {
+            it.receipt.range == receipt.range && it.receipt.sha256 == receipt.sha256
+        }
+        if (local != null && verifyPart(id, local)) return fileFor(id, local.fileId).inputStream()
+        val original = state.originalSource?.receipts?.firstOrNull {
+            it.range == receipt.range && it.sha256 == receipt.sha256
+        } ?: throw IOException("Part not present locally")
+        if (!digestMatches(original) { openOriginal(state, original) }) throw IOException("Original part changed")
+        return openOriginal(state, original)
+    }
+
     @Synchronized
     fun assemble(id: String, destination: File): ContinuityAssembler.Result {
         val state = requireNotNull(load(id))
-        val byRange = state.localParts.associateBy { it.receipt.range }
         return ContinuityAssembler.assemble(state.passport.manifest, destination) { receipt ->
-            val part = byRange[receipt.range] ?: throw IOException("Part not present locally")
-            fileFor(id, part.fileId).inputStream()
+            openLocalPart(id, receipt)
         }
     }
 }

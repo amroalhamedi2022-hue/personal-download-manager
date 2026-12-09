@@ -272,6 +272,7 @@ class DownloadManager(
         deviceId: String,
         generation: Long,
         expectedSha256: String? = null,
+        onCaptured: ((ir.amirab.downloader.continuity.ContinuityPassport, File) -> Unit)? = null,
     ): ByteArray = withJobLifecycleLock(id) {
         val job = getDownloadJob(id) as? ir.amirab.downloader.downloaditem.http.HttpDownloadJob
             ?: error("An existing HTTP job is required")
@@ -287,7 +288,12 @@ class DownloadManager(
             val passport = ir.amirab.downloader.continuity.ContinuitySnapshot.capture(
                 item, saved, continuityId, deviceId, generation, expectedSha256,
             )
-            ir.amirab.downloader.continuity.ContinuityPassportCodec.encode(passport)
+            val encoded = ir.amirab.downloader.continuity.ContinuityPassportCodec.encode(passport)
+            val output = calculateOutputFile(item)
+            val source = if (item.usesStagedFile == true)
+                ir.amirab.downloader.destination.IncompleteFileUtil.addIncompleteIndicator(output, id) else output
+            onCaptured?.invoke(passport, source)
+            encoded
         }
     }
 
