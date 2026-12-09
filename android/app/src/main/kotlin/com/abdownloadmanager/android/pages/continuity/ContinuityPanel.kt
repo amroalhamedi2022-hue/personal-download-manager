@@ -62,7 +62,7 @@ private fun InputStream.readPassport(): ByteArray {
         val n = read(buffer)
         if (n < 0) break
         if (n == 0) error("Unable to read passport")
-        require(out.size() <= ContinuityPassportCodec.MAX_BYTES - n)
+        require(out.size() <= ContinuityProtectedPassport.MAX_BYTES - n)
         out.write(buffer, 0, n)
     }
     return out.toByteArray()
@@ -80,6 +80,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var busy by remember { mutableStateOf(false) }
     var stop by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<ByteArray?>(null) }
+    var protectedImport by remember { mutableStateOf<ByteArray?>(null) }
+    var unlockCode by remember { mutableStateOf("") }
+    var exportCode by remember { mutableStateOf("") }
+    var newJoint by remember { mutableStateOf(false) }
+    var newLink by remember { mutableStateOf("") }
+    var newName by remember { mutableStateOf("") }
+    var newPeers by remember { mutableStateOf("") }
     var showJointSetup by remember { mutableStateOf(false) }
     var peerIds by remember { mutableStateOf("") }
     var localWeight by remember { mutableStateOf("1") }
@@ -131,16 +138,23 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             withContext(Dispatchers.IO) {
                 requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { it.write(bytes) }
             }
-            notice = "Passport saved. Share only with a trusted device."
+            notice = if (exportCode.isNotEmpty()) "Protected passport saved. Share its unlock code separately."
+                else "Passport saved. Share only with a trusted device."
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runOperation {
             val s = requireNotNull(store)
-            val imported = withContext(Dispatchers.IO) {
-                val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readPassport() }
-                s.importPassport(bytes)
+            val bytes = withContext(Dispatchers.IO) {
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readPassport() }
             }
+            if (ContinuityProtectedPassport.isProtected(bytes)) {
+                protectedImport = bytes
+                unlockCode = ""
+                notice = "Protected passport selected. Enter its private unlock code."
+                return@runOperation
+            }
+            val imported = withContext(Dispatchers.IO) { s.importPassport(bytes) }
             selected = imported.passport.manifest.downloadId
             url = ""; localVerified = null; showJointSetup = false
             refresh()
@@ -212,6 +226,45 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             Text(if (assemblyOnly) "Gather the parts saved on your devices. No internet is required when all parts exist."
                 else "Only metadata travels at handoff. Keep all original parts until verified assembly.")
             ContinuityAction("Import .hget", !busy && store != null) { open.launch(arrayOf("*/*")) }
+            if (protectedImport != null) {
+                Text("Unlock protected passport")
+                BasicTextField(unlockCode, { unlockCode = it }, enabled = !busy,
+                    singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    textStyle = TextStyle(color = myColors.onBackground),
+                    modifier = Modifier.fillMaxWidth().background(myColors.surface).padding(12.dp))
+                ContinuityAction("Unlock and import", !busy && unlockCode.isNotBlank()) {
+                    val bytes = requireNotNull(protectedImport)
+                    val code = unlockCode
+                    runOperation {
+                        val s = requireNotNull(store)
+                        val (imported, link) = withContext(Dispatchers.IO) {
+                            val opened = ContinuityProtectedPassport.open(bytes, code)
+                            s.importPassport(ContinuityDocumentCodec.encode(opened.document)) to opened.url
+                        }
+                        selected = imported.passport.manifest.downloadId
+                        url = link; localVerified = null; showJointSetup = false; newJoint = false
+                        protectedImport = null; unlockCode = ""
+                        refresh()
+                        notice = "Protected passport imported. Source URL is available for this session only."
+                    }
+                }
+                ContinuityAction("Discard protected document", !busy) { protectedImport = null; unlockCode = "" }
+            }
+            if (exportCode.isNotEmpty()) {
+                Text("Private unlock code · share separately from .hget")
+                Text(exportCode)
+                ContinuityAction("Copy unlock code", !busy) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = ClipData.newPlainText("HyperGet private unlock code", exportCode)
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        clip.description.extras = android.os.PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                        }
+                    }
+                    clipboard.setPrimaryClip(clip)
+                }
+                ContinuityAction("Hide unlock code", !busy) { exportCode = "" }
+            }
             if (!assemblyOnly) {
                 Text("Download Together")
                 ContinuityAction("Copy my device ID", !busy && store != null) {
@@ -220,6 +273,45 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     notice = "Device ID copied. This identifies an assignment; it is not an authentication secret."
                 }
                 Text("Import .hget to join a shared plan or update progress.")
+                ContinuityAction(if (newJoint) "Cancel new download" else "New shared download", !busy && store != null) {
+                    newJoint = !newJoint
+                    if (!newJoint) { newLink = ""; newName = ""; newPeers = "" }
+                }
+                if (newJoint) {
+                    Text("Direct HTTP(S) link")
+                    ContinuityInput(newLink, { newLink = it }, !busy)
+                    Text("File name")
+                    ContinuityInput(newName, { newName = it }, !busy)
+                    Text("Other device IDs, separated by commas · equal initial split")
+                    ContinuityInput(newPeers, { newPeers = it }, !busy)
+                    ContinuityAction("Create shared download and passport",
+                        !busy && newLink.isNotBlank() && newName.isNotBlank() && newPeers.isNotBlank()) {
+                        val link = newLink.trim()
+                        val name = newName.trim()
+                        val peers = newPeers
+                        runOperation {
+                            val s = requireNotNull(store)
+                            val (id, document) = withContext(Dispatchers.IO) {
+                                val devices = listOf(JointDevice(s.deviceId)) + peers.split(',').map { JointDevice(it.trim()) }
+                                require(devices.size in 2..32 && devices.map { it.id }.distinct().size == devices.size)
+                                val client = OkHttpClient.Builder()
+                                    .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+                                val passport = ContinuitySourceProbe.create(client, link, name)
+                                val created = ContinuityJointPlan.create(passport, devices, JointMode.EQUAL)
+                                val encoded = ContinuityDocumentCodec.encode(ContinuityPassportDocument(passport, created))
+                                s.activateJointPlan(created)
+                                passport.manifest.downloadId to encoded
+                            }
+                            selected = id
+                            url = link
+                            localVerified = null; showJointSetup = false
+                            newJoint = false; newLink = ""; newName = ""; newPeers = ""
+                            exportCode = ""; pendingExport = document
+                            refresh()
+                            save.launch("continuity.hget")
+                        }
+                    }
+                }
             }
             if (assemblyOnly) ContinuityAction("Import parts from file (.hgparts)", !busy && store != null) {
                 bundleOpen.launch(arrayOf("*/*"))
@@ -296,6 +388,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                     s.activateJointPlan(created)
                                     bytes
                                 }
+                                exportCode = ""
                                 refresh()
                                 showJointSetup = false
                                 save.launch("continuity.hget")
@@ -314,7 +407,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         Text("Your assigned ranges are complete. Import updated .hget files from other devices to merge progress.")
                 }
                 if (!assemblyOnly && !coverage.allBytesClaimed && (plan == null || myNext != null)) {
-                    Text("Current download URL (required; not stored in passport)")
+                    Text("Current download URL (not stored in ordinary passport)")
                     BasicTextField(url, { url = it }, enabled = !busy,
                         textStyle = TextStyle(color = myColors.onBackground),
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
@@ -345,10 +438,26 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 ContinuityAction("Export updated .hget", !busy) {
                     runOperation {
+                        exportCode = ""
                         pendingExport = withContext(Dispatchers.IO) {
                             requireNotNull(store).exportPassport(m.downloadId)
                         }
                         save.launch("continuity.hget")
+                    }
+                }
+                if (!assemblyOnly && url.isNotBlank()) {
+                    ContinuityAction("Export protected .hget with current URL", !busy) {
+                        val link = url.trim()
+                        runOperation {
+                            val s = requireNotNull(store)
+                            val sealed = withContext(Dispatchers.IO) {
+                                val doc = ContinuityDocumentCodec.decode(s.exportPassport(m.downloadId))
+                                ContinuityProtectedPassport.seal(doc, link)
+                            }
+                            exportCode = sealed.code
+                            pendingExport = sealed.bytes
+                            save.launch("continuity.hget")
+                        }
                     }
                 }
                 if (assemblyOnly) {
@@ -518,6 +627,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 id, continuityId, device, System.currentTimeMillis(),
                                 onCaptured = { passport, file -> s.registerOriginal(passport, file) })
                         }
+                        exportCode = ""
                         pendingExport = withContext(Dispatchers.IO) { s.exportPassport(continuityId) }
                         selected = continuityId
                         localVerified = null
