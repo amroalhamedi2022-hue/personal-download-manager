@@ -685,9 +685,35 @@ def verify_new_themes():
             time.sleep(0.5)
         raise RuntimeError(f"The painted Android background was #{sampled}, expected #{expected}")
 
-    def select_theme(name):
+    def open_settings_from_drawer():
+        # The tablet drawer can be independently scrolled; Menu stays visible
+        # while docked. Do not toggle an already-open drawer closed.
+        root = tree()
+        if nodes(root, "Settings"):
+            return nodes(root, "Settings")[0]
         tap(wait_for("Menu"))
-        tap(wait_for("Settings"))
+        for attempt in range(4):
+            root = tree()
+            matches = nodes(root, "Settings")
+            if matches:
+                return matches[0]
+            # Scroll only if the actual drawer is visible, never the main list.
+            drawer_markers = nodes(root, "Continuity") + nodes(root, "Assembly")
+            if not drawer_markers:
+                # The same drawer also contains Browser/Queues; require Close.
+                if not (nodes(root, "Close") and (nodes(root, "Browser") or nodes(root, "Queues"))):
+                    time.sleep(1)
+                    continue
+            adb("shell", "input", "swipe", "180", "1100", "180", "400", "450")
+            time.sleep(.5)
+        root = tree()
+        (args.output / "themes-drawer-failure.xml").write_bytes(ET.tostring(root))
+        capture("themes-drawer-failure")
+        return wait_for("Settings", 10)
+
+    def select_theme(name):
+        print(f"Selecting theme: {name}", flush=True)
+        tap(open_settings_from_drawer())
         open_theme_picker()
         root = tree()
         for _ in range(4):
@@ -711,8 +737,7 @@ def verify_new_themes():
         wait_for_backdrop(color)
         capture(f"{13 + index}-{slug}-home")
         if index in (1, 2):
-            tap(wait_for("Menu"))
-            wait_for("Settings")
+            open_settings_from_drawer()
             capture(f"{13 + index}-{slug}-drawer")
             tap(wait_for("Close"))
     adb("shell", "am", "force-stop", args.package)

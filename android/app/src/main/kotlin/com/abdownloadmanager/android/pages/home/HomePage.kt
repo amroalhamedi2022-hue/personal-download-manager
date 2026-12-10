@@ -515,6 +515,10 @@ fun HomePage(component: HomeComponent) {
                         closeDrawer()
                         component.showDownloads(DefinedStatusCategories.Finished)
                     }
+                    DrawerItem(MyIcons.settings, myStringResource(Res.string.settings)) {
+                        closeDrawer()
+                        component.openSettings()
+                    }
                     DrawerItem(MyIcons.share, "Continuity" +
                         (continuitySummary?.unfinished?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) {
                         closeDrawer()
@@ -526,10 +530,6 @@ fun HomePage(component: HomeComponent) {
                         closeDrawer()
                         selectedContinuityTask = null
                         showAssembly = true
-                    }
-                    DrawerItem(MyIcons.settings, myStringResource(Res.string.settings)) {
-                        closeDrawer()
-                        component.openSettings()
                     }
                     Spacer(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(1.dp)
                         .background(myColors.onSurface.copy(alpha = .18f)))
