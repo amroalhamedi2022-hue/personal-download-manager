@@ -6,3 +6,5 @@ Base 2.1 a9f99d85d8faede9f4e0c67f8c29de228a49bcff. Owner reports legacy imported
 
 ## Follow-up implementation
 Added foreground-only named device pairing via NSD, ephemeral ECDH with commitment exchange and mutual six-digit comparison/approval (no IP or manually typed ID). Pair labels persist locally. Existing code-based pairing remains an advanced fallback. Added a real two-socket pairing test. No always-on network listener. Existing trust is not silently replaced. Device pairing UI and two-device acceptance remain unverified until CI and physical tests.
+
+Assembly now checks actual local coverage, attempts to retrieve missing verified parts from the selected paired device before preparing the final file, and reports missing offers/parts. Internet repair uses the saved source context. This is a one-peer collection attempt; multiple peers may require selecting each in turn. No silent source deletion. Tests pending.

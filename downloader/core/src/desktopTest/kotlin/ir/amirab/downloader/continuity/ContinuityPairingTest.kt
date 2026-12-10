@@ -5,6 +5,21 @@ import java.net.InetAddress
 import kotlin.test.*
 
 class ContinuityPairingTest {
+    @Test fun declinedPairingDoesNotReturnCredential() = runBlocking {
+        val host=InetAddress.getByName("127.0.0.1")
+        val listener=ContinuityPairing.listen(host)
+        try {
+            val server=async(Dispatchers.IO) {
+                runCatching { listener.accept(ContinuityPairing.Device("tablet","Tablet")) { _,_ -> false } }
+            }
+            val client=async(Dispatchers.IO) {
+                runCatching { ContinuityPairing.connect(host,listener.port,ContinuityPairing.Device("phone","Phone")) { _,_ -> true } }
+            }
+            assertTrue(server.await().isFailure)
+            assertTrue(client.await().isFailure)
+        } finally { listener.close() }
+    }
+
     @Test fun bothDevicesConfirmAndDeriveSameCredential() = runBlocking {
         val host=InetAddress.getByName("127.0.0.1")
         val listener=ContinuityPairing.listen(host)

@@ -540,7 +540,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     ContinuityAction("Back", !busy) { showPairing = false }
                 }
             } else {
-            if (sourceRequest == null && peerVault != null && !busy && !assemblyOnly)
+            if (sourceRequest == null && peerVault != null && !busy)
                 ContinuityAction("Connect a device", true) { showPairing = true }
             ContinuityAction(if (showAdvanced) "Hide advanced options" else "Advanced options", !busy && !remoteListening && !liveRunning) {
                 showAdvanced = !showAdvanced
@@ -1269,18 +1269,19 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 }
-                if (localVerified != null && localVerified!! < coverage.downloadedBytes) {
-                    Text("Repair from internet (optional). Downloads one unavailable claimed part; LAN transfer is preferred.")
-                    ContinuityInput(url, { url = it }, !busy)
+                if (showAdvanced && localVerified != null && localVerified!! < coverage.downloadedBytes) {
+                    Text("Repair from source")
+                    if (url.isBlank() || showLinkEditor) ContinuityInput(url, { url = it }, !busy)
                     ContinuityAction("Repair one missing local part", !busy && url.isNotBlank()) {
                         val link = url
                         runOperation {
                             val s = requireNotNull(store)
+                            val source = sourceFor(m.downloadId)?.copy(url=link.trim()) ?: ContinuitySourceContext(link.trim())
                             localVerified = withContext(Dispatchers.IO) {
                                 val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
-                                    .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build())
+                                    .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build(),source)
                                 check(preferences.downloadBlockReason(context) == null) { "Download protection active" }
-                                s.repairFirstLocalPart(m.downloadId, link, fetcher)
+                                s.repairFirstLocalPart(m.downloadId, link.trim(), fetcher)
                                 s.verifiedLocalBytes(m.downloadId)
                             }
                             refresh()
@@ -1292,10 +1293,32 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     pendingBundle = m.downloadId
                     bundleSave.launch("continuity.hgparts")
                 }
+                if (!showAdvanced && trustedIds.size > 1) {
+                    for (id in trustedIds) ContinuityAction(peerLabel(id) + if (trustedPeer == id) " · selected" else "", !busy) {
+                        trustedPeer = id
+                    }
+                }
                 ContinuityAction("Assemble file", !busy && coverage.allBytesClaimed) {
                     runOperation {
                         val s = requireNotNull(store)
                         val id = m.downloadId
+                        notice = "Checking verified parts…"
+                        localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(id) }
+                        if ((localVerified ?: 0L) < m.fileSize) {
+                            val peer = trustedPeer ?: trustedIds.singleOrNull()
+                                ?: throw ContinuityFetchException("Choose the paired device holding the missing parts.")
+                            notice = "Collecting missing parts from " + peerLabel(peer) + "…"
+                            val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext,peer)
+                                ?: throw ContinuityFetchException("Open the part transfer on " + peerLabel(peer) + " and try again.")
+                            withContext(Dispatchers.IO) {
+                                ContinuityLan.connectTrusted(s,id,endpoint,requireNotNull(peerVault).load(peer),
+                                    false,missingOnly=true)
+                            }
+                            refresh()
+                            localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(id) }
+                            if ((localVerified ?: 0L) < m.fileSize)
+                                throw ContinuityFetchException("Some parts are still missing. Select another device or import its parts.")
+                        }
                         assemblyPreparing = true
                         cancelAssembly.set(false)
                         assemblyProgress = 0L
