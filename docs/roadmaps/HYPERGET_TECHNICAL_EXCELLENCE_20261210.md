@@ -1,0 +1,31 @@
+# HyperGet technical excellence — acceptance ledger
+
+Base: 82049af94d55527b94dd3ee07a099b9a39e35441 (1.0.6 release validation). Isolated engineering branch; no production release or signature changes. Check GitHub Actions for actual test status.
+
+| Gate | Acceptance evidence required | Current scope |
+|---|---|---|
+| HTTP | RFC 9110 strong ETag, If-Range, 206 offsets, 200/416, wrong total, SHA-256 and unchanged partial on failure | Production changes and loopback tests; CI pending |
+| Android 14+ | UIDT for explicit eligible user-initiated transfers, one scheduler owner per active job, required RUN_USER_INITIATED_JOBS permission and BIND_JOB_SERVICE, immediate job notification, onStopJob cancellation/checkpoint, re-entry without duplicate writes | Not implemented |
+| Android 15+ | Existing service currently declares specialUse, not dataSync; audit legitimate service types; if dataSync is used, implement bounded onTimeout and stop promptly; test on API 35+ and boot restrictions | Not implemented; do not relabel specialUse as a timeout workaround |
+| >4 GiB | Full 5 GiB transfer and SHA-256, physical storage capacity, pause, network loss, process death and reboot; verify nonzero ranges and durable metadata | Sparse >4 GiB tail loopback added; not a full transfer |
+| Resource usage | Release build, idle 30 min and matched active workload, PSS/RSS, CPU, wake locks, battery energy (where supported), temperature, repeated runs | Raw ADB capture script; physical evidence pending |
+| 120 Hz | Xiaomi Pad 5 in 120 Hz mode; release build, FrameTimeline/Perfetto or Macrobenchmark FrameTimingMetric, frame deadline miss rate and p50/p95/p99, portrait scrolling while downloading | Pending; 8.33 ms nominal frame interval, no performance claim |
+| History | 1k/10k saved downloads, restart, cold load, filter/search/scroll, ongoing progress, no duplicates; preserve ordering | Indexed in-memory lookup + 10k functional test; persistent startup/UI not validated |
+| Speed | Same immutable fixture, server, network, connection count, cache policy, storage, randomized order, at least 5 repetitions, report median + variability, all hashes match | Pending actual competitor installs and measurements |
+
+## Device procedures
+
+- Use a disposable device/emulator for forced timeout, reboot, kill, network loss and storage exhaustion; never clear owner data. Test swipe-away, process kill, explicit force-stop and reboot separately. Force-stop is an explicit OS user stop; no silent restart expectation. Resume when user relaunches.
+- API 35 dataSync only: on a test device, use official compatibility flag FGS_INTRODUCE_TIME_LIMITS and device_config data_sync_fgs_timeout_duration to accelerate timeout; record original settings, restore afterwards. This test does not prove timeout behavior for the currently declared specialUse service.
+- UIDT: migrate eligible explicit user actions first; queue scheduling, boot and external capture must have separately lawful lifecycle behavior. Avoid simultaneous service/job ownership and preserve Android 13 compatibility. A JobScheduler job can be stopped; durable checkpoints remain necessary.
+- Profile with `python3 scripts/technical/collect_android_metrics.py --label idle --seconds 1800 --interval 30 --out evidence/idle`. Repeat for active transfer and scroll. Script does not reset counters or perform UI actions. Use before/after deltas, calibrated power measurements if available, and physical frame traces; no emulator performance comparison.
+- For fair speed comparison use 1DM and ADM on same Android device; IDM on Windows with same network/server and clearly mark cross-platform hardware difference; if HyperGet Windows available, run matched Windows comparison too. No extrapolation from isolated host timing.
+
+## Official references
+
+- https://www.rfc-editor.org/rfc/rfc9110.html
+- https://developer.android.com/develop/background-work/background-tasks/uidt
+- https://developer.android.com/develop/background-work/services/fgs/timeout
+- https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
+
+Do not mark a gate PASS until exact source revision, environment, test logs and result are recorded.

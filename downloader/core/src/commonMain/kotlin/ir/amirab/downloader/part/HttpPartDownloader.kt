@@ -137,10 +137,11 @@ class HttpPartDownloader(
                 expectedLength = partCopy.remainingLength, actualLength = contentLength)
         }
         val item = credentials as? HttpDownloadItem
-        if (strictMode && item?.requireStrongETagOnResume == true) {
+        if (strictMode && item != null && (item.requireStrongETagOnResume ||
+                (item.contentLength >= 0 && conn.responseInfo.totalLength != null))) {
             try {
                 validateRemoteFileIdentity(item.contentLength, item.serverETag,
-                    conn.responseInfo.totalLength, conn.responseInfo.etag, requireStrongETag = true)
+                    conn.responseInfo.totalLength, conn.responseInfo.etag, requireStrongETag = item.requireStrongETagOnResume)
             } catch (failure: Exception) {
                 conn.close()
                 throw failure

@@ -83,11 +83,17 @@ class HttpSignedLinkRecoveryTest {
     @Test
     fun unsatisfiedRangeRetainsStagedBytes() = checkRotation(Reply.Unsatisfied)
 
+    @Test
+    fun ordinaryResumeRejectsChangedPartETag() = checkRotation(Reply.ChangedPartTag, rotate = false)
+
+    @Test
+    fun ordinaryResumeRejectsChangedPartTotal() = checkRotation(Reply.ChangedPartTotal, rotate = false)
+
     private enum class Reply {
         Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint, WrongOffset, ChangedPartTotal, IfRangeMismatch, Unsatisfied
     }
 
-    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true) = runBlocking {
+    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true) = runBlocking {
         val payload = ByteArray(128 * 1024) { ((it % 251) + 1).toByte() }
         val transferred = payload.size / 2
         val expectedTag = "\"fixture-v1\""
@@ -141,7 +147,7 @@ class HttpSignedLinkRecoveryTest {
         val lostStage = reply == Reply.MissingLocalStage || reply == Reply.FailedCheckpoint
         val item = HttpDownloadItem(
             id = 1, name = "fixture.bin", folder = folder.absolutePath,
-            link = "$url?token=expired", status = DownloadStatus.Paused,
+            link = if (rotate) "$url?token=expired" else "$url?token=new", status = DownloadStatus.Paused,
             contentLength = payload.size.toLong(), serverETag = expectedTag, startTime = 1,
             usesStagedFile = if (lostStage) true else null,
             maxRetryCount = 0,
@@ -206,8 +212,8 @@ class HttpSignedLinkRecoveryTest {
                 assertTrue(bodies.isEmpty())
                 return@runBlocking
             }
-            manager.updateDownloadItem(item.id, null) { it.link = "$url?token=new" }
-            assertTrue((data.getById(item.id) as HttpDownloadItem).requireStrongETagOnResume)
+            if (rotate) manager.updateDownloadItem(item.id, null) { it.link = "$url?token=new" }
+            assertEquals(rotate, (data.getById(item.id) as HttpDownloadItem).requireStrongETagOnResume)
             manager.resume(item.id)
             val outcome = withTimeout(10_000) {
                 var current = data.getById(item.id)?.status
