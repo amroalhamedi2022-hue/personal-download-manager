@@ -1,0 +1,75 @@
+name: HyperGet comparison — Windows IDM retry only
+on:
+  push:
+    branches: ['benchmark/hyperget-vs-idm-20261210']
+    paths:
+      - '.github/workflows/hyperget-idm-windows-retry.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-idm:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install official IDM trial
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'benchmark-windows'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $setup = Join-Path $env:RUNNER_TEMP 'idman643build20.exe'
+          Invoke-WebRequest -Uri 'https://download.internetdownloadmanager.com/idman643build20.exe' -OutFile $setup
+          $sig = Get-AuthenticodeSignature $setup
+          $sig | Format-List | Out-File "$out/installer-signature.txt"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Tonec') { throw 'Official installer signature not verified' }
+          Get-FileHash $setup | Format-List | Out-File "$out/installer-hash.txt"
+          $install = Start-Process -FilePath $setup -ArgumentList '/skipdlgs' -PassThru
+          if (-not $install.WaitForExit(120000)) { throw 'IDM installer timed out' }
+          "Installer exit code: $($install.ExitCode)" | Tee-Object "$out/installation.txt"
+          # Bootstrapper can exit before the child installer finishes. The previous
+          # run had a live IDMan process at teardown; inspect its actual path.
+          $idm = $null
+          for ($i = 0; $i -lt 45 -and -not $idm; $i++) {
+            $candidates = @()
+            $candidates += @(Get-Process -Name IDMan -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
+            $candidates += @(Get-CimInstance Win32_Process -Filter "Name='IDMan.exe'" -ErrorAction SilentlyContinue | ForEach-Object { $_.ExecutablePath })
+            foreach ($key in @('HKCU:\Software\DownloadManager','HKLM:\Software\DownloadManager','HKLM:\Software\WOW6432Node\DownloadManager','HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\IDMan.exe','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\IDMan.exe')) {
+              $v = Get-ItemProperty $key -ErrorAction SilentlyContinue
+              if ($v) {
+                foreach ($prop in @('ExePath','InstallPath','Path','(default)')) {
+                  $value = $v.$prop
+                  if ($value -is [string] -and $value) {
+                    $value = $value.Trim('"')
+                    if ($value.EndsWith('.exe')) { $candidates += $value } else { $candidates += (Join-Path $value 'IDMan.exe') }
+                  }
+                }
+              }
+            }
+            $candidates += @("${env:ProgramFiles(x86)}\Internet Download Manager\IDMan.exe","$env:ProgramFiles\Internet Download Manager\IDMan.exe","$env:LOCALAPPDATA\Internet Download Manager\IDMan.exe")
+            $idm = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+            if (-not $idm) { Start-Sleep -Seconds 2 }
+          }
+          Get-Process -Name IDMan -ErrorAction SilentlyContinue | Select-Object Id,Path,MainWindowTitle | Format-List | Out-File "$out/idm-process.txt"
+          if (-not $idm) { throw 'IDMan.exe not located after installation and process/registry inspection' }
+          "Installed path: $idm" | Tee-Object -FilePath "$out/installation.txt" -Append
+          $exeSig = Get-AuthenticodeSignature -LiteralPath $idm
+          $exeSig | Format-List | Out-File "$out/idm-signature.txt"
+          if ($exeSig.Status -ne 'Valid' -or $exeSig.SignerCertificate.Subject -notmatch 'Tonec') { throw 'Installed executable signature not verified' }
+          (Get-Item $idm).VersionInfo | Format-List | Out-File "$out/idm-version.txt"
+          python -u scripts/technical/compare_idm.py --platform windows --idm "$idm" --out "$out"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-windows-idm
+          path: |
+            ${{ runner.temp }}/benchmark-windows/*.json
+            ${{ runner.temp }}/benchmark-windows/*.txt
+          if-no-files-found: warn
