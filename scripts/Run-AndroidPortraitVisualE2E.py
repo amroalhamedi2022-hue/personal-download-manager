@@ -668,6 +668,21 @@ def verify_new_themes():
     adb("shell", "am", "force-stop", args.package)
     adb("shell", "am", "start", "-W", "-n", component)
     layout(1000, 1600, 200)
+    # Focused retry starts from a clean emulator. Onboarding is preparation,
+    # not a repeat of the passed layout, gesture, and transfer acceptance tests.
+    for _ in range(12):
+        root = tree()
+        if nodes(root, "HyperGet") and nodes(root, "Menu"):
+            break
+        for label in ("Let's Go", "Next", "Skip"):
+            matches = nodes(root, label)
+            if matches:
+                tap(matches[0])
+                break
+        else:
+            time.sleep(1)
+    else:
+        raise RuntimeError("Theme retry could not reach Home from onboarding")
     themes = (("Burgundy", "burgundy", "1c1017"), ("Sand", "sand", "f6eee0"),
               ("Sage", "sage", "14221c"), ("Slate Blue", "slate-blue", "161f2b"),
               ("Lilac Mist", "lilac-mist", "f4eef6"))
@@ -740,11 +755,17 @@ def verify_new_themes():
         # blind Back on Home and never restart to conceal a navigation failure.
         for _ in range(8):
             root = tree()
-            picker = bool(nodes(root, "HyperGet · Frost") or nodes(root, "HyperGet · Midnight")
-                          or any(nodes(root, item[0]) for item in themes))
+            # The current theme's name is also shown in Settings. A name alone
+            # never identifies the picker (confirmed by run 48500036942 XML).
+            picker = bool(nodes(root, "Close") and (
+                nodes(root, "HyperGet · Frost") or nodes(root, "HyperGet · Midnight")
+                or sum(bool(nodes(root, item[0])) for item in themes) >= 2))
             home = bool(nodes(root, "HyperGet") and nodes(root, "Menu"))
-            settings = bool(nodes(root, "Theme") and nodes(root, "Back"))
+            settings = bool(nodes(root, "Settings") and nodes(root, "Theme") and nodes(root, "Back"))
             if home and not picker and not settings:
+                if nodes(root, "Settings") and nodes(root, "Close"):
+                    tap(nodes(root, "Close")[0])
+                    continue
                 return
             if picker and nodes(root, "Close"):
                 tap(nodes(root, "Close")[0])

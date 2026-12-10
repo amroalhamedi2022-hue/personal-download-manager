@@ -21,6 +21,7 @@ on:
       - 'shared/app/src/**/storage/appsettings/DefaultAppSettings.android.kt'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: android-validation-${{ github.ref }}
   cancel-in-progress: true
@@ -32,8 +33,543 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test Edge Android integration helpers
+          fetch-depth: 2
+      - name: Select evidence-preserving focused retry
+        id: retry
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=45a7f81d43673d72f330406852744945e840d16e
+          focused=false
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ]] && git cat-file -e "$baseline^{commit}" && git merge-base --is-ancestor "$baseline" HEAD; then
+            # Reuse only if the entire source/build tree is unchanged.
+            changes=$(git diff --name-only "$baseline" HEAD)
+            if [[ -n "$changes" ]] && ! grep -Ev '^(scripts/Run-AndroidPortraitVisualE2E\.py|\.github/workflows/hyperget-android-validation\.yml)
         if: github.ref_name == 'feature/hyperget-edge-integration' || github.ref_name == 'feature/hyperget-android-ftp-core' || (github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')
+        run: node --test browser/edge-android/capture.test.cjs
+      - name: Fetch pinned previously successful JetBrains JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 \
+            'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' \
+            -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          test -x "$RUNNER_TEMP/hyperget-jbr/bin/java"
+          "$RUNNER_TEMP/hyperget-jbr/bin/java" -version
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Install CI-only Kotlin repository fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp scripts/ci/hyperget-central-fallback.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/hyperget-central-fallback.gradle"
+      - name: Install required Android platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK=$(sed -n 's/^androidCompileSdk = "\([0-9]*\)"/\1/p' gradle/libs.versions.toml)
+          test -n "$SDK"
+          sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "::error::Android SDK root is missing"
+            exit 1
+          fi
+          # API 37 is distributed as the 37.0 platform. Older major SDKs use integer names.
+          platform="android-$SDK"
+          if (( SDK >= 37 )); then
+            platform="android-$SDK.0"
+          fi
+          if [[ -s "$sdk_root/platforms/$platform/android.jar" ]]; then
+            echo "Using preinstalled $platform"
+            exit 0
+          fi
+          manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(command -v sdkmanager || true)
+          fi
+          if [[ ! -x "$manager" ]]; then
+            for candidate in "$sdk_root"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                manager="$candidate"
+                break
+              fi
+            done
+          fi
+          if [[ ! -x "$manager" ]]; then
+            echo "::error::$platform is not installed and sdkmanager was not found"
+            exit 1
+          fi
+          "$manager" --sdk_root="$sdk_root" "platforms;$platform"
+          test -s "$sdk_root/platforms/$platform/android.jar"
+      - name: Check Android portrait and visual source contracts
+        run: |
+          python3 -m py_compile scripts/Run-AndroidPortraitVisualE2E.py
+          python3 scripts/source-tests/test_hyperget_android_portrait_visual.py
+      - name: Compile Android and test HTTP recovery and Android units
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          extra_tests=()
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-android-ftp-core" || ( "$GITHUB_REF_NAME" == "release-validation/hyperget-continuity-1.0.6" || "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ) ]]; then
+            extra_tests+=(--tests 'ir.amirab.downloader.ftp.Ftp*')
+          fi
+          if [[ ( "$GITHUB_REF_NAME" == "release-validation/hyperget-continuity-1.0.6" || "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ) ]]; then
+            extra_tests+=(--tests 'ir.amirab.downloader.continuity.*' --tests '*DownloadLifecycleSafetyTest')
+          fi
+          log="$RUNNER_TEMP/release-validation-gradle.log"
+          args=(--no-daemon :downloader:core:desktopTest --tests '*HttpSignedLinkRecoveryTest' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSingleAttemptRetryTest' --tests '*SimpleDownloadDestinationPublicationTest' "${extra_tests[@]}" :android:app:testDebugUnitTest :android:app:assembleDebug)
+          if [[ "$HYPERGET_THEME_RETRY" == true ]]; then
+            # Debug APK was not retained in the earlier evidence archive.
+            # Rebuild identical app sources, but do not repeat the passed tests.
+            args=(--no-daemon :android:app:assembleDebug)
+          fi
+          if ./gradlew --offline "${args[@]}" 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if grep -Eq '^e: file:|Compilation error|There were failing tests' "$log"; then exit 1; fi
+          for attempt in 1 2 3; do
+            if ./gradlew "${args[@]}" 2>&1 | tee "$log"; then exit 0; fi
+            if ! grep -Eq 'Received status code 429|HTTP (error )?429|Too Many Requests' "$log" ||
+               grep -Eq '^e: file:|Compilation error|There were failing tests' "$log" || [[ "$attempt" == 3 ]]; then exit 1; fi
+            # Gradle does not advance to the next repository after a 429.
+            # On the next attempt use a documented Maven Central replica for
+            # Kotlin artifacts, keeping plugin versions and other repos intact.
+            export HYPERGET_CI_KOTLIN_MIRROR=1
+            echo "HYPERGET_CI_KOTLIN_MIRROR=1" >> "$GITHUB_ENV"
+            sleep "$((20*attempt))"
+          done
+          exit 1
+      - name: Compile device tests
+        if: steps.retry.outputs.focused != 'true' && (github.ref_name == 'feature/hyperget-android-ftp-core' || github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/continuity-instrumentation-compile.log"
+          args=(--no-daemon :android:app:assembleDebugAndroidTest)
+          if ./gradlew --offline "${args[@]}" 2>&1 | tee "$log"; then exit 0; fi
+          if grep -Eq '^e: file:|Compilation error' "$log"; then exit 1; fi
+          for attempt in 1 2 3; do
+            if ./gradlew "${args[@]}" 2>&1 | tee "$log"; then exit 0; fi
+            if ! grep -Eq 'Received status code 429|HTTP (error )?429|Too Many Requests' "$log" ||
+               grep -Eq '^e: file:|Compilation error' "$log" || [[ "$attempt" == 3 ]]; then exit 1; fi
+            export HYPERGET_CI_KOTLIN_MIRROR=1
+            echo "HYPERGET_CI_KOTLIN_MIRROR=1" >> "$GITHUB_ENV"
+            sleep "$((20*attempt))"
+          done
+          exit 1
+      - name: Verify cache regression XML
+        if: steps.retry.outputs.focused != 'true'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          paths=list(Path('android/app/build/test-results/testDebugUnitTest').rglob('TEST-*BrowserRequestCacheTest.xml'))
+          assert len(paths)==1, paths
+          suite=ET.parse(paths[0]).getroot()
+          assert int(suite.attrib['tests'])>=6, suite.attrib
+          assert all(int(suite.attrib.get(k,0))==0 for k in ('failures','errors','skipped')),suite.attrib
+          print('BrowserRequestCacheTest:',suite.attrib)
+          PY
+          find android/app/build/outputs/apk/debug -name '*.apk' -type f -print -quit | grep -q '\.apk$'
+      - name: Verify HTTP identity and range regression XML
+        if: steps.retry.outputs.focused != 'true'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          paths = list(Path('android/app/build/test-results/testDebugUnitTest').rglob('TEST-*HttpResumeLinkPreflightTest.xml'))
+          assert len(paths) == 1, paths
+          suite = ET.parse(paths[0]).getroot()
+          assert int(suite.attrib['tests']) == 20, suite.attrib
+          assert all(int(suite.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), suite.attrib
+          print('HTTP identity and range preflight:', suite.attrib)
+          metadata = list(Path('android/app/build/test-results/testDebugUnitTest').rglob('TEST-*HttpRangeMetadataTest.xml'))
+          assert len(metadata) == 1, metadata
+          result = ET.parse(metadata[0]).getroot()
+          assert int(result.attrib['tests']) == 8 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
+          print('HTTP range metadata:', result.attrib)
+          recovery = list(Path('downloader/core/build/test-results/desktopTest').rglob('TEST-*HttpSignedLinkRecoveryTest*.xml'))
+          assert len(recovery) == 1, recovery
+          result = ET.parse(recovery[0]).getroot()
+          assert int(result.attrib['tests']) >= 5 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
+          print('HTTP recovery with a real loopback server:', result.attrib)
+          identity = list(Path('downloader/core/build/test-results/desktopTest').rglob('TEST-*HttpResumeIdentityPolicyTest*.xml'))
+          assert len(identity) == 1, identity
+          result = ET.parse(identity[0]).getroot()
+          assert int(result.attrib['tests']) >= 10 and all(int(result.attrib.get(k, 0)) == 0 for k in ('failures', 'errors', 'skipped')), result.attrib
+          print('HTTP initial validator and resume identity:', result.attrib)
+          PY
+      - name: Verify internal APK only (never deliver debug)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find android/app/build/outputs/apk/debug -name '*.apk' -type f)
+          [[ ${#apks[@]} == 1 ]]
+          apk="${apks[0]}"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools/apksigner" verify --verbose "$apk"
+          package=$("$tools/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [[ "$package" =~ ^[a-zA-Z0-9_.]+\.debug$ ]]
+          printf '%s\n' "$package" > "$RUNNER_TEMP/hyperget-package"
+          printf '%s\n' "$apk" > "$RUNNER_TEMP/hyperget-apk"
+          sha256sum "$apk"
+      - name: Android 13 functional validation and separately test transfers
+        env:
+          HYPERGET_NO_SCREENSHOTS: ${{ (github.ref_name == 'feature/hyperget-edge-integration' || github.ref_name == 'feature/hyperget-android-ftp-core') && '1' || '0' }}
+        shell: bash
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/hyperget-layout-evidence"
+          mkdir -p "$evidence"
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends ffmpeg
+          fi
+          # The current emulator links PulseAudio at startup even with -no-audio.
+          # Install it before emulator -version so a missing library cannot bypass diagnostics.
+          if ! ldconfig -p | grep -F 'libpulse.so.0' > "$evidence/pulseaudio.txt"; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends libpulse0
+            ldconfig -p | grep -F 'libpulse.so.0' > "$evidence/pulseaudio.txt"
+          fi
+          sdk="$ANDROID_HOME"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          fi
+          image='system-images;android-33;google_apis;x86_64'
+          if [[ ! -f "$sdk/system-images/android-33/google_apis/x86_64/system.img" ]]; then
+            "$manager" --sdk_root="$sdk" "$image"
+          fi
+          export ANDROID_USER_HOME="$RUNNER_TEMP/hyperget-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
+          export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
+          timeout 15 emulator -version 2>&1 | tee "$evidence/emulator-version.txt"
+          timeout 15 emulator -accel-check 2>&1 | tee "$evidence/acceleration.txt"
+          apk="$(cat "$RUNNER_TEMP/hyperget-apk")"
+          pkg="$(cat "$RUNNER_TEMP/hyperget-package")"
+          component="$pkg/com.abdownloadmanager.android"
+          ep=""
+          server_pid=""
+          backend=""
+          collect() {
+            set +e
+            timeout 8 adb logcat -b crash -d > "$evidence/crash-log-$backend.txt" 2>&1
+            timeout 8 adb logcat -d -t 800 > "$evidence/logcat-$backend.txt" 2>&1
+            if [[ "$HYPERGET_NO_SCREENSHOTS" != 1 ]]; then timeout 8 adb exec-out screencap -p > "$evidence/final-screen-$backend.png" 2>/dev/null; fi
+            timeout 8 adb shell dumpsys activity activities > "$evidence/activity-$backend.txt" 2>&1
+            set -e
+          }
+          stop_emulator() {
+            if [[ -n "$ep" ]]; then
+              kill "$ep" 2>/dev/null || true
+              for n in {1..10}; do kill -0 "$ep" 2>/dev/null || break; sleep 1; done
+              kill -9 "$ep" 2>/dev/null || true
+              wait "$ep" 2>/dev/null || true
+              ep=""
+            fi
+            timeout 10 adb kill-server || true
+          }
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            collect
+            stop_emulator
+            if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          trap 'exit 124' TERM INT
+          boot() {
+            backend="$1"
+            printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --force -n hyperget-ci -k "$image" -p "$ANDROID_AVD_HOME/hyperget-ci.avd" || return 1
+            emulator -avd hyperget-ci -no-window -no-audio -no-boot-anim -gpu "$backend" -feature -Vulkan -no-snapshot -camera-back none -camera-front none -memory 3072 -cores 2 > "$evidence/emulator-$backend.log" 2>&1 &
+            ep=$!
+            for n in {1..60}; do
+              kill -0 "$ep" 2>/dev/null || return 1
+              if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+              sleep 3
+            done
+            [[ "$(timeout 8 adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || return 1
+            [[ "$(timeout 8 adb shell getprop ro.build.version.sdk | tr -d '\r')" == 33 ]] || return 1
+            timeout 20 adb shell input keyevent 82 || return 1
+            timeout 15 adb shell cmd overlay enable --user 0 com.android.internal.systemui.navbar.gestural || return 1
+            timeout 90 adb install -g "$apk" | tee "$evidence/install-$backend.txt" | grep -x Success || return 1
+            timeout 15 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || return 1
+            timeout 10 adb logcat -b crash -c || return 1
+            timeout 20 adb shell am start -n "$component.ui.MainActivity" > "$evidence/launch-$backend.txt" 2>&1 || return 1
+            for n in {1..15}; do
+              kill -0 "$ep" 2>/dev/null || return 1
+              if timeout 5 adb shell pidof "$pkg"; then
+                sleep 5
+                if timeout 8 adb shell pidof "$pkg"; then
+                  if [[ "$HYPERGET_NO_SCREENSHOTS" != 1 ]]; then timeout 10 adb exec-out screencap -p > "$evidence/launch-screen-$backend.png" || return 1; fi
+                  return 0
+                fi
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          ready=false
+          for gpu in lavapipe swiftshader; do
+            echo "Attempting supported renderer: $gpu"
+            if boot "$gpu"; then ready=true; break; fi
+            collect
+            if grep -Fq "Process: $pkg," "$evidence/crash-log-$backend.txt"; then
+              echo "::error::Application crash detected; renderer fallback must not hide it"
+              exit 1
+            fi
+            stop_emulator
+          done
+          [[ "$ready" == true ]] || { echo "::error::Both emulator backends failed to boot or launch"; exit 1; }
+          printf '%s\n' "$backend" > "$evidence/selected-renderer.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          sha256sum "$apk" > "$evidence/test-apk-sha256.txt"
+          if [[ "$HYPERGET_THEME_RETRY" == true ]]; then
+            printf '%s\n' '45a7f81d43673d72f330406852744945e840d16e' > "$evidence/reused-regression-source.txt"
+            printf '%s\n' '48500036942 / artifact 16381925845' > "$evidence/reused-regression-run.txt"
+            set +e
+            timeout 600 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase themes --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/themes-test.log"
+            themes_result=${PIPESTATUS[0]}
+            set -e
+            printf '%s\n' "$themes_result" > "$evidence/themes-exit.txt"
+            collect
+            [[ "$themes_result" == 0 ]]
+            ! grep -Fq "Process: $pkg," "$evidence/crash-log-$backend.txt"
+            echo 'PASS: focused five-theme runtime and restart validation; prior unchanged-source regression evidence retained.'
+            exit 0
+          fi
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-android-ftp-core" || ( "$GITHUB_REF_NAME" == "release-validation/hyperget-continuity-1.0.6" || "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ) ]]; then
+            mapfile -t test_apks < <(find android/app/build/outputs/apk/androidTest/debug -name '*.apk' -type f)
+            [[ ${#test_apks[@]} == 1 ]]
+            timeout 90 adb install -g "${test_apks[0]}" | tee "$evidence/ftp-test-install.txt" | grep -x Success
+            timeout 180 adb shell am instrument -w -r -e class com.abdownloadmanager.android.ftp.FtpAndroidDeviceTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/ftp-device-test.txt"
+            grep -F 'OK (5 tests)' "$evidence/ftp-device-test.txt"
+            ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$evidence/ftp-device-test.txt"
+            if [[ ( "$GITHUB_REF_NAME" == "release-validation/hyperget-continuity-1.0.6" || "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ) ]]; then
+              timeout 180 adb shell am instrument -w -r -e class com.abdownloadmanager.android.continuity.ContinuityAndroidDeviceTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$evidence/continuity-device-test.txt"
+              grep -F 'OK (2 tests)' "$evidence/continuity-device-test.txt"
+              ! grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' "$evidence/continuity-device-test.txt"
+            fi
+            timeout 20 adb shell am start -n "$component.ui.MainActivity"
+          fi
+          # Visual acceptance runs first, independent of browser or transfer checks.
+          set +e
+          timeout 420 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase layout --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/layout-test.log"
+          layout_result=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$layout_result" > "$evidence/layout-exit.txt"
+          # Onboarding is the only layout prerequisite for the transfer phase.
+          # A gesture or later screenshot failure must not suppress transfer evidence.
+          transfer_result=125
+          if [[ -s "$evidence/onboarding-passed.txt" ]]; then
+            set +e
+            timeout 420 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase transfer --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/transfer-test.log"
+            transfer_result=${PIPESTATUS[0]}
+            set -e
+          fi
+          printf '%s\n' "$transfer_result" > "$evidence/transfer-exit.txt"
+          matrix_result=125
+          if [[ -s "$evidence/onboarding-passed.txt" ]]; then
+            set +e
+            timeout 300 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase matrix --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/range-matrix-test.log"
+            matrix_result=${PIPESTATUS[0]}
+            set -e
+          fi
+          printf '%s\n' "$matrix_result" > "$evidence/range-matrix-exit.txt"
+          # Browser smoke also covers activity recreation while the external link is open.
+          mkdir -p "$RUNNER_TEMP/hyperget-fixture"
+          printf '<title>HyperGet smoke fixture</title><h1>HyperGet browser page restored</h1>' > "$RUNNER_TEMP/hyperget-fixture/hyperget-smoke.html"
+          python3 -u -m http.server 8787 --bind 127.0.0.1 --directory "$RUNNER_TEMP/hyperget-fixture" > "$evidence/browser-http.log" 2>&1 &
+          server_pid=$!
+          browser_result=1
+          browser_ready=false
+          for n in {1..15}; do
+            if curl --head --fail --silent --max-time 2 http://127.0.0.1:8787/hyperget-smoke.html > /dev/null; then
+              browser_ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$browser_ready" == true ]]; then
+            timeout 20 adb shell am force-stop "$pkg"
+            timeout 15 adb shell wm size 1000x1600
+            timeout 15 adb shell wm density 200
+            sleep 3
+            if timeout 30 adb shell am start -W -n "$component.pages.browser.BrowserActivity" \
+                -a android.intent.action.VIEW -d 'http://10.0.2.2:8787/hyperget-smoke.html?browser=ci' > "$evidence/browser-launch.txt" 2>&1; then
+              for n in {1..20}; do
+                if grep -Fq '"GET /hyperget-smoke.html?browser=ci HTTP/1.1" 200' "$evidence/browser-http.log"; then
+                  timeout 15 adb shell wm size 720x1600
+                  timeout 15 adb shell wm density 320
+                  sleep 3
+                  for k in {1..4}; do
+                    if timeout 15 adb shell uiautomator dump /sdcard/hyperget-browser-ui.xml &&
+                        timeout 8 adb shell cat /sdcard/hyperget-browser-ui.xml > "$evidence/browser-resized-ui.xml" &&
+                        grep -Eq '(text|content-desc)="HyperGet browser page restored"' "$evidence/browser-resized-ui.xml"; then
+                      if [[ "$HYPERGET_NO_SCREENSHOTS" != 1 ]]; then timeout 10 adb exec-out screencap -p > "$evidence/browser-resized.png"; fi
+                      browser_result=0
+                      break
+                    fi
+                  done
+                  break
+                fi
+                sleep 2
+              done
+            fi
+          fi
+          capture_result=125
+          if [[ -s "$evidence/onboarding-passed.txt" ]]; then
+            set +e
+            timeout 300 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase capture --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/capture-test.log"
+            capture_result=${PIPESTATUS[0]}
+            set -e
+          fi
+          printf '%s\n' "$capture_result" > "$evidence/capture-exit.txt"
+          printf '%s\n' "$browser_result" > "$evidence/browser-exit.txt"
+          themes_result=125
+          if [[ -s "$evidence/onboarding-passed.txt" ]]; then
+            set +e
+            timeout 600 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase themes --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/themes-test.log"
+            themes_result=${PIPESTATUS[0]}
+            set -e
+          fi
+          printf '%s\n' "$themes_result" > "$evidence/themes-exit.txt"
+          external_result=0
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-edge-integration" || ( "$GITHUB_REF_NAME" == "release-validation/hyperget-continuity-1.0.6" || "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ) ]]; then
+            external_result=125
+            if [[ -s "$evidence/onboarding-passed.txt" ]]; then
+              set +e
+              timeout 420 python3 -u scripts/Run-AndroidPortraitVisualE2E.py --phase external --package "$pkg" --output "$evidence" 2>&1 | tee "$evidence/external-test.log"
+              external_result=${PIPESTATUS[0]}
+              set -e
+            fi
+            printf '%s\n' "$external_result" > "$evidence/external-exit.txt"
+          fi
+          collect
+          [[ "$external_result" == 0 && "$layout_result" == 0 && "$transfer_result" == 0 && "$matrix_result" == 0 && "$browser_result" == 0 && "$capture_result" == 0 && "$themes_result" == 0 ]]
+          ! grep -Fq "Process: $pkg," "$evidence/crash-log-$backend.txt"
+          echo 'PASS: actual visual, transfer and browser checks; owner visual acceptance still required.'
+      - name: Preserve test evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperget-android-test-evidence-${{ github.sha }}
+          path: |
+            downloader/core/build/test-results/desktopTest/
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/reports/tests/testDebugUnitTest/
+            ${{ runner.temp }}/hyperget-layout-evidence/
+          if-no-files-found: warn
+
+      - name: Produce release signing input only after all regression and Android gates succeed
+        if: success() && (github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          log="$RUNNER_TEMP/continuity-release.log"
+          if ! ./gradlew --offline --no-daemon :android:app:assembleRelease 2>&1 | tee "$log"; then
+            if grep -Eq '^e: file:|Compilation error' "$log"; then exit 1; fi
+            ./gradlew --no-daemon :android:app:assembleRelease
+          fi
+          mapfile -t apks < <(find android/app/build/outputs/apk/release -name '*.apk' -type f)
+          [[ ${#apks[@]} == 1 ]]
+          apk="${apks[0]}"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          badging=$("$tools/aapt" dump badging "$apk")
+          version=1.0.6
+          code=524294
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ]]; then version=1.0.7; code=524295; fi
+          grep -q "^package: name='app.personaldownloadmanager' versionCode='$code' versionName='$version'" <<< "$badging"
+          ! grep -q '^application-debuggable' <<< "$badging"
+          mkdir -p "$RUNNER_TEMP/owner-input" "$RUNNER_TEMP/owner-delivery"
+          cp "$apk" "$RUNNER_TEMP/owner-input/HyperGet-$version-unsigned.apk"
+          cp "$tools/lib/apksigner.jar" "$RUNNER_TEMP/owner-input/"
+          printf '%s\n' "$badging" > "$RUNNER_TEMP/owner-input/apk-badging.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/owner-input/source-commit.txt"
+          printf '%s\n' "$GITHUB_RUN_ID" > "$RUNNER_TEMP/owner-input/validation-run.txt"
+          (cd "$RUNNER_TEMP/owner-input"; sha256sum "HyperGet-$version-unsigned.apk" apksigner.jar > SHA256SUMS; zip -q "$RUNNER_TEMP/owner-input.zip" *)
+      - name: Encrypt owner signing input using public recipient only
+        if: success() && (github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')
+        run: |
+          set -euo pipefail
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVTekNDQXJPZ0F3SUJBZ0lVRGdrNVBlY2c1ODg5K0xEQnVVYkRmZG95ZEIwd0RRWUpLb1pJaHZjTkFRRUwKQlFBd05URXpNREVHQTFVRUF3d3FTSGx3WlhKSFpYUWdRVzVrY205cFpDQlNaV3hsWVhObElFRnlkR2xtWVdOMApJRVJsYkdsMlpYSjVNQjRYRFRJMk1USXdOakV3TXpreE1Wb1hEVE0yTVRJd016RXdNemt4TVZvd05URXpNREVHCkExVUVBd3dxU0hsd1pYSkhaWFFnUVc1a2NtOXBaQ0JTWld4bFlYTmxJRUZ5ZEdsbVlXTjBJRVJsYkdsMlpYSjUKTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFseVFhUEFmZytEamNBR1hTMmJ5awpGMTN3alpkYlg3ZUpSeHZCVUFkTlN0UmtSWE9Ick9LZUNtT2dKSTF0RjloS1R3Z2t1bXNWRUpyUkxmbWFDUFJoCjlvRXJaY0RlNDZPVGR6WTRYK1pLWktreTZJUVM1TGlJRHdNa0ExRCsyNXFmZ1RkVlFpM29WcGhMeTlQa1k1ZGMKaFJnVlgrU2I2TElVUzdvNHk5b3o2VS9RekwyZ3I4V0hESDdpWlZETEFQWkx3cjFXb0lWazdlUkVtZ1MyVFIzSgpneXZhZE03ZFBJd1dQa1dFK0krWnNDcHpHQ2FtL0lYemNjL1NRbllGSFRUMSt0UU9ScXJ2OHZHNDRFTUZWWmFoCmlwVmZKVVdQNEdKN2wwa2dFNmt2UXFWYm1XaEVSekZVa1JJQVU0YmxUSUNyTXJ5a3B4ZEwzQ3VqTVl2RWV0blcKNGg2YkVRYTR1RUdTTkhGbW1KZmk2UHZJN3RBcVVpb1ZhYzdKK0pNMkVvL3hZTE10clZBNHlsd01tdmgvbm0xdwpVSUpkSWsyaDZ1WjI3TEF1ZDAzUUVMVDZGK3d2TTZkZUxJbTFpTjBuRFdlWDhmZTJJQXdwZHRvTHdPdTdQU0xDCmNBNnFWWHErZ1BhNEFqVVA4TGJDL0dac3NNb09FVVF5OHRhWTYzeWVGb0hqQWdNQkFBR2pVekJSTUIwR0ExVWQKRGdRV0JCUnhnVHR4aHNabVErQUlBVitULzA2RXpWalAwakFmQmdOVkhTTUVHREFXZ0JSeGdUdHhoc1ptUStBSQpBVitULzA2RXpWalAwakFQQmdOVkhSTUJBZjhFQlRBREFRSC9NQTBHQ1NxR1NJYjNEUUVCQ3dVQUE0SUJnUUJZCnJ5Uk1sYXZSS3YzS0ZWeml2VkNGWDNFR1FMUTJyZkVvajBCZmptZktnSFJKay9xQmswN2lqYkdYNU5hUEphalYKS01ETnordEZ0Z1c0QXhPbVp0Ymk4eWxIcGhNMEpsU2tyNDFYazZEejM2TzV2RnVsZlk2Y2tSWHFVVlpSUEpXYwpqb1Z5VjZpU0dKdmJlSkZCZTdtcXBSZG9PU21VVzNWV2VNdmRwNGVmVWthaXNUZHJNcHlkWWdJZXZJZ1FsdllsCms1SElJTWVxa3puQTlTbVhncjRSb3VwNlliQTRSNDJSMVlFREU3ajVsWEMycW9qankza09BdXBVZlFFbHB4TUcKdU5Jdi9rQ0k0ejZGZWFSRE1VcDF6RHFNZEthVVZ0UUsyY3FlWHpKemdxaXg0blV5L2htcWd4S3hwbUNUZS84bQpRaWt2dE1Lbk5PbUcyY1JXZWJHKzVuQXNPZzdaSHJaVCsxOGxEaC8yVG9JcjVJQ0x0Q2d6QXIwSWx4ZmplOS9zCldPU2E4RlhieWRZZTdDVCtQai93UkUxVHN4Q3VhQXNxSDdpNDh4bXFzbVRTMmNNTnlhMWpySFpocDJIdVBjSVAKclRUL0wzWG0zd1dkUUhHayswaVBNSEY3T294UEw4YUs0L2F2bU5iL0pJTkRRREVmWWJHODVkOEV4VGcvczI4PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==' | base64 -d > "$RUNNER_TEMP/owner-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/owner-recipient.pem" -noout
+          version=1.0.6
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ]]; then version=1.0.7; fi
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/owner-input.zip" -out "$RUNNER_TEMP/owner-delivery/HyperGet-$version-owner-input.zip.cms" "$RUNNER_TEMP/owner-recipient.pem"
+      - uses: actions/upload-artifact@v4
+        if: success() && (github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')
+        with:
+          name: hyperget-continuity-owner-signing-input-${{ github.sha }}
+          path: ${{ runner.temp }}/owner-delivery/
+          retention-days: 7
+          if-no-files-found: error
+ <<< "$changes"; then
+              focused=true
+            fi
+          fi
+          echo "focused=$focused" >> "$GITHUB_OUTPUT"
+          echo "HYPERGET_THEME_RETRY=$focused" >> "$GITHUB_ENV"
+      - name: Download exact prior regression evidence
+        if: steps.retry.outputs.focused == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: hyperget-android-test-evidence-45a7f81d43673d72f330406852744945e840d16e
+          path: ${{ runner.temp }}/previous-validation
+          github-token: ${{ github.token }}
+          run-id: 48500036942
+      - name: Validate preserved acceptance evidence
+        if: steps.retry.outputs.focused == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48500036942" > "$RUNNER_TEMP/prior-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16381925845" > "$RUNNER_TEMP/prior-artifact.json"
+          python3 - <<'PY'
+          import os, json, pathlib, xml.etree.ElementTree as ET
+          tmp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          baseline="45a7f81d43673d72f330406852744945e840d16e"
+          run=json.loads((tmp/'prior-run.json').read_text())
+          assert run['head_sha']==baseline and run['status']=='completed' and run['conclusion']=='failure'
+          artifact=json.loads((tmp/'prior-artifact.json').read_text())
+          assert artifact['workflow_run']['head_sha']==baseline
+          assert artifact['digest']=='sha256:0dd57132bddaf4aa7824a820e9ab677288ce37219cf0d54be9526e5c47d22fc5'
+          root=tmp/'previous-validation'
+          ev=list(root.rglob('themes-exit.txt'))
+          assert len(ev)==1
+          ev=ev[0].parent
+          assert (ev/'source-commit.txt').read_text().strip()==baseline
+          for phase in ['layout','transfer','range-matrix','browser','capture','external']:
+              assert (ev/(phase+'-exit.txt')).read_text().strip()=='0',phase
+          assert (ev/'themes-exit.txt').read_text().strip()=='1'
+          for filename,count in [('ftp-device-test.txt',5),('continuity-device-test.txt',2)]:
+              log=(ev/filename).read_text()
+              assert f'OK ({count} tests)' in log and 'FAILURES!!!' not in log
+          suites=[ET.parse(p).getroot() for p in root.rglob('TEST-*.xml')]
+          assert len(suites)==38
+          assert sum(int(s.attrib['tests']) for s in suites)==157
+          assert all(int(s.attrib.get(k,0))==0 for s in suites for k in ('failures','errors','skipped'))
+          print('Preserved 157 unit/core tests, 7 instrumentation tests and 6 Android E2E phases; source/build tree unchanged.')
+          PY
+      - name: Test Edge Android integration helpers
+        if: steps.retry.outputs.focused != 'true' && (github.ref_name == 'feature/hyperget-edge-integration' || github.ref_name == 'feature/hyperget-android-ftp-core' || github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')
         run: node --test browser/edge-android/capture.test.cjs
       - name: Fetch pinned previously successful JetBrains JDK
         shell: bash
