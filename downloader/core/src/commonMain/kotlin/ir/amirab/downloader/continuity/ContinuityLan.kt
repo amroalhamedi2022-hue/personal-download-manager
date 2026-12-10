@@ -52,6 +52,7 @@ object ContinuityLan {
         require(address is Inet4Address &&
             (address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress))
     }
+    data class MapPayload(val bytes: ByteArray, val unlockCode: String)
     class Offer internal constructor(private val listener: ServerSocket,
                                      private val secret: ByteArray,
                                      private val trusted: Boolean = false,
@@ -71,6 +72,12 @@ object ContinuityLan {
         fun serve(store: ContinuityTaskStore, id: String) {
             check(!remoteOnly && !liveOnly)
             serveInternal(store, id, false)
+        }
+
+        /** One-use QR map delivery: the authenticated receiver supplies its actual device ID. */
+        fun serveMap(store: ContinuityTaskStore, id: String, produce: (String) -> MapPayload) {
+            check(!trusted && !remoteOnly && !liveOnly)
+            serveInternal(store, id, true, mapProducer = produce)
         }
 
         /** Only exchanges bounded metadata, never actual file parts. */
@@ -98,7 +105,8 @@ object ContinuityLan {
 
         private fun serveInternal(store: ContinuityTaskStore, id: String, progressOnly: Boolean,
                                   executed: (ContinuityRemoteCommand) -> Unit = {},
-                                  liveChanged: () -> Unit = {}, liveFinished: (Int) -> Unit = {}) {
+                                  liveChanged: () -> Unit = {}, liveFinished: (Int) -> Unit = {},
+                                  mapProducer: ((String) -> MapPayload)? = null) {
             scope?.let { require(it.first == store.deviceId && it.second == id && it.third == progressOnly) }
             synchronized(this) {
                 check(!accepted && !closed)
@@ -130,6 +138,20 @@ object ContinuityLan {
                     val requestedId = ByteArray(idLength).also(req::readFully).decodeToString(throwOnInvalidSequence = true)
                     require(requestedId == id) { "Wrong download task" }
                     val count = req.readInt()
+                    if (mapProducer != null) {
+                        require(count == -6)
+                        val receiver = req.readUTF()
+                        require(receiver.matches(Regex("[A-Za-z0-9_-]{1,128}")) && receiver != store.deviceId)
+                        require(req.read() == -1)
+                        val payload = mapProducer(receiver)
+                        require(payload.bytes.size in 1..ContinuityTransferEnvelope.MAX_BYTES && payload.unlockCode.length <= 256)
+                        val response = DataOutputStream(outbound)
+                        response.writeUTF(payload.unlockCode)
+                        response.writeInt(payload.bytes.size)
+                        response.write(payload.bytes)
+                        outbound.finish()
+                        return
+                    }
                     if (liveOnly) {
                         require(count == -5)
                         socket.soTimeout = 120_000
@@ -277,6 +299,49 @@ object ContinuityLan {
             listener.soTimeout = 120_000
             return Offer(listener, key, trusted, scope, remoteOnly, liveOnly)
         } catch (e: Exception) { listener.close(); throw e }
+    }
+
+    /** Uses the existing authenticated, encrypted record protocol. No persistent pairing. */
+    fun receiveMap(store: ContinuityTaskStore, id: String, code: String): MapPayload {
+        val fields = code.trim().split(':')
+        require(fields.size == 4 && fields[0] == "HG1" && fields[3].length == 43)
+        val address = localAddress(fields[1])
+        val port = fields[2].toInt()
+        require(port in 1024..65535)
+        val secret = Base64.getUrlDecoder().decode(fields[3])
+        require(secret.size == 32)
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(address, port), 10_000)
+                socket.soTimeout = 30_000
+                socket.tcpNoDelay = true
+                val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                val nonce = ByteArray(32).also(input::readFully)
+                val clientNonce = randomBytes(32)
+                output.write(clientNonce)
+                output.write(mac(secret, label("client"), nonce, clientNonce))
+                output.flush()
+                val proof = ByteArray(32).also(input::readFully)
+                require(MessageDigest.isEqual(proof, mac(secret, label("server"), nonce, clientNonce)))
+                val outbound = RecordsOut(output, mac(secret, label("c2s"), nonce, clientNonce))
+                val inbound = RecordsIn(input, mac(secret, label("s2c"), nonce, clientNonce))
+                val req = DataOutputStream(outbound)
+                val encoded = id.encodeToByteArray()
+                require(encoded.size in 1..512)
+                req.writeInt(encoded.size); req.write(encoded)
+                req.writeInt(-6); req.writeUTF(store.deviceId)
+                outbound.finish()
+                val response = DataInputStream(inbound)
+                val unlock = response.readUTF()
+                require(unlock.length <= 256)
+                val size = response.readInt()
+                require(size in 1..ContinuityTransferEnvelope.MAX_BYTES)
+                val bytes = ByteArray(size).also(response::readFully)
+                require(response.read() == -1)
+                return MapPayload(bytes, unlock)
+            }
+        } finally { secret.fill(0) }
     }
 
     /** No connection is attempted until the user explicitly supplies a code. */

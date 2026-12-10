@@ -21,15 +21,16 @@ import com.google.zxing.qrcode.QRCodeWriter
 
 /** A short-lived LAN invitation; no account, device pairing or task URL is encoded. */
 internal object ContinuityQuickQr {
-    data class Ticket(val id: String, val code: String)
-    fun ticket(id: String, code: String): String = "HG-PARTS1|$id|$code".also { parse(it) }
+    data class Ticket(val id: String, val code: String, val map: Boolean)
+    fun ticket(id: String, code: String, map: Boolean = false): String =
+        "${if (map) "HG-MAP1" else "HG-PARTS1"}|$id|$code".also { parse(it) }
     fun parse(value: String): Ticket {
         require(value.length in 1..1024)
         val fields = value.trim().split('|')
-        require(fields.size == 3 && fields[0] == "HG-PARTS1")
+        require(fields.size == 3 && fields[0] in listOf("HG-PARTS1", "HG-MAP1"))
         require(fields[1].isNotBlank() && fields[1].encodeToByteArray().size <= 512)
         require(fields[2].matches(Regex("HG1:[0-9.]{7,15}:[0-9]{4,5}:[A-Za-z0-9_-]{43}")))
-        return Ticket(fields[1], fields[2])
+        return Ticket(fields[1], fields[2], fields[0] == "HG-MAP1")
     }
     fun decode(bitmap: Bitmap): String {
         val pixels = IntArray(bitmap.width * bitmap.height)
