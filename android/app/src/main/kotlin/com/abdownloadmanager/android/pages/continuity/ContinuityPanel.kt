@@ -216,6 +216,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             return@withContext saved
         }
         val originalId = id.takeIf { it.startsWith("${s.deviceId}:") }?.substringAfterLast(':')?.toLongOrNull()
+            ?: return@withContext null
         val item = GlobalContext.get().get<DownloadManager>().getDownloadList()
             .firstOrNull { it.id == originalId } as? HttpDownloadItem
         item?.let { ContinuitySourceContext.from(it).also { source ->
@@ -1620,7 +1621,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             }
             }
-            if (activeDownload) ContinuityAction("Pause download", true) { stop = true }
         }
     }
 }
