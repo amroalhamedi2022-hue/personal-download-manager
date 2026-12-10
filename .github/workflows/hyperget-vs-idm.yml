@@ -1,0 +1,210 @@
+name: HyperGet Android 13 vs IDM Windows controlled transfer
+on:
+  push:
+    branches: ['benchmark/hyperget-vs-idm-20261210']
+    paths:
+      - '.github/workflows/hyperget-vs-idm.yml'
+      - 'scripts/technical/compare_idm.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-test-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned previously successful JetBrains JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 \
+            'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' \
+            -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          test -x "$RUNNER_TEMP/hyperget-jbr/bin/java"
+          "$RUNNER_TEMP/hyperget-jbr/bin/java" -version
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install required Android platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK=$(sed -n 's/^androidCompileSdk = "\([0-9]*\)"/\1/p' gradle/libs.versions.toml)
+          test -n "$SDK"
+          sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "::error::Android SDK root is missing"
+            exit 1
+          fi
+          # API 37 is distributed as the 37.0 platform. Older major SDKs use integer names.
+          platform="android-$SDK"
+          if (( SDK >= 37 )); then
+            platform="android-$SDK.0"
+          fi
+          if [[ -s "$sdk_root/platforms/$platform/android.jar" ]]; then
+            echo "Using preinstalled $platform"
+            exit 0
+          fi
+          manager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(command -v sdkmanager || true)
+          fi
+          if [[ ! -x "$manager" ]]; then
+            for candidate in "$sdk_root"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                manager="$candidate"
+                break
+              fi
+            done
+          fi
+          if [[ ! -x "$manager" ]]; then
+            echo "::error::$platform is not installed and sdkmanager was not found"
+            exit 1
+          fi
+          "$manager" --sdk_root="$sdk_root" "platforms;$platform"
+          test -s "$sdk_root/platforms/$platform/android.jar"
+      - name: Apply repository fallback
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp scripts/ci/hyperget-central-fallback.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/hyperget-central-fallback.gradle"
+      - name: Compile once for disposable Android emulators
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          python3 -m py_compile scripts/Run-AndroidPortraitVisualE2E.py
+          log="$RUNNER_TEMP/technical-android.log"
+          if ! ./gradlew --offline --no-daemon :android:app:assembleDebug 2>&1 | tee "$log"; then
+            if grep -Eq '^e: file:|Compilation error|There were failing tests' "$log"; then exit 1; fi
+            ./gradlew --no-daemon :android:app:assembleDebug
+          fi
+          mapfile -t apks < <(find android/app/build/outputs/apk/debug -name '*.apk' -type f)
+          [[ ${#apks[@]} == 1 ]]
+          mkdir -p "$RUNNER_TEMP/technical-apk"
+          cp "${apks[0]}" "$RUNNER_TEMP/technical-apk/test.apk"
+          cd "$RUNNER_TEMP/technical-apk"
+          sha256sum test.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: technical-internal-test-apk
+          path: ${{ runner.temp }}/technical-apk/
+          retention-days: 1
+          if-no-files-found: error
+  functional:
+    needs: build-test-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: technical-internal-test-apk
+          path: technical-apk
+      - name: Test on Android 13
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=33
+          evidence="$RUNNER_TEMP/technical-evidence"
+          mkdir -p "$evidence"
+          (cd technical-apk && sha256sum -c SHA256SUMS)
+          cp technical-apk/SHA256SUMS "$evidence/"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          sdk="$ANDROID_HOME"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          fi
+          if ! ldconfig -p | grep -F 'libpulse.so.0' > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends libpulse0
+          fi
+          image="system-images;android-$api;google_apis;x86_64"
+          "$manager" --sdk_root="$sdk" "$image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/technical-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
+          export PATH="$sdk/platform-tools:$sdk/emulator:$PATH"
+          printf 'no\n' | "$(dirname "$manager")/avdmanager" create avd --force -n technical-ci -k "$image"
+          emulator -avd technical-ci -no-window -no-audio -no-boot-anim -gpu lavapipe -feature -Vulkan -no-snapshot -camera-back none -camera-front none -memory 3072 -cores 2 > "$evidence/emulator.log" 2>&1 &
+          ep=$!
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            timeout 15 adb logcat -b crash -d > "$evidence/crashes.txt" 2>&1 || true
+            timeout 15 adb shell dumpsys activity services > "$evidence/services.txt" 2>&1 || true
+            kill "$ep" 2>/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          for n in {1..90}; do
+            kill -0 "$ep"
+            if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 3
+          done
+          [[ "$(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          [[ "$(timeout 10 adb shell getprop ro.build.version.sdk | tr -d '\r')" == "$api" ]]
+          adb shell getprop > "$evidence/device.txt"
+          adb shell input keyevent 82
+          adb shell cmd overlay enable --user 0 com.android.internal.systemui.navbar.gestural
+          adb install -g technical-apk/test.apk | tee "$evidence/install.txt" | grep -x Success
+          pkg=app.personaldownloadmanager.debug
+          adb shell pm path "$pkg" | grep '^package:'
+          adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow
+          adb shell am start -W -n "$pkg/com.abdownloadmanager.android.ui.MainActivity"
+          sleep 5
+          adb shell pidof "$pkg"
+          timeout 900 python3 -u scripts/technical/compare_idm.py --platform android --package "$pkg" --out "$evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-android
+          path: ${{ runner.temp }}/technical-evidence/
+          if-no-files-found: warn
+  windows-idm:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install official IDM trial
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'benchmark-windows'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $setup = Join-Path $env:RUNNER_TEMP 'idman643build20.exe'
+          Invoke-WebRequest -Uri 'https://download.internetdownloadmanager.com/idman643build20.exe' -OutFile $setup
+          $sig = Get-AuthenticodeSignature $setup
+          $sig | Format-List | Out-File "$out/installer-signature.txt"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Tonec') { throw 'Official installer signature not verified' }
+          Get-FileHash $setup | Format-List | Out-File "$out/installer-hash.txt"
+          $install = Start-Process -FilePath $setup -ArgumentList '/skipdlgs' -PassThru
+          if (-not $install.WaitForExit(120000)) { throw 'IDM installer timed out' }
+          $candidates = @("${env:ProgramFiles(x86)}\Internet Download Manager\IDMan.exe","$env:ProgramFiles\Internet Download Manager\IDMan.exe")
+          $idm = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $idm) { throw 'IDMan.exe not installed' }
+          (Get-Item $idm).VersionInfo | Format-List | Out-File "$out/idm-version.txt"
+          python -u scripts/technical/compare_idm.py --platform windows --idm "$idm" --out "$out"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-windows-idm
+          path: |
+            ${{ runner.temp }}/benchmark-windows/*.json
+            ${{ runner.temp }}/benchmark-windows/*.txt
+          if-no-files-found: warn
