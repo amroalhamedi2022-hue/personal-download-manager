@@ -490,7 +490,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             selected = imported.passport.manifest.downloadId
             refresh()
             localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
-            notice = "Verified archive parts imported."
+            page = "assemble"
+            notice = "Parts received and verified."
         }
     }
     val assemblySave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -566,8 +567,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val imported = if (parsed.map) {
                 val payload = withContext(Dispatchers.IO) { ContinuityLan.receiveMap(s, parsed.id, parsed.code) }
                 val document = if (ContinuityTransferEnvelope.isEnvelope(payload.bytes)) {
-                    val opened = ContinuityTransferEnvelope.open(payload.bytes, null, payload.unlockCode)
-                    require(opened.document.passport.manifest.downloadId == parsed.id)
+                    withContext(Dispatchers.IO) {
+                        val opened = ContinuityTransferEnvelope.open(payload.bytes, null, payload.unlockCode)
+                        require(opened.document.passport.manifest.downloadId == parsed.id)
+                    }
                     acceptEnvelope(payload.bytes, payload.unlockCode)
                 } else withContext(Dispatchers.IO) {
                     require(ContinuityDocumentCodec.decode(payload.bytes).passport.manifest.downloadId == parsed.id)
@@ -689,7 +692,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             } else {
             if (page == "advanced" && peerVault != null && !busy)
                 ContinuityAction("Connect a device", true) { showPairing = true }
-            if (page == "receive_map" && sourceRequest == null) {
+            if (page == "receive_map" && sourceRequest == null && pendingExternal == null && protectedImport == null) {
                 Text("Scan the QR on the sending device.", fontSize = 16.sp)
                 ContinuityAction("Scan QR", canNavigate && store != null) {
                     try { scanParts.launch(null) }
@@ -700,7 +703,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 ContinuityInput(partsTicket, { partsTicket = it }, canNavigate)
                 ContinuityAction("Receive map", canNavigate && store != null && partsTicket.isNotBlank()) { receiveQuickParts(partsTicket) }
             }
-            if (page == "receive_parts" && sourceRequest == null) {
+            if (page == "receive_parts" && sourceRequest == null && pendingExternal == null) {
                 Text("Scan the QR on the sending device.", fontSize = 16.sp)
                 ContinuityAction("Scan QR", canNavigate && store != null) {
                     try { scanParts.launch(null) }
@@ -727,7 +730,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         { sourceRequest = request.copy(third = "handoff") },
                         { sourceRequest = request.copy(third = "joint") })
                 } else {
-                    Text("Scan the QR on the receiving device to connect.", fontSize = 16.sp)
+                    Text("Connect both devices to the same Wi-Fi or hotspot.", fontSize = 16.sp)
                     ContinuityAction("Send by QR", canNavigate && store != null) {
                         runOperation {
                             val s = requireNotNull(store)
@@ -773,10 +776,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             if (request.third == "handoff") handoffTarget = it else peerIds = it
                         }, !busy)
                     }
-                    ContinuityAction("Back to transfer options", !busy) {
-                        sourceRequest = request.copy(third = "choose")
-                    }
                     Text("Preparing pauses this download and protects its existing parts.")
+                    }
+                    ContinuityAction("Back", canNavigate) {
+                        sourceRequest = request.copy(third = "choose")
+                        showAdvanced = false
                     }
                 }
                 if (request.third != "choose" && showAdvanced) ContinuityAction("Next", !busy && !remoteListening && !liveRunning && store != null &&
@@ -814,7 +818,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         notice = "Ready to send."
                     }
                 }
-                if (request.third == "choose") ContinuityAction("Resume on this device", !busy && store != null) { confirmLocalRecovery = true }
+                ContinuityAction("Resume on this device", !busy && store != null) { confirmLocalRecovery = true }
                 if (confirmLocalRecovery) {
                     Text("Only continue if no passport or parts were sent to another device. All existing file bytes will be retained.")
                     ContinuityAction("Confirm local recovery", !busy) {
@@ -1190,7 +1194,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     else -> "Missing ranges remain"
                 })
                 if (page == "send_map") {
-                    ContinuityAction("Send map by QR", canNavigate) { runOperation { offerQuickMap(m.downloadId, "update") } }
+                    if (current.jointPlan != null || coverage.allBytesClaimed)
+                        ContinuityAction("Send map by QR", canNavigate) { runOperation { offerQuickMap(m.downloadId, "update") } }
                     if (current.jointPlan == null && !coverage.allBytesClaimed) {
                         ContinuityTileRow("Continue elsewhere", "send", "Download together", "assemble", canNavigate,
                             { runOperation { offerQuickMap(m.downloadId, "handoff") } },

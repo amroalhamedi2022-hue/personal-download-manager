@@ -39,4 +39,41 @@ class ContinuityLanTest {
             assertContentEquals(data, final.readBytes())
         } finally { executor.shutdownNow(); root.deleteRecursively() }
     }
+
+    @Test fun qrMapUsesAuthenticatedReceiverIdAndDoesNotRequireExistingReceiverTask() {
+        val root = Files.createTempDirectory("continuity-qr-map").toFile()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val sender = ContinuityTaskStore(root.resolve("sender"), "tablet")
+            val receiver = ContinuityTaskStore(root.resolve("receiver"), "phone")
+            val bytes = "verified-map-fixture".encodeToByteArray()
+            var called = false
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val future = executor.submit {
+                    offer.serveMap(sender, "qr-map") { id ->
+                        called = true
+                        assertEquals("phone", id)
+                        ContinuityLan.MapPayload(bytes, "test-code")
+                    }
+                }
+                val wrong = offer.code.substringBeforeLast(':') + ":" + "A".repeat(43)
+                assertFails { ContinuityLan.receiveMap(receiver, "qr-map", wrong) }
+                assertFails { future.get(10, TimeUnit.SECONDS) }
+                assertFalse(called)
+            }
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val future = executor.submit {
+                    offer.serveMap(sender, "qr-map") { id ->
+                        assertEquals("phone", id)
+                        ContinuityLan.MapPayload(bytes, "test-code")
+                    }
+                }
+                val result = ContinuityLan.receiveMap(receiver, "qr-map", offer.code)
+                future.get(10, TimeUnit.SECONDS)
+                assertContentEquals(bytes, result.bytes)
+                assertEquals("test-code", result.unlockCode)
+                assertNull(receiver.load("qr-map"))
+            }
+        } finally { executor.shutdownNow(); root.deleteRecursively() }
+    }
 }
