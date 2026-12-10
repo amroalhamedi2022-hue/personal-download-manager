@@ -5,6 +5,8 @@ on:
     branches: ['feature/hyperget-android-1.0.2', 'feature/hyperget-android-link-grabber', 'feature/hyperget-android-themes-and-recovery', 'feature/hyperget-edge-integration', 'feature/hyperget-android-ftp-core', 'release-validation/hyperget-continuity-1.0.6', 'feature/hyperget-final-polish']
     paths:
       - '.github/workflows/hyperget-android-validation.yml'
+      - 'settings.gradle.kts'
+      - 'scripts/ci/hyperget-central-fallback.init.gradle'
       - 'scripts/Run-AndroidPortraitVisualE2E.py'
       - 'android/app/build.gradle.kts'
       - 'shared/app/src/androidMain/**'
@@ -129,9 +131,22 @@ jobs:
           exit 1
       - name: Compile device tests
         if: github.ref_name == 'feature/hyperget-android-ftp-core' || (github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')
+        shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon :android:app:assembleDebugAndroidTest
+          log="$RUNNER_TEMP/continuity-instrumentation-compile.log"
+          args=(--no-daemon :android:app:assembleDebugAndroidTest)
+          if ./gradlew --offline "${args[@]}" 2>&1 | tee "$log"; then exit 0; fi
+          if grep -Eq '^e: file:|Compilation error' "$log"; then exit 1; fi
+          for attempt in 1 2 3; do
+            if ./gradlew "${args[@]}" 2>&1 | tee "$log"; then exit 0; fi
+            if ! grep -Eq 'Received status code 429|HTTP (error )?429|Too Many Requests' "$log" ||
+               grep -Eq '^e: file:|Compilation error' "$log" || [[ "$attempt" == 3 ]]; then exit 1; fi
+            export HYPERGET_CI_KOTLIN_MIRROR=1
+            echo "HYPERGET_CI_KOTLIN_MIRROR=1" >> "$GITHUB_ENV"
+            sleep "$((20*attempt))"
+          done
+          exit 1
       - name: Verify cache regression XML
         shell: bash
         run: |

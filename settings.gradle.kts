@@ -7,7 +7,17 @@ plugins{
 
 dependencyResolutionManagement {
     repositories {
-        mavenCentral()
+        // AndroidX Test artifacts are published in Google's Maven repository,
+        // not Central. Never let a Central 429 mask their canonical source.
+        exclusiveContent {
+            forRepository { google() }
+            filter { includeGroupByRegex("androidx\\.test(\\..*)?") }
+        }
+        if (System.getenv("HYPERGET_CI_KOTLIN_MIRROR") == "1") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2/")
+        } else {
+            mavenCentral()
+        }
         google()
         maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
     }
