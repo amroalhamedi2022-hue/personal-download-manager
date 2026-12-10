@@ -61,8 +61,15 @@ object ContinuityPairing {
         val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val hello = Hello(device,keys.public.encoded,ByteArray(32).also(random::nextBytes))
         val own = encode(hello)
+        // Commit to the ephemeral public key and nonce before either side
+        // reveals its hello; this prevents adaptive short-code grinding.
+        fun commitment(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+        frame(output,commitment(own))
+        val remoteCommitment = frame(input)
+        require(remoteCommitment.size == 32)
         frame(output,own)
         val remote = frame(input)
+        require(MessageDigest.isEqual(remoteCommitment,commitment(remote))) { "Pairing commitment failed" }
         val peer = decode(remote)
         require(peer.device.id != device.id)
         val transcript = MessageDigest.getInstance("SHA-256").run {

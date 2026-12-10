@@ -70,7 +70,7 @@ internal object ContinuityPairingDiscovery {
         val services=try { delay(3500); synchronized(lock) { found.values.toList() } }
         finally { synchronized(lock) { closed=true; runCatching { nsd.stopServiceDiscovery(listener) } } }
         // Older Android versions do not provide TXT until resolution.
-        return services.mapNotNull { service ->
+        return services.take(8).mapNotNull { service ->
             val resolved=resolveInfo(context,service) ?: return@mapNotNull null
             val name=resolved.attributes["name"]?.decodeToString()?.filterNot { it.isISOControl() }?.take(80)
             Nearby(resolved,name?.ifBlank { null } ?: "Nearby Android device")

@@ -18,6 +18,16 @@ import javax.crypto.spec.GCMParameterSpec
  * Keystore key. Revocation deletes the local credential, not remote copies. */
 internal class ContinuityPeerVault(context: Context, private val localId: String) {
     private val root = File(context.noBackupFilesDir, "continuity-peers")
+    private val names = context.getSharedPreferences("continuity-peer-labels",Context.MODE_PRIVATE)
+    fun labels(): Map<String,String> = ids().associateWith { id ->
+        names.getString(id,null)?.takeIf { it.isNotBlank() } ?: "Device " + id.take(8)
+    }
+    fun rememberName(id: String,name: String) {
+        require(id in ids())
+        val clean = name.filterNot { it.isISOControl() }.trim().take(80)
+        require(clean.isNotBlank())
+        check(names.edit().putString(id,clean).commit())
+    }
     private fun path(id: String): File {
         require(id.matches(Regex("[A-Za-z0-9_-]{1,128}")))
         return root.resolve("$id.peer")
@@ -76,5 +86,8 @@ internal class ContinuityPeerVault(context: Context, private val localId: String
         } finally { plain.fill(0) }
     }
 
-    @Synchronized fun revoke(peerId: String) { Files.deleteIfExists(path(peerId).toPath()) }
+    @Synchronized fun revoke(peerId: String) {
+        Files.deleteIfExists(path(peerId).toPath())
+        names.edit().remove(peerId).apply()
+    }
 }

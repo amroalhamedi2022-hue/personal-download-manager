@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
@@ -147,6 +148,15 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var advertiseOffer by remember { mutableStateOf(preferences.discoverable) }
     var peerVault by remember { mutableStateOf<ContinuityPeerVault?>(null) }
     var trustedIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var peerLabels by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
+    var showPairing by remember { mutableStateOf(false) }
+    var pairBusy by remember { mutableStateOf(false) }
+    var nearbyPairDevices by remember { mutableStateOf<List<ContinuityPairingDiscovery.Nearby>>(emptyList()) }
+    var pairComparison by remember { mutableStateOf<Pair<String,String>?>(null) }
+    var pairDecision by remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null) }
+    var pairListener by remember { mutableStateOf<ContinuityPairing.Listener?>(null) }
+    var pairJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun peerLabel(id: String) = peerLabels[id] ?: "Device " + id.take(8)
     var trustedPeer by remember { mutableStateOf<String?>(null) }
     var pairingTarget by remember { mutableStateOf("") }
     var pairingInput by remember { mutableStateOf("") }
@@ -171,6 +181,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         onDispose {
             offer?.close(); remoteOffer?.close(); remoteJob?.cancel()
             liveResource?.close(); liveJob?.cancel()
+            pairDecision?.complete(false); pairListener?.close(); pairJob?.cancel()
             cancelAssembly.set(true)
         }
     }
@@ -312,13 +323,67 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
         }
     }
+    suspend fun confirmPair(peer: ContinuityPairing.Device, code: String): Boolean =
+        withContext(Dispatchers.Main) {
+            val decision = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            pairDecision = decision
+            pairComparison = peer.name to code
+            try { kotlinx.coroutines.withTimeoutOrNull(60_000) { decision.await() } == true }
+            finally { pairDecision = null; pairComparison = null }
+        }
+
+    fun beginPairing(nearby: ContinuityPairingDiscovery.Nearby? = null) {
+        if (pairBusy || busy || store == null || peerVault == null) return
+        pairBusy = true
+        notice = if (nearby == null) "Ready to pair. Search from the other device." else "Connecting to device…"
+        pairJob = scope.launch {
+            try {
+                val device = ContinuityPairing.Device(requireNotNull(store).deviceId,ContinuityPairingDiscovery.localName())
+                val result = if (nearby == null) {
+                    val listener = withContext(Dispatchers.IO) {
+                        ContinuityPairing.listen(ContinuityPairingDiscovery.localAddress()
+                            ?: throw ContinuityFetchException("Connect both devices to Wi-Fi or hotspot."))
+                    }
+                    pairListener = listener
+                    try {
+                        val registration = ContinuityPairingDiscovery.advertise(context.applicationContext,listener.port,device.name)
+                        try { withContext(Dispatchers.IO) { listener.accept(device,::confirmPair) } }
+                        finally { registration.close() }
+                    } finally { listener.close(); pairListener = null }
+                } else {
+                    val endpoint = ContinuityPairingDiscovery.endpoint(nearby)
+                    withContext(Dispatchers.IO) { ContinuityPairing.connect(endpoint.address,endpoint.port,device,::confirmPair) }
+                }
+                val vault = requireNotNull(peerVault)
+                val updated = withContext(Dispatchers.IO) {
+                    vault.save(result.credential)
+                    vault.rememberName(result.peer.id,result.peer.name)
+                    vault.ids() to vault.labels()
+                }
+                trustedIds = updated.first; peerLabels = updated.second
+                trustedPeer = result.peer.id; handoffTarget = result.peer.id; peerIds = result.peer.id
+                showPairing = false
+                notice = "Paired with " + result.peer.name
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                notice = if (e is ContinuityFetchException) e.message.orEmpty()
+                    else "Pairing did not finish. Check the network, or forget an old pairing on both devices and retry."
+            } finally { pairBusy = false; pairComparison = null; pairDecision = null }
+        }
+    }
+    fun cancelPairing() {
+        pairDecision?.complete(false); pairListener?.close(); pairJob?.cancel()
+        notice = "Pairing cancelled."
+    }
+
     LaunchedEffect(Unit) {
         try {
             store = withContext(Dispatchers.IO) { AndroidContinuity.store(context.applicationContext) }
             refresh()
             val vault = ContinuityPeerVault(context.applicationContext, requireNotNull(store).deviceId)
             peerVault = vault
-            trustedIds = withContext(Dispatchers.IO) { vault.ids() }
+            val savedPeers = withContext(Dispatchers.IO) { vault.ids() to vault.labels() }
+            trustedIds = savedPeers.first; peerLabels = savedPeers.second
         } catch (_: Exception) { notice = "Unable to open Continuity storage." }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -439,8 +504,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         }
     }
     val current = tasks.firstOrNull { it.passport.manifest.downloadId == selected }
-    Dialog(onDismissRequest = { if (!busy && !remoteListening && !liveRunning) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy && !remoteListening && !liveRunning, dismissOnClickOutside = !busy && !remoteListening && !liveRunning)) {
+    Dialog(onDismissRequest = { if (!busy && !remoteListening && !liveRunning && !pairBusy) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy && !remoteListening && !liveRunning && !pairBusy, dismissOnClickOutside = !busy && !remoteListening && !liveRunning && !pairBusy)) {
         Column(Modifier.fillMaxWidth(.94f).widthIn(max = 580.dp).heightIn(max = 720.dp)
             .hyperGetGlass(24.dp, surface = GlassSurface.Panel)
             .padding(16.dp).verticalScroll(rememberScrollState()),
@@ -448,10 +513,35 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
                 Text(if (sourceRequest != null) "Transfer download" else if (assemblyOnly) "Assembly" else "Continuity",
                     modifier = Modifier.weight(1f))
-                Text("Close",modifier = Modifier.clickable(enabled = !busy && !remoteListening && !liveRunning,onClick = onDismiss).padding(8.dp))
+                Text("Close",modifier = Modifier.clickable(enabled = !busy && !remoteListening && !liveRunning && !pairBusy,onClick = onDismiss).padding(8.dp))
             }
             if (notice.isNotBlank()) Text(notice,color = myColors.onBackground)
             if (activeDownload) ContinuityAction("Pause download", true) { stop = true }
+            if (showPairing || pairBusy) {
+                Text("Connect a device")
+                if (pairComparison != null) {
+                    val comparison = requireNotNull(pairComparison)
+                    Text(comparison.first)
+                    Text(comparison.second, fontSize = 28.sp)
+                    Text("Check that both devices show the same number.")
+                    ContinuityAction("Numbers match", pairDecision != null) { pairDecision?.complete(true) }
+                    ContinuityAction("Cancel pairing", true) { cancelPairing() }
+                } else if (pairBusy) {
+                    ContinuityAction("Cancel pairing", true) { cancelPairing() }
+                } else {
+                    ContinuityAction("Make this device available", store != null) { beginPairing() }
+                    ContinuityAction("Find nearby devices", !busy) {
+                        runOperation {
+                            nearbyPairDevices = ContinuityPairingDiscovery.search(context.applicationContext)
+                            if (nearbyPairDevices.isEmpty()) notice = "No devices found. On the other device, tap Make this device available."
+                        }
+                    }
+                    for (nearby in nearbyPairDevices) ContinuityAction(nearby.label + "  ›", !busy) { beginPairing(nearby) }
+                    ContinuityAction("Back", !busy) { showPairing = false }
+                }
+            } else {
+            if (sourceRequest == null && peerVault != null && !busy && !assemblyOnly)
+                ContinuityAction("Connect a device", true) { showPairing = true }
             ContinuityAction(if (showAdvanced) "Hide advanced options" else "Advanced options", !busy && !remoteListening && !liveRunning) {
                 showAdvanced = !showAdvanced
             }
@@ -466,14 +556,15 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 } else {
                     Text(if (request.third == "handoff") "Choose destination" else "Choose a device to share the download")
-                    if (trustedIds.isEmpty()) Text("No paired devices. Pair a device in Advanced options.")
+                    if (trustedIds.isEmpty()) Text("No paired devices yet")
                     for (id in trustedIds) {
-                        ContinuityAction("Paired device " + id.take(8) + if (trustedPeer == id) " · selected" else "", !busy) {
+                        ContinuityAction(peerLabel(id) + if (trustedPeer == id) " · selected" else "", !busy) {
                             trustedPeer = id
                             handoffTarget = id
                             peerIds = id
                         }
                     }
+                    ContinuityAction("Connect a device", !busy) { showPairing = true }
                     if (showAdvanced) {
                         Text("Device ID")
                         ContinuityInput(if (request.third == "handoff") handoffTarget else peerIds, {
@@ -813,11 +904,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 ContinuityAction("Use one-time invitation", !busy && !remoteListening && !liveRunning) { trustedPeer = null; armRemoteStart = false; remoteStatus = null }
                 for (id in trustedIds) {
-                    ContinuityAction("Device $id" + if (trustedPeer == id) " · selected" else "", !busy && !remoteListening && !liveRunning) {
+                    ContinuityAction(peerLabel(id) + if (trustedPeer == id) " · selected" else "", !busy && !remoteListening && !liveRunning) {
                         trustedPeer = id; confirmRevoke = null; armRemoteStart = false; remoteStatus = null
                     }
                     if (!assemblyOnly) {
-                        ContinuityAction("Forget device $id", !busy && !remoteListening && !liveRunning) { confirmRevoke = id }
+                        ContinuityAction("Forget " + peerLabel(id), !busy && !remoteListening && !liveRunning) { confirmRevoke = id }
                         if (confirmRevoke == id) {
                             Text("Remove this device's local trust? Existing parts remain intact. The other device should forget this pairing too.")
                             ContinuityAction("Cancel", !busy) { confirmRevoke = null }
@@ -937,7 +1028,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         !busy && !remoteListening && !liveRunning) { confirmHandoff = !confirmHandoff }
                     if (confirmHandoff) {
                         Text(if (handoffTarget.isBlank()) "Select a destination in Advanced options."
-                            else "Destination · " + handoffTarget.take(8))
+                            else "Destination · " + peerLabel(handoffTarget))
                         if (showAdvanced) {
                             Text("Target device ID")
                             ContinuityInput(handoffTarget, { handoffTarget = it }, !busy)
@@ -1024,7 +1115,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     })
                     for (device in plan.devices) {
                         val assigned = plan.assignments.filter { it.deviceId == device.id }.sumOf { it.range.length }
-                        val label = if (device.id == store?.deviceId) "This device" else device.id.take(8)
+                        val label = if (device.id == store?.deviceId) "This device" else peerLabel(device.id)
                         Text("$label · ${continuitySize(assigned)}")
                     }
                     if (!assemblyOnly && !coverage.allBytesClaimed && showAdvanced) {
@@ -1456,7 +1547,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if (assemblyOnly) ContinuityAction(if (showLan) "Hide device transfer" else "Transfer parts between devices", !busy) { showLan = !showLan }
                 if (showAdvanced || (assemblyOnly && showLan)) {
                 if (trustedIds.isNotEmpty() && !showAdvanced) {
-                    for (id in trustedIds) ContinuityAction("Paired device " + id.take(8) + if (trustedPeer == id) " · selected" else "", !busy) { trustedPeer = id }
+                    for (id in trustedIds) ContinuityAction(peerLabel(id) + if (trustedPeer == id) " · selected" else "", !busy) { trustedPeer = id }
                 }
                 Text(if (trustedPeer == null) "Choose a paired device" else "Paired device selected")
                 ContinuityAction("Search for devices", !busy) {
@@ -1618,6 +1709,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         save.launch("continuity.hget")
                     }
                 }
+            }
             }
             }
             }
