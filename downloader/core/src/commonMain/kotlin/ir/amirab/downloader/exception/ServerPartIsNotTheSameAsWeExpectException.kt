@@ -6,6 +6,7 @@ class ServerPartIsNotTheSameAsWeExpectException(
     end:Long?,
     expectedLength:Long?,
     actualLength:Long?,
+    private val critical: Boolean = false,
 ) : DownloadValidationException (
     "Response Length not match.expecting '${expectedLength}',but we got '$actualLength',requested range is range is ${start}-${end}"
 //            + "\n request headers ${conn.responseInfo.requestHeaders}"
@@ -16,6 +17,6 @@ class ServerPartIsNotTheSameAsWeExpectException(
         // but after some try... they do!!!
         // because of them, I have to make this error non-critical
         // I have to investigate why!
-        return false
+        return critical
     }
 }

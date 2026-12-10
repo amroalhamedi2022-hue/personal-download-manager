@@ -71,16 +71,35 @@ class HttpSignedLinkRecoveryTest {
     @Test
     fun unrelatedReplacementLeavesTheOriginalLinkAndPartialInPlace() = checkRotation(Reply.Unrelated)
 
+    @Test
+    fun wrongOffsetWithMatchingLengthRetainsStagedBytes() = checkRotation(Reply.WrongOffset)
+
+    @Test
+    fun changedTotalOnDataResponseRetainsStagedBytes() = checkRotation(Reply.ChangedPartTotal)
+
+    @Test
+    fun ifRangeMismatchFullBodyRetainsStagedBytes() = checkRotation(Reply.IfRangeMismatch)
+
+    @Test
+    fun unsatisfiedRangeRetainsStagedBytes() = checkRotation(Reply.Unsatisfied)
+
+    @Test
+    fun ordinaryResumeRejectsChangedPartETag() = checkRotation(Reply.ChangedPartTag, rotate = false)
+
+    @Test
+    fun ordinaryResumeRejectsChangedPartTotal() = checkRotation(Reply.ChangedPartTotal, rotate = false)
+
     private enum class Reply {
-        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint
+        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint, WrongOffset, ChangedPartTotal, IfRangeMismatch, Unsatisfied
     }
 
-    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true) = runBlocking {
+    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true) = runBlocking {
         val payload = ByteArray(128 * 1024) { ((it % 251) + 1).toByte() }
         val transferred = payload.size / 2
         val expectedTag = "\"fixture-v1\""
         val folder = Files.createTempDirectory("hyperget-signed-link-").toFile()
         val bodies = CopyOnWriteArrayList<Long>()
+        val validators = CopyOnWriteArrayList<String>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/fixture.bin") { exchange ->
             try {
@@ -92,7 +111,14 @@ class HttpSignedLinkRecoveryTest {
                 val probe = exchange.requestHeaders.getFirst("Range") ==
                     HttpDownloaderClient.createRangeHeader(0, 255).second
                 val returned = if (reply == Reply.ChangedLength) payload + byteArrayOf(1) else payload
-                val range = if (reply == Reply.NoRange) null else exchange.requestHeaders.getFirst("Range")
+                val dataRequest = !head && !probe
+                if (dataRequest) validators.add(exchange.requestHeaders.getFirst("If-Range") ?: "<missing>")
+                if (dataRequest && reply == Reply.Unsatisfied) {
+                    exchange.responseHeaders.add("Content-Range", "bytes */${payload.size}")
+                    exchange.sendResponseHeaders(416, -1)
+                    return@createContext
+                }
+                val range = if (reply == Reply.NoRange || (dataRequest && reply == Reply.IfRangeMismatch)) null else exchange.requestHeaders.getFirst("Range")
                 val from = range?.substringAfter("bytes=")?.substringBefore('-')?.toInt() ?: 0
                 val to = range?.substringAfter('-')?.toIntOrNull() ?: returned.lastIndex
                 val byteCount = to - from + 1
@@ -104,7 +130,10 @@ class HttpSignedLinkRecoveryTest {
                 }
                 if (range != null) {
                     exchange.responseHeaders.add("Accept-Ranges", "bytes")
-                    exchange.responseHeaders.add("Content-Range", "bytes $from-$to/${returned.size}")
+                    val advertisedStart = if (dataRequest && reply == Reply.WrongOffset) from - 1 else from
+                    val advertisedEnd = if (dataRequest && reply == Reply.WrongOffset) to - 1 else to
+                    val advertisedTotal = if (dataRequest && reply == Reply.ChangedPartTotal) returned.size + 1 else returned.size
+                    exchange.responseHeaders.add("Content-Range", "bytes $advertisedStart-$advertisedEnd/$advertisedTotal")
                 }
                 if (!head && !probe) bodies.add(from.toLong())
                 exchange.sendResponseHeaders(if (range == null) 200 else 206, if (head) -1 else byteCount.toLong())
@@ -118,7 +147,7 @@ class HttpSignedLinkRecoveryTest {
         val lostStage = reply == Reply.MissingLocalStage || reply == Reply.FailedCheckpoint
         val item = HttpDownloadItem(
             id = 1, name = "fixture.bin", folder = folder.absolutePath,
-            link = "$url?token=expired", status = DownloadStatus.Paused,
+            link = if (rotate) "$url?token=expired" else "$url?token=new", status = DownloadStatus.Paused,
             contentLength = payload.size.toLong(), serverETag = expectedTag, startTime = 1,
             usesStagedFile = if (lostStage) true else null,
             maxRetryCount = 0,
@@ -183,8 +212,8 @@ class HttpSignedLinkRecoveryTest {
                 assertTrue(bodies.isEmpty())
                 return@runBlocking
             }
-            manager.updateDownloadItem(item.id, null) { it.link = "$url?token=new" }
-            assertTrue((data.getById(item.id) as HttpDownloadItem).requireStrongETagOnResume)
+            if (rotate) manager.updateDownloadItem(item.id, null) { it.link = "$url?token=new" }
+            assertEquals(rotate, (data.getById(item.id) as HttpDownloadItem).requireStrongETagOnResume)
             manager.resume(item.id)
             val outcome = withTimeout(10_000) {
                 var current = data.getById(item.id)?.status
@@ -198,6 +227,7 @@ class HttpSignedLinkRecoveryTest {
                 assertEquals(DownloadStatus.Completed, outcome)
                 val expectedOffset = if (reply == Reply.MissingLocalStage) 0L else transferred.toLong()
                 assertEquals(listOf(expectedOffset), bodies)
+                assertEquals(listOf(expectedTag), validators)
                 assertContentEquals(payload, published.readBytes())
                 assertFalse(staged.exists())
             } else if (reply == Reply.FailedCheckpoint) {
@@ -211,8 +241,11 @@ class HttpSignedLinkRecoveryTest {
                 assertFalse(published.exists())
                 assertContentEquals(stagedBytes, staged.readBytes())
                 assertEquals(transferred.toLong(), (parts.getParts(item.id) as RangedParts).list.single().current)
-                if (reply == Reply.ChangedPartTag) {
+                if (reply in setOf(Reply.ChangedPartTag, Reply.WrongOffset, Reply.ChangedPartTotal)) {
                     assertEquals(listOf(transferred.toLong()), bodies)
+                }
+                if (reply in setOf(Reply.WrongOffset, Reply.ChangedPartTotal, Reply.IfRangeMismatch, Reply.Unsatisfied)) {
+                    assertEquals(listOf(expectedTag), validators)
                 }
             }
         } finally {

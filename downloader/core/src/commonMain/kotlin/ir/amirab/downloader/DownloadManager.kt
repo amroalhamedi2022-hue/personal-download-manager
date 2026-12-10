@@ -115,8 +115,14 @@ class DownloadManager(
             }
     }
 
-    var downloadJobs = listOf<DownloadJob>()
-        private set
+    // All registry mutations share the lifecycle registry lock. Rebuild the
+    // read-only ordered snapshot lazily instead of copying it on every insert.
+    private val jobsById = linkedMapOf<Long, DownloadJob>()
+    private var jobsSnapshot: List<DownloadJob>? = emptyList()
+    val downloadJobs: List<DownloadJob>
+        get() = synchronized(jobModificationLock) {
+            jobsSnapshot ?: jobsById.values.toList().also { jobsSnapshot = it }
+        }
 
     private val dbAddSync = Mutex()
 
@@ -208,9 +214,10 @@ class DownloadManager(
     // Job lookup+creation must be atomic across concurrent Resume/Reset calls.
     private fun createJob(downloadItem: IDownloadItem): DownloadJob =
         synchronized(jobModificationLock) {
-            downloadJobs.find { it.id == downloadItem.id }
+            jobsById[downloadItem.id]
                 ?: downloaderRegistry.createJob(downloadItem, this).also { job ->
-                    downloadJobs = downloadJobs + job
+                    jobsById[job.id] = job
+                    jobsSnapshot = null
                 }
         }
 
@@ -254,12 +261,10 @@ class DownloadManager(
         id: Long,
     ) {
         synchronized(jobModificationLock) {
-            val jobToDelete = downloadJobs.find {
-                it.id == id
-            }
-            jobToDelete?.let {
+            jobsById[id]?.let {
                 it.close()
-                downloadJobs = downloadJobs.minusElement(it)
+                jobsById.remove(id)
+                jobsSnapshot = null
             }
         }
     }
@@ -365,7 +370,7 @@ class DownloadManager(
     private fun getDownloadJob(id: Long): DownloadJob? {
 //        thisLogger().info("finding job for $id")
         return synchronized(jobModificationLock) {
-            downloadJobs.find { it.id == id }
+            jobsById[id]
         }.also {
             if (it == null) {
 //                thisLogger().info("there is no job for dl_$id")
@@ -448,7 +453,7 @@ class DownloadManager(
     }
 
     override fun canActivateJob(id: Long): Boolean {
-        val job = downloadJobs.find { id == it.id }
+        val job = getDownloadJob(id)
         val status = job?.status?.value
 //        println("job status $status")
         return !isContinuityProtected(job?.downloadItem) && status is DownloadJobStatus.CanBeResumed
@@ -509,9 +514,7 @@ class DownloadManager(
     }
 
     fun getJobStatusOf(id: Long): DownloadJobStatus? {
-        return downloadJobs.find {
-            it.id == id
-        }?.status?.value
+        return getDownloadJob(id)?.status?.value
     }
 
     override val listOfJobsEvents: MutableSharedFlow<DownloadManagerEvents> =

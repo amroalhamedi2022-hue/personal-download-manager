@@ -3,7 +3,6 @@ package ir.amirab.downloader.monitor
 import ir.amirab.downloader.DownloadManagerEvents
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.downloaditem.DownloadStatus
-import ir.amirab.downloader.utils.intervalFlow
 import ir.amirab.util.flow.saved
 import ir.amirab.downloader.DownloadManager
 import ir.amirab.downloader.downloaditem.DownloadJob
@@ -11,6 +10,7 @@ import ir.amirab.downloader.downloaditem.IDownloadItem
 import ir.amirab.downloader.queue.ManualDownloadQueue
 import ir.amirab.util.flow.combineStateFlows
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -109,34 +109,22 @@ class DownloadMonitor(
         speedMeterJob?.cancel()
         updateUseAverageSpeedFlow(useAverageSpeed)
         speedMeterJob = scope.launch {
-            var lastWrites = mapOf<Long, Long>()
+            var lastWrites = emptyMap<Long, Long>()
+            var lastSample = System.nanoTime()
             while (isActive) {
-                val newWrites = downloadManager.downloadJobs.associate {
-                    it.id to it.getDownloadedSize()
+                val newWrites = downloadManager.downloadJobs.asSequence()
+                    .filter { it.status.value is DownloadJobStatus.IsActive }
+                    .associate { it.id to it.getDownloadedSize() }
+                val now = System.nanoTime()
+                val speeds = calculateTransferSpeeds(lastWrites, newWrites, now - lastSample)
+                // Do not emit a new timestamp or wake observers each second
+                // when there are no running transfers.
+                if (speeds.isNotEmpty() || downloadSpeedFlow.value.speed.isNotEmpty()) {
+                    downloadSpeedFlow.value = SpeedAtTime(speeds)
                 }
-                downloadSpeedFlow.value = SpeedAtTime(
-                    newWrites.mapValues { (id, newWrite) ->
-                        val lastWrittenData = lastWrites.getOrElse(id) { null }
-                        val newSpeed = when {
-                            lastWrittenData != null -> {
-                                if (newWrite < lastWrittenData) {
-                                    // maybe download was restarted our lastWrittenData is not valid anymore
-                                    newWrite
-                                } else {
-                                    newWrite - lastWrittenData
-                                }
-                            }
-
-                            else -> {
-                                // this item seen for the first time
-                                0
-                            }
-                        }
-                        newSpeed
-                    }
-                )
                 lastWrites = newWrites
-                delay(1.seconds)
+                lastSample = now
+                delay(if (newWrites.isEmpty()) 2.seconds else 1.seconds)
             }
         }
     }
@@ -144,6 +132,7 @@ class DownloadMonitor(
     private fun stopSpeedMeter() {
         speedMeterJob?.cancel()
         speedMeterJob = null
+        downloadSpeedFlow.value = SpeedAtTime.empty()
         avSpeedCollectorJob?.cancel()
         avSpeedCollectorJob = null
     }
@@ -257,8 +246,19 @@ class DownloadMonitor(
             downloadManager.listOfJobsEvents.map { },
             downloadSpeedFlow,
             headlessQueuePendingItemsFlow,
-            intervalFlow(500.milliseconds)
+            flow {
+                while (currentCoroutineContext().isActive) {
+                    emit(Unit)
+                    // Lifecycle events and queue changes still refresh immediately;
+                    // use a slower safety poll when all transfers are paused/idle.
+                    val active = downloadManager.downloadJobs.any {
+                        it.status.value is DownloadJobStatus.IsActive
+                    }
+                    delay(if (active) 500.milliseconds else 2.seconds)
+                }
+            }
         ).onEach {
+            val waitingIds = headlessQueuePendingItemsFlow.value.toHashSet()
             val newList = downloadManager.downloadJobs.filter {
                 it.status.value != DownloadJobStatus.Finished
             }.map {
@@ -266,7 +266,7 @@ class DownloadMonitor(
                 val speed = if (status is DownloadJobStatus.IsActive) {
                     getSpeedOf(it.id)
                 } else 0L
-                val isWaiting = headlessQueuePendingItemsFlow.value.contains(it.id)
+                val isWaiting = it.id in waitingIds
                 downloadItemStateFactory.createProcessingDownloadItemState(
                     ProcessingDownloadItemFactoryInputs(
                         downloadJob = it,
