@@ -554,7 +554,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     // republishes the exact allocation, never assigns it twice.
                     when (mode) {
                         TransferScreen.HANDOFF -> {
-                            if (plan?.handoffFrom != s.deviceId || plan.devices.first().id != recipient)
+                            if (plan == null || plan.handoffFrom != s.deviceId || plan.devices.first().id != recipient)
                                 s.handoffTo(id, recipient)
                         }
                         TransferScreen.JOINT -> {
@@ -753,7 +753,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
 
             }
-            pendingExternal?.let { uri ->
+            if (screen == TransferScreen.INCOMING) pendingExternal?.let { uri ->
                 Text("Received file")
                 Text("Only import a passport or archive from a device you trust. Nothing is downloaded from the internet automatically.")
                 ContinuityAction("Inspect shared file", !busy && !remoteListening && !liveRunning && store != null) {
@@ -1114,7 +1114,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     })
                 val recoveryId = m.downloadId.takeIf { it.startsWith("${store?.deviceId}:") }
                     ?.substringAfterLast(':')?.toLongOrNull()
-                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS) || (showAdvanced && !uiAssembly)) && plan == null && current.originalSource != null && recoveryId != null) {
+                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT) || (showAdvanced && !uiAssembly)) && plan == null && current.originalSource != null && recoveryId != null) {
                     ContinuityAction("Resume on this device", !busy && !remoteListening && !liveRunning) { confirmLocalRecovery = true }
                     if (confirmLocalRecovery) {
                         Text("Confirm that no other device received a passport or parts.")
