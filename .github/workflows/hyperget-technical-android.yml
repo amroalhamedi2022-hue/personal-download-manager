@@ -1,12 +1,6 @@
 name: HyperGet modern Android technical gate
 on:
-  push:
-    branches: ['engineering/hyperget-technical-excellence-20261210']
-    paths:
-      - '.github/workflows/hyperget-technical-android.yml'
-      - 'scripts/Run-AndroidPortraitVisualE2E.py'
-      - 'android/app/src/**'
-      - 'downloader/core/src/**'
+  # Owner priority: modern Android checks deferred; explicit runs only.
   workflow_dispatch:
 permissions:
   contents: read

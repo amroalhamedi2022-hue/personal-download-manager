@@ -4,6 +4,7 @@ on:
     branches: ['engineering/hyperget-technical-excellence-20261210']
     paths:
       - 'downloader/core/src/**'
+      - 'downloader/monitor/src/**'
       - '.github/workflows/hyperget-technical-core.yml'
   workflow_dispatch:
 permissions:
@@ -35,10 +36,12 @@ jobs:
       - name: Run full shared core regression suite
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :downloader:core:desktopTest
+          ./gradlew --no-daemon :downloader:core:desktopTest :downloader:monitor:desktopTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: continuity-core-test-reports
-          path: downloader/core/build/test-results/
+          path: |
+            downloader/core/build/test-results/
+            downloader/monitor/build/test-results/
           if-no-files-found: error
