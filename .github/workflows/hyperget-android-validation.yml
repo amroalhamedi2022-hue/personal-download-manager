@@ -47,6 +47,14 @@ jobs:
           echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Install CI-only Kotlin repository fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp scripts/ci/hyperget-central-fallback.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/hyperget-central-fallback.gradle"
       - name: Install required Android platform
         shell: bash
         run: |
@@ -111,6 +119,11 @@ jobs:
             if ./gradlew "${args[@]}" 2>&1 | tee "$log"; then exit 0; fi
             if ! grep -Eq 'Received status code 429|HTTP (error )?429|Too Many Requests' "$log" ||
                grep -Eq '^e: file:|Compilation error|There were failing tests' "$log" || [[ "$attempt" == 3 ]]; then exit 1; fi
+            # Gradle does not advance to the next repository after a 429.
+            # On the next attempt use a documented Maven Central replica for
+            # Kotlin artifacts, keeping plugin versions and other repos intact.
+            export HYPERGET_CI_KOTLIN_MIRROR=1
+            echo "HYPERGET_CI_KOTLIN_MIRROR=1" >> "$GITHUB_ENV"
             sleep "$((20*attempt))"
           done
           exit 1

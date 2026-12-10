@@ -1,0 +1,18 @@
+// CI-only opt-in after an actual Maven Central 429. No version substitution.
+// The Google Cloud replica is documented at
+// https://docs.cloud.google.com/docs/buildpacks/java#mirror_repositories_in_gradle
+// Keep the plugin portal for markers and all other dependencies untouched.
+if (System.getenv("HYPERGET_CI_KOTLIN_MIRROR") == "1") {
+    gradle.beforeSettings { settings ->
+        settings.pluginManagement.repositories {
+            maven {
+                name = "HyperGetCiKotlinCentralReplica"
+                url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                content {
+                    includeGroup("org.jetbrains.kotlin")
+                }
+            }
+            gradlePluginPortal()
+        }
+    }
+}
