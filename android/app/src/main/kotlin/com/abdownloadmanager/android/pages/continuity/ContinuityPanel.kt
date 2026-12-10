@@ -148,6 +148,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var confirmDiscardCheckpoint by remember { mutableStateOf(false) }
     var offer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
     var invitation by remember { mutableStateOf("") }
+    var mapOfferId by remember { mutableStateOf<String?>(null) }
     var incomingCode by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var localVerified by remember { mutableStateOf<Long?>(null) }
@@ -531,24 +532,86 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             incomingCode = ""
         }
     }
+    suspend fun sendMapQr(id: String, mode: TransferScreen) {
+        val s = requireNotNull(store)
+        val source = sourceFor(id)
+        if (mode == TransferScreen.HANDOFF || mode == TransferScreen.JOINT)
+            requireNotNull(source) { "Update the download link first" }
+        val active = withContext(Dispatchers.IO) {
+            ContinuityLan.offer(localTransferAddress(context)
+                ?: throw ContinuityFetchException("Connect to Wi-Fi or hotspot."))
+        }
+        offer = active
+        mapOfferId = id
+        invitation = active.code
+        try {
+            withContext(Dispatchers.IO) {
+                active.serveMap(s, id) { recipient ->
+                    val state = requireNotNull(s.load(id))
+                    val plan = state.jointPlan
+                    // Allocation is committed only after the receiving device
+                    // authenticates the QR session. A retry to the same device
+                    // republishes the exact allocation, never assigns it twice.
+                    when (mode) {
+                        TransferScreen.HANDOFF -> {
+                            if (plan?.handoffFrom != s.deviceId || plan.devices.first().id != recipient)
+                                s.handoffTo(id, recipient)
+                        }
+                        TransferScreen.JOINT -> {
+                            if (plan == null) {
+                                s.activateJointPlan(ContinuityJointPlan.create(state.passport,
+                                    listOf(JointDevice(s.deviceId), JointDevice(recipient)), JointMode.EQUAL))
+                            } else require(plan.handoffFrom == null &&
+                                plan.devices.first().id == s.deviceId &&
+                                plan.devices.any { it.id == recipient }) { "This file already has a different download plan" }
+                        }
+                        else -> Unit
+                    }
+                    val allocation = s.load(id)?.jointPlan
+                    require(allocation == null || allocation.devices.any { it.id == recipient }) {
+                        "This device is not assigned to the download"
+                    }
+                    source
+                }
+            }
+            refresh()
+            notice = "Map sent. Open the download on the other device."
+            if (mode == TransferScreen.JOINT) screen = TransferScreen.RESUME
+        } finally {
+            active.close()
+            offer = null; invitation = ""; mapOfferId = null
+        }
+    }
     fun receiveQr(payload: String) {
         val parsed = runCatching { TransferQrPayload.decode(payload) }.getOrNull()
         if (parsed == null) {
             notice = "Invalid HyperGet QR or connection code."
             return
         }
+        if (parsed.third != (screen == TransferScreen.RECEIVE_MAP)) {
+            notice = if (parsed.third) "Open Receive map to scan this code." else "Open Receive parts to scan this code."
+            return
+        }
         runOperation {
             val s = requireNotNull(store)
             val imported = withContext(Dispatchers.IO) {
-                if (s.load(parsed.first) == null) ContinuityLan.receive(s, parsed.first, parsed.second, null)
+                if (parsed.third) {
+                    val map = ContinuityLan.receiveMap(s, parsed.first, parsed.second)
+                    val task = s.importPassport(ContinuityDocumentCodec.encode(map.document))
+                    map.source?.let { sourceVault.save(task.passport.manifest.downloadId, it) }
+                    task
+                } else if (s.load(parsed.first) == null) ContinuityLan.receive(s, parsed.first, parsed.second)
                 else ContinuityLan.receiveMissing(s, parsed.first, parsed.second)
             }
             selected = imported.passport.manifest.downloadId
-            localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
+            url = sourceFor(imported.passport.manifest.downloadId)?.url.orEmpty()
+            localVerified = if (!parsed.third) withContext(Dispatchers.IO) {
+                s.verifiedLocalBytes(imported.passport.manifest.downloadId)
+            } else null
             refresh()
             showTaskList = false
-            screen = TransferScreen.ASSEMBLE
-            notice = "Parts received and verified."
+            screen = if (parsed.third) TransferScreen.RESUME else TransferScreen.ASSEMBLE
+            notice = if (parsed.third) "Map received. Ready to resume." else "Parts received and verified."
         }
     }
     val scanner = rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
@@ -596,11 +659,22 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
             } else {
             if (screen == TransferScreen.MENU) TransferMenu(navigationEnabled, ::navigate)
-            if (showAdvanced) ContinuityAction("Connect devices", navigationEnabled && peerVault != null) { showPairing = true }
-            if (screen == TransferScreen.RECEIVE_MAP) {
-                ContinuityAction("Connect nearby device", navigationEnabled && peerVault != null) { showPairing = true }
+            if (mapOfferId != null && invitation.isNotEmpty()) {
+                val payload = TransferQrPayload.encode(requireNotNull(mapOfferId), invitation, map = true)
+                Text("Scan this QR on the other device.", fontSize = 19.sp)
+                TransferQr(payload)
+                ContinuityAction("Copy connection code", true) {
+                    val clip = ClipData.newPlainText("HyperGet QR", payload)
+                    if (android.os.Build.VERSION.SDK_INT >= 33)
+                        clip.description.extras = android.os.PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                        }
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                }
+                ContinuityAction("Cancel transfer", true) { offer?.close() }
             }
-            if (screen == TransferScreen.RECEIVE_PARTS) {
+            if (showAdvanced) ContinuityAction("Connect devices", navigationEnabled && peerVault != null) { showPairing = true }
+            if (screen == TransferScreen.RECEIVE_MAP || screen == TransferScreen.RECEIVE_PARTS) {
                 Text("Use the same Wi-Fi or hotspot as the sender.", fontSize = 17.sp)
                 ContinuityAction("Scan QR", navigationEnabled && store != null) {
                     scanner.launch(com.journeyapps.barcodescanner.ScanOptions()
@@ -623,65 +697,39 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         TransferTile(TransferScreen.HANDOFF, navigationEnabled, Modifier.weight(1f)) {
                             sourceRequest = request.copy(third = "handoff"); screen = TransferScreen.HANDOFF
                         }
-
                         TransferTile(TransferScreen.JOINT, navigationEnabled, Modifier.weight(1f)) {
                             sourceRequest = request.copy(third = "joint"); screen = TransferScreen.JOINT
                         }
                     }
                 } else {
-                    Text("Choose the other device", fontSize = 19.sp)
-                    if (trustedIds.isEmpty()) Text("Find the other device to connect.", fontSize = 16.sp)
-                    for (id in trustedIds) {
-                        ContinuityAction(peerLabel(id) + if (trustedPeer == id) " · selected" else "", !busy) {
-                            trustedPeer = id
-                            handoffTarget = id
-                            peerIds = id
+                    Text(if (request.third == "handoff") "Continue the remaining download on the other device."
+                        else "Split the remaining download between both devices.", fontSize = 17.sp)
+                    ContinuityAction("Show QR", navigationEnabled && store != null) {
+                        runOperation {
+                            val s = requireNotNull(store)
+                            val id = "${s.deviceId}:${request.first}"
+                            val saved = withContext(Dispatchers.IO) { s.load(id) }
+                            if (saved == null) {
+                                val manager = GlobalContext.get().get<DownloadManager>()
+                                val item = manager.getDownloadList().firstOrNull { it.id == request.first } as? HttpDownloadItem
+                                    ?: error("Original HTTP download unavailable")
+                                val source = ContinuitySourceContext.from(item)
+                                manager.exportContinuityPassport(request.first,id,s.deviceId,System.currentTimeMillis(),
+                                    onCaptured = { passport,file ->
+                                        source.validate(passport)
+                                        sourceVault.save(id,source)
+                                        s.registerOriginal(passport,file)
+                                    })
+                            }
+                            selected = id
+                            url = sourceFor(id)?.url.orEmpty()
+                            showTaskList = false
+                            refresh()
+                            val mode = if (request.third == "handoff") TransferScreen.HANDOFF else TransferScreen.JOINT
+                            screen = mode
+                            sourceRequest = null
+                            sendMapQr(id, mode)
                         }
-                    }
-                    ContinuityAction("Find nearby device", !busy) { showPairing = true }
-                    if (showAdvanced) {
-                        Text("Device ID")
-                        ContinuityInput(if (request.third == "handoff") handoffTarget else peerIds, {
-                            if (request.third == "handoff") handoffTarget = it else peerIds = it
-                        }, !busy)
-                    }
-                    ContinuityAction("Back to transfer options", !busy) {
-                        sourceRequest = request.copy(third = "choose"); screen = TransferScreen.CONTEXT
-                    }
-                    Text("Your existing parts will be kept.", fontSize = 16.sp)
-                }
-                if (request.third != "choose") ContinuityAction("Next", !busy && !remoteListening && !liveRunning && store != null &&
-                    request.third != "choose" && (if (request.third == "handoff") handoffTarget.isNotBlank() || trustedPeer != null else peerIds.isNotBlank() || trustedPeer != null)) {
-                    runOperation {
-                        val s = requireNotNull(store)
-                        val id = "${s.deviceId}:${request.first}"
-                        val saved = withContext(Dispatchers.IO) { s.load(id) }
-                        if (saved == null) {
-                            val manager = GlobalContext.get().get<DownloadManager>()
-                            val item = manager.getDownloadList().firstOrNull { it.id == request.first } as? HttpDownloadItem
-                                ?: error("Original HTTP download unavailable")
-                            val source = ContinuitySourceContext.from(item)
-                            manager.exportContinuityPassport(request.first,id,s.deviceId,System.currentTimeMillis(),
-                                onCaptured = { passport,file ->
-                                    source.validate(passport)
-                                    sourceVault.save(id,source)
-                                    s.registerOriginal(passport,file)
-                                })
-                        }
-                        selected = id
-                        url = sourceFor(id)?.url.orEmpty()
-                        showTaskList = false
-                        refresh()
-                        val current = withContext(Dispatchers.IO) { requireNotNull(s.load(id)) }
-                        val allocation = current.jointPlan
-                        confirmHandoff = request.third == "handoff" &&
-                            (allocation == null || allocation.devices.first().id == s.deviceId)
-                        showJointSetup = request.third == "joint" && allocation == null
-                        if (handoffTarget.isBlank()) handoffTarget = trustedPeer.orEmpty()
-                        if (peerIds.isBlank()) peerIds = trustedPeer.orEmpty()
-                        sourceRequest = null
-                        screen = if (request.third == "handoff") TransferScreen.HANDOFF else TransferScreen.JOINT
-                        notice = "Ready to send the download map."
                     }
                 }
                 ContinuityAction("Resume on this device", !busy && store != null) { confirmLocalRecovery = true }
@@ -1002,7 +1050,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (sourceRequest == null && (showAdvanced || screen in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS, TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT))) {
             if (!showTaskList && tasks.size > 1) ContinuityAction("Choose another file", navigationEnabled) { showTaskList = true }
             if (showTaskList && tasks.isNotEmpty()) Text("Choose a download", fontSize = 19.sp)
-            if (tasks.isEmpty() && store != null && screen != TransferScreen.SEND_MAP) Text(if (uiAssembly)
+            if (tasks.isEmpty() && store != null && screen !in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS)) Text(if (uiAssembly)
                 "Receive its map or parts first." else "No transferred downloads yet.", fontSize = 16.sp)
             val queue = remember(tasks, store?.deviceId, unreadableTasks) {
                 ContinuityQueueSummary.from(tasks, store?.deviceId.orEmpty(), unreadableTasks)
@@ -1058,7 +1106,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 })
                 val plan = current.jointPlan
                 val frozen = current.freezes.any { it.deviceId == store?.deviceId }
-                val myNext = if (plan != null && store != null && !frozen)
+                val myNext = if (plan != null && store != null && !frozen && plan.devices.any { it.id == store?.deviceId })
                     plan.nextRange(requireNotNull(store).deviceId, coverage) else null
                 val canHandoff = plan == null || (plan.devices.first().id == store?.deviceId &&
                     plan.devices.filter { it.id != store?.deviceId }.all { worker ->
@@ -1066,7 +1114,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     })
                 val recoveryId = m.downloadId.takeIf { it.startsWith("${store?.deviceId}:") }
                     ?.substringAfterLast(':')?.toLongOrNull()
-                if ((screen == TransferScreen.RESUME || (showAdvanced && !uiAssembly)) && plan == null && current.originalSource != null && recoveryId != null) {
+                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS) || (showAdvanced && !uiAssembly)) && plan == null && current.originalSource != null && recoveryId != null) {
                     ContinuityAction("Resume on this device", !busy && !remoteListening && !liveRunning) { confirmLocalRecovery = true }
                     if (confirmLocalRecovery) {
                         Text("Confirm that no other device received a passport or parts.")
@@ -1098,7 +1146,21 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                     if (url.isNotBlank() && !activeDownload) ContinuityAction(if (showLinkEditor) "Hide link" else "Update link", !busy) { showLinkEditor = !showLinkEditor }
                 }
-                if ((screen == TransferScreen.HANDOFF || (showAdvanced && !uiAssembly)) && !coverage.allBytesClaimed && canHandoff) {
+                if (screen == TransferScreen.RESUME && !coverage.allBytesClaimed && !busy) {
+                    if (canHandoff) ContinuityAction("Move download", navigationEnabled) {
+                        screen = TransferScreen.HANDOFF; showTaskList = false
+                    }
+                    if (plan == null) ContinuityAction("Download together", navigationEnabled) {
+                        screen = TransferScreen.JOINT; showTaskList = false
+                    }
+                }
+                if (screen in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT) && !coverage.allBytesClaimed && mapOfferId == null) {
+                    ContinuityAction("Show QR", navigationEnabled) {
+                        val mode = screen
+                        runOperation { sendMapQr(m.downloadId, mode) }
+                    }
+                }
+                if (showAdvanced && !uiAssembly && !coverage.allBytesClaimed && canHandoff) {
                     if (showAdvanced) ContinuityAction(if (confirmHandoff) "Cancel handoff" else "Continue on another device",
                         !busy && !remoteListening && !liveRunning) { confirmHandoff = !confirmHandoff }
                     if (confirmHandoff || screen == TransferScreen.HANDOFF) {
@@ -1128,7 +1190,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 }
-                if ((screen == TransferScreen.JOINT || (showAdvanced && !uiAssembly)) && !coverage.allBytesClaimed && plan == null) {
+                if (showAdvanced && !uiAssembly && !coverage.allBytesClaimed && plan == null) {
                     if (showAdvanced) ContinuityAction(if (showJointSetup) "Cancel shared setup" else "Download Together", !busy) {
                         showJointSetup = !showJointSetup
                     }
@@ -1261,7 +1323,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         } else if (coordinator) Text("Collect all freeze acknowledgements via .hget or progress synchronization.")
                     }
                 }
-                if ((screen == TransferScreen.SEND_MAP || (showAdvanced && !uiAssembly)) && !activeDownload) ContinuityAction("Send download map", !busy) {
+                if (screen == TransferScreen.SEND_MAP && mapOfferId == null)
+                    ContinuityAction("Send over Wi-Fi", navigationEnabled) {
+                        runOperation { sendMapQr(m.downloadId, TransferScreen.SEND_MAP) }
+                    }
+                if ((screen == TransferScreen.SEND_MAP || (showAdvanced && !uiAssembly)) && !activeDownload) ContinuityAction("Send map as file", !busy) {
                     runOperation {
                         val s = requireNotNull(store)
                         val source = sourceFor(m.downloadId)
@@ -1327,7 +1393,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if (showAdvanced) Text("Collect and verify parts")
                 assemblyProgress?.let { Text("Verified assembly: ${continuitySize(it)} / ${continuitySize(m.fileSize)}") }
                 localVerified?.let { Text("On this device: ${continuitySize(it)} / ${continuitySize(m.fileSize)}") }
-                ContinuityAction("Check available parts", !busy) {
+                if (showAdvanced) ContinuityAction("Check available parts", !busy) {
                     runOperation {
                         localVerified = withContext(Dispatchers.IO) {
                             requireNotNull(store).verifiedLocalBytes(m.downloadId)
@@ -1375,10 +1441,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     pendingBundle = m.downloadId
                     bundleSave.launch("continuity.hgparts")
                 }
-                if (screen == TransferScreen.ASSEMBLE && !showAdvanced && trustedIds.size > 1) {
+                if (showAdvanced && trustedIds.size > 1) {
                     for (id in trustedIds) ContinuityAction(peerLabel(id) + if (trustedPeer == id) " · selected" else "", !busy) {
                         trustedPeer = id
                     }
+                }
+                if (screen == TransferScreen.ASSEMBLE) ContinuityAction("Receive more parts", navigationEnabled) {
+                    navigate(TransferScreen.RECEIVE_PARTS)
                 }
                 if (showAdvanced || screen == TransferScreen.ASSEMBLE) ContinuityAction("Assemble file", !busy && coverage.allBytesClaimed) {
                     runOperation {
@@ -1388,7 +1457,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(id) }
                         if ((localVerified ?: 0L) < m.fileSize) {
                             val peer = trustedPeer ?: trustedIds.singleOrNull()
-                                ?: throw ContinuityFetchException("Choose the paired device holding the missing parts.")
+                                ?: throw ContinuityFetchException("Receive the remaining parts first.")
                             notice = "Collecting missing parts from " + peerLabel(peer) + "…"
                             val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext,peer)
                                 ?: throw ContinuityFetchException("Open the part transfer on " + peerLabel(peer) + " and try again.")
@@ -1652,7 +1721,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
 
                 if (showAdvanced || screen == TransferScreen.SEND_PARTS) {
                 if (showAdvanced) {
-                if (trustedIds.isNotEmpty() && !showAdvanced) {
+                if (trustedIds.isNotEmpty()) {
                     for (id in trustedIds) ContinuityAction(peerLabel(id) + if (trustedPeer == id) " · selected" else "", !busy) { trustedPeer = id }
                 }
                 Text(if (trustedPeer == null) "Choose a paired device" else "Paired device selected")
@@ -1673,7 +1742,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 Text(if (uiAssembly) "Direct LAN transfer · invitation only" else "Sync progress · metadata only")
                 }
-                if (showAdvanced || address.isBlank()) ContinuityAction("Find Wi-Fi connection", !busy) {
+                if (showAdvanced) ContinuityAction("Find Wi-Fi connection", !busy) {
                     runOperation {
                         address = withContext(Dispatchers.IO) {
                             java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -1689,19 +1758,21 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     Text("Sender local IPv4 address")
                     ContinuityInput(address, { address = it }, !busy)
                 }
-                ContinuityAction(if (uiAssembly) "Send over Wi-Fi" else "Create progress sync invitation", !busy && address.isNotBlank()) {
+                ContinuityAction(if (uiAssembly) "Send over Wi-Fi" else "Create progress sync invitation", !busy && (!showAdvanced || address.isNotBlank())) {
                     runOperation {
                         val s = requireNotNull(store)
                         val peer = trustedPeer
                         val active = withContext(Dispatchers.IO) {
-                            if (peer == null) ContinuityLan.offer(address)
-                            else ContinuityLan.offerTrusted(address, requireNotNull(peerVault).load(peer),
+                            val host = if (showAdvanced) address else localTransferAddress(context)
+                                ?: throw ContinuityFetchException("Connect to Wi-Fi or hotspot.")
+                            if (peer == null) ContinuityLan.offer(host)
+                            else ContinuityLan.offerTrusted(host, requireNotNull(peerVault).load(peer),
                                 s, m.downloadId, !uiAssembly)
                         }
                         offer = active
                         trustedOffer = peer != null
                         invitation = if (peer == null) active.code else active.endpoint
-                        val registration = if (advertiseOffer) runCatching {
+                        val registration = if (showAdvanced && advertiseOffer) runCatching {
                             ContinuityDiscovery.advertise(context.applicationContext, active.port, s.deviceId)
                         }.getOrNull() else null
                         try {
@@ -1717,7 +1788,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 if (invitation.isNotEmpty()) {
                     Text(if (trustedOffer) "Ready on the other device." else "Scan this QR on the receiving device.", fontSize = 18.sp)
-                    if (!trustedOffer) TransferQr(TransferQrPayload.encode(m.downloadId, invitation))
+                    if (!trustedOffer && !showAdvanced) TransferQr(TransferQrPayload.encode(m.downloadId, invitation))
                     if (!trustedOffer || showAdvanced) {
                     if (showAdvanced) Text(invitation)
                     ContinuityAction("Copy connection code", true) {
@@ -1734,7 +1805,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 if (showAdvanced) {
                 val selectedPeer = trustedPeer
-                if (selectedPeer != null && !showAdvanced) {
+                if (selectedPeer != null) {
                     ContinuityAction(if (uiAssembly) "Receive missing parts" else "Sync progress", !busy) {
                         runOperation {
                             val s = requireNotNull(store)
@@ -1797,9 +1868,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             }
 
-            if ((!uiAssembly && showAdvanced) || (screen == TransferScreen.SEND_MAP && showTaskList)) {
+            if ((!uiAssembly && showAdvanced) || (screen in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS) && showTaskList)) {
             if (existing.isNotEmpty()) Text("Downloads on this device", fontSize = 19.sp)
-            if (existing.isNotEmpty()) Text("Sending a map pauses the download. Existing parts are kept.", fontSize = 16.sp)
+            if (existing.isNotEmpty()) Text("Preparing pauses the download. Existing parts are kept.", fontSize = 16.sp)
             for ((id, name) in existing.take(50)) {
                 ContinuityAction("$name", !busy && store != null) {
                     val device = requireNotNull(store).deviceId
@@ -1829,7 +1900,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         if (showAdvanced) {
                             pendingExport = withContext(Dispatchers.IO) { s.exportPassport(continuityId) }
                             save.launch("continuity.hget")
-                        } else notice = "Map ready. Tap Send download map."
+                        } else notice = "Ready to send."
                     }
                 }
             }
@@ -1913,16 +1984,36 @@ private fun TransferTile(screen: TransferScreen, enabled: Boolean, modifier: Mod
 
 /** QR carries only the task ID and a one-use authenticated LAN invitation. */
 internal object TransferQrPayload {
-    fun encode(id: String, invitation: String): String = "HGQR1\n$id\n$invitation"
-    fun decode(payload: String): Pair<String,String> {
+    fun encode(id: String, invitation: String, map: Boolean = false): String =
+        "HGQR1\n" + (if (map) "map" else "parts") + "\n$id\n$invitation"
+    fun decode(payload: String): Triple<String,String,Boolean> {
         require(payload.length <= 1024)
         val fields = payload.trim().split('\n')
-        require(fields.size == 3 && fields[0] == "HGQR1")
-        val id = fields[1]
+        require(fields.size == 4 && fields[0] == "HGQR1" && fields[1] in setOf("map","parts"))
+        val id = fields[2]
         require(id.isNotBlank() && id.encodeToByteArray().size <= 512 && id.none { it.isISOControl() })
-        require(fields[2].matches(Regex("HG1:[0-9.]{7,15}:[0-9]{4,5}:[A-Za-z0-9_-]{43}")))
-        return id to fields[2]
+        require(fields[3].matches(Regex("HG1:[0-9.]{7,15}:[0-9]{4,5}:[A-Za-z0-9_-]{43}")))
+        return Triple(id, fields[3], fields[1] == "map")
     }
+}
+
+/** Prefer the actual Wi-Fi link (including 5 GHz), not a cellular/VPN address.
+ * Hotspot hosts may expose the AP interface outside ConnectivityManager. */
+private fun localTransferAddress(context: Context): String? {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    val wifi = cm.allNetworks.firstNotNullOfOrNull { network ->
+        val capabilities = cm.getNetworkCapabilities(network)
+        if (capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
+            cm.getLinkProperties(network)?.linkAddresses?.map { it.address }
+                ?.filterIsInstance<java.net.Inet4Address>()?.firstOrNull { it.isSiteLocalAddress }
+        else null
+    }
+    if (wifi != null) return wifi.hostAddress
+    return java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        .filter { it.isUp && !it.isLoopback && (it.name.startsWith("wlan") || it.name.startsWith("ap") || it.name.startsWith("swlan")) }
+        .flatMap { it.inetAddresses.toList() }.filterIsInstance<java.net.Inet4Address>()
+        .firstOrNull { it.isSiteLocalAddress }?.hostAddress
+        ?: ContinuityPairingDiscovery.localAddress()?.hostAddress
 }
 
 @Composable
