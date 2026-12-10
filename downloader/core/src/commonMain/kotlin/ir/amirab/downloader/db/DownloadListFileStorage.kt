@@ -77,7 +77,11 @@ class DownloadListFileStorage(
     }
 
     override suspend fun removeById(itemId: Long) {
-        fileSaver.delete(getDownloadItemFile(itemId))
+        withContext(Dispatchers.IO) {
+            fileLocks.withLock(itemId) {
+                fileSaver.delete(getDownloadItemFile(itemId))
+            }
+        }
     }
 
     override suspend fun remove(item: IDownloadItem) {
