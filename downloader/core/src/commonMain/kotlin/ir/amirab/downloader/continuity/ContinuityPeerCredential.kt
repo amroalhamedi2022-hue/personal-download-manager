@@ -51,6 +51,9 @@ class ContinuityPeerCredential private constructor(
 
     companion object {
         private fun validId(id: String) = id.matches(Regex("[A-Za-z0-9_-]{1,128}"))
+        internal fun fromPairing(localId: String, peerId: String, secret: ByteArray): ContinuityPeerCredential =
+            ContinuityPeerCredential(localId,peerId,secret.copyOf())
+
         fun create(localId: String, peerId: String): ContinuityPeerCredential =
             ContinuityPeerCredential(localId, peerId, ByteArray(32).also(SecureRandom()::nextBytes))
 
