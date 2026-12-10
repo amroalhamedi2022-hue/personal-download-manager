@@ -56,6 +56,13 @@ class HttpPartDownloader(
         try {
             val connect = client.connect(credentials, from, to)
             openedConnection = connect
+            // A rejected nonzero range cannot safely fall back to a full body.
+            if (strictMode && from > 0 && connect.responseInfo.statusCode == 416) {
+                throw ServerPartIsNotTheSameAsWeExpectException(
+                    start = from, end = to, expectedLength = null,
+                    actualLength = connect.contentLength, critical = true,
+                )
+            }
             // make sure this is a 2xx response
             kotlin.runCatching {
                 connect.responseInfo.expectSuccess()
@@ -134,7 +141,8 @@ class HttpPartDownloader(
             conn.close()
             throw ServerPartIsNotTheSameAsWeExpectException(
                 start = partCopy.current, end = partCopy.to,
-                expectedLength = partCopy.remainingLength, actualLength = contentLength)
+                expectedLength = partCopy.remainingLength, actualLength = contentLength,
+                critical = partCopy.current > 0L)
         }
         val item = credentials as? HttpDownloadItem
         if (strictMode && item != null && (item.requireStrongETagOnResume ||
