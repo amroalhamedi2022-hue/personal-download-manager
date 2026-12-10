@@ -8,6 +8,7 @@ import io.github.amir1376.schemakt.schema.composite.TypeSafeObjectSchema
 import io.github.amir1376.schemakt.schema.composite.typeSafeObject
 import io.github.amir1376.schemakt.schema.modifier.catch
 import io.github.amir1376.schemakt.schema.primitive.boolean
+import io.github.amir1376.schemakt.schema.primitive.string
 import ir.amirab.util.config.datastore.asSettingsSchema
 import kotlinx.serialization.Serializable
 import kotlin.math.min
@@ -55,6 +56,8 @@ data class AppSettingsModel(
     override val useCategoryByDefault: Boolean,
     override val userAgent: String,
     val browserIconInLauncher: Boolean,
+    val startDownloadSound: String = "hyperget://sound/dawn",
+    val queueCompleteSound: String = "hyperget://sound/glass",
 ) : IAppSettingsModel {
     companion object {
     }
@@ -64,6 +67,8 @@ private val AndroidSettingsSchema = S.typeSafeObject(
     definition = {
         BaseAppSettingsDefinition.sharedAppSettingsTypeSafeDefinition()
 
+        prop(AppSettingsModel::startDownloadSound) bind S.string().catch { "hyperget://sound/dawn" }
+        prop(AppSettingsModel::queueCompleteSound) bind S.string().catch { "hyperget://sound/glass" }
         prop(AppSettingsModel::browserIconInLauncher) bind S.boolean()
             .catch(PlatformDefaultSettings::browserIconInLauncher)
     },
@@ -109,6 +114,8 @@ private val AndroidSettingsSchema = S.typeSafeObject(
             userAgent = it[AppSettingsModel::userAgent],
 
             browserIconInLauncher = it[AppSettingsModel::browserIconInLauncher],
+            startDownloadSound = it[AppSettingsModel::startDownloadSound],
+            queueCompleteSound = it[AppSettingsModel::queueCompleteSound],
         )
     }
 ).asSettingsSchema()

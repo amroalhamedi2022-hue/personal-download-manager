@@ -87,4 +87,6 @@ class AppSettingsStorage(
     override val userAgent = from(AppSettingsModel.userAgent)
 
     val browserIconInLauncher = from(AppSettingsModel.browserIconInLauncher)
+    val startDownloadSound = from(AppSettingsModel.startDownloadSound)
+    val queueCompleteSound = from(AppSettingsModel.queueCompleteSound)
 }

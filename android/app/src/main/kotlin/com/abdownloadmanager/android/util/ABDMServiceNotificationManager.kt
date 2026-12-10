@@ -135,7 +135,7 @@ class ABDMServiceNotificationManager(
                     queueManager.queueEvents.collect { event ->
                         if (event is ir.amirab.downloader.queue.QueueEvent.OnQueueBecomesEmpty &&
                             appSettingsStorage.notificationSound.value) {
-                            playEventSound(appSettingsStorage.successNotificationSound.value)
+                            playEventSound(appSettingsStorage.queueCompleteSound.value)
                         }
                     }
                 }
@@ -157,7 +157,7 @@ class ABDMServiceNotificationManager(
     private var lastAudioEvent = -10000L
     @Synchronized
     private fun playEventSound(source: String) {
-        if (!appSettingsStorage.notificationSound.value) return
+        if (!appSettingsStorage.notificationSound.value || source == "hyperget://sound/silent") return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now-lastAudioEvent < 900L) return
         lastAudioEvent=now
@@ -170,7 +170,7 @@ class ABDMServiceNotificationManager(
             downloadEvents.listOfJobsEvents.onEach { event ->
                 when (event) {
                     is DownloadManagerEvents.OnJobStarted -> if (event.context[ResumedBy]?.by == User)
-                        playEventSound(appSettingsStorage.generalNotificationSound.value)
+                        playEventSound(appSettingsStorage.startDownloadSound.value)
                     is DownloadManagerEvents.OnJobCanceled -> if (event.context[StoppedBy]?.by != User &&
                         event.e !is kotlinx.coroutines.CancellationException)
                         playEventSound(appSettingsStorage.errorNotificationSound.value)

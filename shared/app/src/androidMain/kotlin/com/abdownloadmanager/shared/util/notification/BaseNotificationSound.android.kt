@@ -29,7 +29,7 @@ internal object AndroidNotificationSound : BaseNotificationSound(), KoinComponen
     @Synchronized
     override fun actualPlay(audioSource: String) {
         if (isInDNDMode(context) || isInSilentMode(context)) return
-        previousRingtone?.stop()
+        previousRingtone?.let { runCatching { it.stop() } }
         previousRingtone = null
         if (audioSource.startsWith(HyperGetSoundPack.PREFIX)) {
             HyperGetSoundPack.play(audioSource)

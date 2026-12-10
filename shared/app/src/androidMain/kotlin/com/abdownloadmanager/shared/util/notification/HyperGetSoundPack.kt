@@ -15,7 +15,7 @@ object HyperGetSoundPack {
         "Dawn" to "${PREFIX}dawn","Bloom" to "${PREFIX}bloom",
         "Soft alert" to "${PREFIX}alert","Quiet pulse" to "${PREFIX}pulse",
         "Silent" to "${PREFIX}silent")
-    private val handler = Handler(Looper.getMainLooper())
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var track: AudioTrack? = null
     private const val RATE = 24000
 

@@ -8,6 +8,8 @@ import com.abdownloadmanager.shared.settings.BaseSettingsComponent
 import com.abdownloadmanager.shared.settings.CommonSettings
 import com.abdownloadmanager.shared.storage.impl.DNSStorage
 import com.abdownloadmanager.shared.ui.configurable.ConfigurableGroup
+import com.abdownloadmanager.shared.ui.configurable.item.SoundConfigurable
+import ir.amirab.util.compose.asStringSource
 import com.abdownloadmanager.shared.ui.theme.ThemeManager
 import com.abdownloadmanager.shared.util.proxy.ProxyManager
 import com.arkivanov.decompose.ComponentContext
@@ -80,6 +82,12 @@ class AndroidSettingsComponent(
                     CommonSettings.generalNotificationSound(appSettings),
                     CommonSettings.errorNotificationSound(appSettings),
                     CommonSettings.successNotificationSound(appSettings),
+                    SoundConfigurable("Download started".asStringSource(),
+                        "Choose a soft tone or Silent for a manually started download.".asStringSource(),
+                        appSettings.startDownloadSound, describe = { it.asStringSource() }),
+                    SoundConfigurable("Queue completed".asStringSource(),
+                        "Choose the tone when a download queue becomes empty.".asStringSource(),
+                        appSettings.queueCompleteSound, describe = { it.asStringSource() }),
                 )
             ),
             ConfigurableGroup(

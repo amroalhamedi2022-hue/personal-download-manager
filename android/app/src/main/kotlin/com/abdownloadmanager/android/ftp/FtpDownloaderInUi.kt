@@ -133,7 +133,7 @@ class FtpEditChecker(current: MutableStateFlow<FtpDownloadItem>, edited: Mutable
         val new = editedDownloadItem.value
         _canEditResult.value = when {
             old == new -> CanEditDownloadResult.NothingChanged
-            !linkChecker.isValidCredentials(FtpMapper.itemToCredentials(new)) -> CanEditDownloadResult.InvalidURL
+            runCatching { parseFtpFileUri(new.link) }.isFailure -> CanEditDownloadResult.InvalidURL
             !FileNameValidator.isValidFileName(new.name) -> CanEditDownloadResult.InvalidFileName
             (old.name != new.name || old.folder != new.folder) && conflictDetector.checkAlreadyExists(old, new) -> CanEditDownloadResult.FileNameAlreadyExists
             else -> CanEditDownloadResult.CanEdit(emptyList())
