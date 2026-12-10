@@ -73,6 +73,15 @@ object ContinuityLan {
             serveInternal(store, id, false)
         }
 
+        /** One-use QR offer: send the map and optional request context over
+         * the existing authenticated encrypted session. The recipient ID
+         * is known before committing an exclusive or shared allocation. */
+        fun serveMap(store: ContinuityTaskStore, id: String,
+                     prepare: (recipientId: String) -> ContinuitySourceContext?) {
+            check(!trusted && !remoteOnly && !liveOnly)
+            serveInternal(store, id, false, mapPrepare = prepare)
+        }
+
         /** Only exchanges bounded metadata, never actual file parts. */
         fun serveProgress(store: ContinuityTaskStore, id: String) {
             check(!remoteOnly && !liveOnly)
@@ -98,7 +107,8 @@ object ContinuityLan {
 
         private fun serveInternal(store: ContinuityTaskStore, id: String, progressOnly: Boolean,
                                   executed: (ContinuityRemoteCommand) -> Unit = {},
-                                  liveChanged: () -> Unit = {}, liveFinished: (Int) -> Unit = {}) {
+                                  liveChanged: () -> Unit = {}, liveFinished: (Int) -> Unit = {},
+                                  mapPrepare: ((String) -> ContinuitySourceContext?)? = null) {
             scope?.let { require(it.first == store.deviceId && it.second == id && it.third == progressOnly) }
             synchronized(this) {
                 check(!accepted && !closed)
@@ -130,6 +140,26 @@ object ContinuityLan {
                     val requestedId = ByteArray(idLength).also(req::readFully).decodeToString(throwOnInvalidSequence = true)
                     require(requestedId == id) { "Wrong download task" }
                     val count = req.readInt()
+                    if (mapPrepare != null) {
+                        require(count == -6) { "This offer sends only the download map" }
+                        val recipient = req.readUTF()
+                        require(recipient.matches(Regex("[A-Za-z0-9_-]{1,128}")) && recipient != store.deviceId)
+                        require(req.read() == -1)
+                        val source = mapPrepare(recipient)
+                        val document = store.exportPassport(id)
+                        val decoded = ContinuityDocumentCodec.decode(document)
+                        source?.validate(decoded.passport)
+                        val context = source?.let { ContinuitySourceCodec.encode(it) }
+                        try {
+                            val response = DataOutputStream(outbound)
+                            response.writeInt(document.size)
+                            response.write(document)
+                            response.writeInt(context?.size ?: 0)
+                            if (context != null) response.write(context)
+                            outbound.finish()
+                        } finally { context?.fill(0) }
+                        return
+                    }
                     if (liveOnly) {
                         require(count == -5)
                         socket.soTimeout = 120_000
@@ -280,6 +310,59 @@ object ContinuityLan {
     }
 
     /** No connection is attempted until the user explicitly supplies a code. */
+    class ReceivedMap(val document: ContinuityPassportDocument, val source: ContinuitySourceContext?)
+
+    /** The QR capability authorizes one map only. No permanent pairing or
+     * additional passphrase is needed. No bytes are committed by this reader. */
+    fun receiveMap(store: ContinuityTaskStore, id: String, code: String): ReceivedMap {
+        val fields = code.trim().split(':')
+        require(fields.size == 4 && fields[0] == "HG1" && fields[3].length == 43)
+        val address = localAddress(fields[1])
+        val port = fields[2].toInt()
+        require(port in 1024..65535)
+        val secret = Base64.getUrlDecoder().decode(fields[3])
+        require(secret.size == 32)
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(address, port), 10_000)
+                socket.soTimeout = 30_000
+                socket.tcpNoDelay = true
+                val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                val nonce = ByteArray(32).also(input::readFully)
+                val clientNonce = randomBytes(32)
+                output.write(clientNonce)
+                output.write(mac(secret, label("client"), nonce, clientNonce))
+                output.flush()
+                val proof = ByteArray(32).also(input::readFully)
+                if (!MessageDigest.isEqual(proof, mac(secret, label("server"), nonce, clientNonce)))
+                    throw IOException("Invalid peer proof")
+                val outbound = RecordsOut(output, mac(secret, label("c2s"), nonce, clientNonce))
+                val inbound = RecordsIn(input, mac(secret, label("s2c"), nonce, clientNonce))
+                val req = DataOutputStream(outbound)
+                val encodedId = id.encodeToByteArray()
+                require(encodedId.size in 1..512)
+                require(store.deviceId.matches(Regex("[A-Za-z0-9_-]{1,128}")))
+                req.writeInt(encodedId.size)
+                req.write(encodedId)
+                req.writeInt(-6)
+                req.writeUTF(store.deviceId)
+                outbound.finish()
+                val response = DataInputStream(inbound)
+                val document = ContinuityDocumentCodec.decode(readDocument(response, id))
+                val length = response.readInt()
+                require(length in 0..ContinuitySourceCodec.MAX_BYTES)
+                val source = if (length == 0) null else {
+                    val bytes = ByteArray(length).also(response::readFully)
+                    try { ContinuitySourceCodec.decode(bytes).also { it.validate(document.passport) } }
+                    finally { bytes.fill(0) }
+                }
+                require(response.read() == -1)
+                return ReceivedMap(document, source)
+            }
+        } finally { secret.fill(0) }
+    }
+
     fun receive(store: ContinuityTaskStore, id: String, code: String,
                 requested: Set<ContinuityRange>? = null): ContinuityTaskState =
         exchange(store, id, code, requested, false)
