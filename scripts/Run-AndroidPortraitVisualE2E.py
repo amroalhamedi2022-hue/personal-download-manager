@@ -724,15 +724,44 @@ def verify_new_themes():
             root = tree()
         else:
             raise RuntimeError(f"Could not find the new theme in the picker: {name}")
-        tap(options[0])
+        # Select the actual clickable row, not a text child or a clipped label.
+        parents = {child: parent for parent in root.iter("node") for child in parent}
+        option = options[0]
+        while option.attrib.get("clickable") != "true" and option in parents:
+            option = parents[option]
+        if option.attrib.get("clickable") != "true":
+            raise RuntimeError(f"Theme has no actionable row: {name}")
+        tap(option)
         time.sleep(0.7)
+
+    def return_home_from_theme():
+        # A theme change may recreate an activity or dismiss/recompose a sheet.
+        # Inspect the actual destination after each action. Never issue a
+        # blind Back on Home and never restart to conceal a navigation failure.
+        for _ in range(8):
+            root = tree()
+            picker = bool(nodes(root, "HyperGet · Frost") or nodes(root, "HyperGet · Midnight")
+                          or any(nodes(root, item[0]) for item in themes))
+            home = bool(nodes(root, "HyperGet") and nodes(root, "Menu"))
+            settings = bool(nodes(root, "Theme") and nodes(root, "Back"))
+            if home and not picker and not settings:
+                return
+            if picker and nodes(root, "Close"):
+                tap(nodes(root, "Close")[0])
+            elif settings and not picker:
+                tap(nodes(root, "Back")[0])
+            else:
+                time.sleep(1)
+        root = tree()
+        (args.output / "themes-return-home-failure.xml").write_bytes(ET.tostring(root))
+        capture("themes-return-home-failure")
+        raise RuntimeError("Theme selection did not return through Settings to Home")
 
     for index, (name, slug, color) in enumerate(themes, 1):
         select_theme(name)
         if index == 5:
             capture("17-new-theme-picker")
-        tap(wait_for("Close"))
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        return_home_from_theme()
         wait_for("HyperGet")
         wait_for_backdrop(color)
         capture(f"{13 + index}-{slug}-home")

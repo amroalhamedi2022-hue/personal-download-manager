@@ -11,6 +11,8 @@ actual object PlatformDefaultSettings : DefaultAppSettings() {
     override val generalNotificationSound: String get() = "hyperget://sound/mist"
     override val successNotificationSound: String get() = "hyperget://sound/bloom"
     override val errorNotificationSound: String get() = "hyperget://sound/alert"
+    val startDownloadSound: String get() = "hyperget://sound/dawn"
+    val queueCompleteSound: String get() = "hyperget://sound/glass"
 
     override val defaultDownloadFolder: String
         get() = PlatformDownloadLocationProvider.instance.getDownloadLocation()

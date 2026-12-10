@@ -67,8 +67,8 @@ private val AndroidSettingsSchema = S.typeSafeObject(
     definition = {
         BaseAppSettingsDefinition.sharedAppSettingsTypeSafeDefinition()
 
-        prop(AppSettingsModel::startDownloadSound) bind S.string().catch { "hyperget://sound/dawn" }
-        prop(AppSettingsModel::queueCompleteSound) bind S.string().catch { "hyperget://sound/glass" }
+        prop(AppSettingsModel::startDownloadSound) bind S.string().catch(PlatformDefaultSettings::startDownloadSound)
+        prop(AppSettingsModel::queueCompleteSound) bind S.string().catch(PlatformDefaultSettings::queueCompleteSound)
         prop(AppSettingsModel::browserIconInLauncher) bind S.boolean()
             .catch(PlatformDefaultSettings::browserIconInLauncher)
     },
