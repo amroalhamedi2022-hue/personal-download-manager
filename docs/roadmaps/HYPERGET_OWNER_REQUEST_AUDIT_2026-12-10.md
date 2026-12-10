@@ -63,3 +63,14 @@ is derived from 82049af; the preceding 1.0.6 release remains independently track
 
 No checkbox has been closed without evidence. Library mirror synchronization
 and independent review of every legacy menu/control are still open.
+
+## Added protocol and audio UI refinements
+- A valid cross-protocol replacement is explained as a protocol mismatch rather than
+  malformed URL; explicit **Open as a new download** retains the original task and
+  routes through the normal reviewed add flow. It does not silently convert or merge
+  HTTP/FTP partial bytes.
+- Optional custom audio file picker uses SAF, validates audio/duration (0.1–10s),
+  persists read permission and previews with bounded MediaPlayer playback. User
+  confirmation saves the choice. System ringtones and original pack remain available.
+- Actual sound quality and custom provider/permission behavior still require
+  Android device testing; no claim of perfection based on synthesis alone.

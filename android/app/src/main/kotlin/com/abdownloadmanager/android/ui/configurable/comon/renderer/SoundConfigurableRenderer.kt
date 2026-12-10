@@ -31,6 +31,7 @@ import com.abdownloadmanager.shared.util.ui.theme.mySpacings
 import com.abdownloadmanager.shared.util.ui.widget.MyIcon
 import ir.amirab.util.compose.asStringSource
 import ir.amirab.util.ifThen
+import kotlinx.coroutines.launch
 
 object SoundConfigurableRenderer : ConfigurableRenderer<SoundConfigurable> {
     @Composable
@@ -87,6 +88,35 @@ object SoundConfigurableRenderer : ConfigurableRenderer<SoundConfigurable> {
             onDismiss = onDismiss,
             inputContent = { params ->
                 val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                var fileNotice by remember { mutableStateOf("") }
+                var customSound by remember { mutableStateOf<Uri?>(null) }
+                val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) scope.launch {
+                        val valid = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                require(uri.scheme == "content")
+                                val metadata = android.media.MediaMetadataRetriever()
+                                try {
+                                    metadata.setDataSource(context,uri)
+                                    val ms = metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                        ?.toLongOrNull() ?: error("Unknown audio duration")
+                                    require(ms in 100L..10000L)
+                                    require(metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+                                } finally { metadata.release() }
+                                context.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }.isSuccess
+                        }
+                        if (valid) {
+                            customSound=uri
+                            params.setEditingValue(uri.toString())
+                            platformNotificationSound().actualPlay(uri.toString())
+                            fileNotice = "Custom audio selected. Confirm to save."
+                        } else fileNotice = "Choose a readable audio file between 0.1 and 10 seconds."
+                    }
+                }
                 val notifications = remember {
                     buildList {
                         add("System default".asStringSource() to null)
@@ -103,8 +133,16 @@ object SoundConfigurableRenderer : ConfigurableRenderer<SoundConfigurable> {
                 LazyColumn(
                     modifier = params.modifier,
                 ) {
+                    item {
+                        Column(Modifier.fillMaxWidth().clickable { picker.launch(arrayOf("audio/*")) }
+                            .padding(vertical = mySpacings.mediumSpace)) {
+                            Text("Choose a custom audio file")
+                            Text("0.1–10 seconds · saved permission",color=myColors.onSurface.copy(alpha=.65f))
+                            if (fileNotice.isNotEmpty()) Text(fileNotice)
+                        }
+                    }
                     items(
-                        notifications
+                        notifications + listOfNotNull(customSound?.let { "Custom audio".asStringSource() to it })
                     ) { (name, uri) ->
                         val isSelected = params.editingValue == uri?.toString().orEmpty()
                         Row(

@@ -99,6 +99,16 @@ fun ResponsiveDialogScope.EditDownloadPage(
                 val checking by downloadInputs.isLinkLoading.collectAsState()
                 val response by downloadInputs.responseResult.collectAsState()
                 val original by downloadInputs.currentDownloadItem.collectAsState()
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val candidate = link.trim()
+                val oldFtp = original.link.startsWith("ftp://",true)
+                val newFtp = candidate.startsWith("ftp://",true)
+                val validAlternate = if (newFtp) runCatching {
+                    ir.amirab.downloader.ftp.parseFtpFileUri(candidate)
+                }.isSuccess else (candidate.startsWith("http://",true) ||
+                    candidate.startsWith("https://",true)) &&
+                    ir.amirab.util.HttpUrlUtils.isValidUrl(candidate)
+                val differentProtocol = oldFtp != newFtp && validAlternate
                 Text("Original source · " + when {
                     original.link.startsWith("ftp://",true) -> "FTP"
                     original.link.startsWith("https://",true) -> "HTTPS"
@@ -123,7 +133,7 @@ fun ResponsiveDialogScope.EditDownloadPage(
                     },
                     modifier = Modifier.focusRequester(linkFocus),
                     errorText = when (canAddResult) {
-                        CanEditDownloadResult.InvalidURL -> Res.string.invalid_url
+                        CanEditDownloadResult.InvalidURL -> if (differentProtocol) null else Res.string.invalid_url
                         else -> null
                     }?.takeIf { link.isNotEmpty() }?.asStringSource()?.rememberString()
                     // ATTENTION DO NOT use composable functions in when branches
@@ -131,7 +141,21 @@ fun ResponsiveDialogScope.EditDownloadPage(
                     // stranger part is that in this case if we use ? before takeIf then it will work! (`}.takeIf {` is  buggy but `}?.takeIf {` works!)
                     // maybe there is a bug in compose compiler, or maybe I'm missed something. if you read this ,and you know why! please let me know!
                 )
-                if (link.isNotBlank()) {
+                if (differentProtocol) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("This is a valid link of a different protocol. Existing downloaded bytes cannot safely be attached to it. The original download will remain unchanged.",
+                        color = myColors.warning, fontSize = myTextSizes.sm)
+                    ActionButton("Open as a new download", Modifier.fillMaxWidth(), true) {
+                        val normalized = if (newFtp) "ftp://" + candidate.substringAfter("://")
+                            else candidate
+                        val newIntent = android.content.Intent(context,
+                            com.abdownloadmanager.android.pages.add.AddDownloadActivity::class.java)
+                            .setAction(android.content.Intent.ACTION_VIEW)
+                            .setData(android.net.Uri.parse(normalized))
+                        context.startActivity(newIntent)
+                    }
+                }
+                if (link.isNotBlank() && !differentProtocol) {
                     val status = when {
                         checking -> "Checking source…"
                         response?.isFailure == true -> "Source check failed · tap Refresh or inspect error details."
