@@ -32,7 +32,7 @@ android {
         // Owner release numbering: 2.0, 2.1, 2.2, ...; each update must
         // increase Android's internal code. Preserve the existing package/signer.
         val releaseMajor = 2
-        val releaseMinor = 2
+        val releaseMinor = 3
         versionCode = (releaseMajor shl 19) or (releaseMinor shl 9)
         versionName = "$releaseMajor.$releaseMinor"
     }
@@ -52,6 +52,7 @@ android {
 }
 
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.androidx.activity.compose)
