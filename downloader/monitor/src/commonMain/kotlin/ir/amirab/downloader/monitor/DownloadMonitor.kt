@@ -55,36 +55,6 @@ class DownloadMonitor(
     override val downloadListFlow: StateFlow<List<IDownloadItemState>> =
         combineStateFlows(activeDownloadListFlow, completedDownloadListFlow) { a, b -> a + b }
 
-    init {
-        activeDownloadListFlow
-            .subscriptionCount
-            .map { it > 0 }
-            .distinctUntilChanged()
-            .onEach { isUsed ->
-                if (isUsed) {
-                    downloadManager.awaitBoot()
-                    startUpdateActiveDownloadList()
-                    startSpeedMeter()
-                } else {
-                    stopUpdateDownloadList()
-                    stopSpeedMeter()
-                }
-            }
-            .launchIn(scope)
-        completedDownloadListFlow
-            .subscriptionCount
-            .map { it > 0 }
-            .distinctUntilChanged()
-            .onEach { isUsed ->
-                if (isUsed) {
-                    //wait for boot to initialize part downloaders!
-                    downloadManager.awaitBoot()
-                    startUpdateCompletedList()
-                } else {
-                    stopUpdateCompletedList()
-                }
-            }.launchIn(scope)
-    }
 
 
     private val downloadSpeedFlow = MutableStateFlow<SpeedAtTime>(SpeedAtTime.empty())
@@ -317,6 +287,39 @@ class DownloadMonitor(
         if (event is DownloadManagerEvents.OnJobCanceled) {
             throw event.e
         }
+    }
+
+    // Subscription collectors can execute immediately on Dispatchers.Default.
+    // Start them only after every flow and updater job field is initialized.
+    init {
+        activeDownloadListFlow
+            .subscriptionCount
+            .map { it > 0 }
+            .distinctUntilChanged()
+            .onEach { isUsed ->
+                if (isUsed) {
+                    downloadManager.awaitBoot()
+                    startUpdateActiveDownloadList()
+                    startSpeedMeter()
+                } else {
+                    stopUpdateDownloadList()
+                    stopSpeedMeter()
+                }
+            }
+            .launchIn(scope)
+        completedDownloadListFlow
+            .subscriptionCount
+            .map { it > 0 }
+            .distinctUntilChanged()
+            .onEach { isUsed ->
+                if (isUsed) {
+                    //wait for boot to initialize part downloaders!
+                    downloadManager.awaitBoot()
+                    startUpdateCompletedList()
+                } else {
+                    stopUpdateCompletedList()
+                }
+            }.launchIn(scope)
     }
 }
 

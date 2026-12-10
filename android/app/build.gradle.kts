@@ -29,12 +29,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = compileSdkVersion
         applicationId = getApplicationPackageName()
-        // Keep Android updates monotonic even on untagged development branches.
-        // Second production version baseline; increment for every delivered update.
-        val androidBaselineCode = 524295
-        val sourceVersionCode = getAppVersion().convertToVersionCode()
-        versionCode = maxOf(androidBaselineCode, sourceVersionCode)
-        versionName = if (sourceVersionCode < androidBaselineCode) "1.0.7" else getAppVersionString()
+        // Owner release numbering: 2.0, 2.1, 2.2, ...; each update must
+        // increase Android's internal code. Preserve the existing package/signer.
+        val releaseMajor = 2
+        val releaseMinor = 0
+        versionCode = (releaseMajor shl 19) or (releaseMinor shl 9)
+        versionName = "$releaseMajor.$releaseMinor"
     }
     compileSdk = compileSdkVersion
     namespace = "com.abdownloadmanager.android"
