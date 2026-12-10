@@ -42,6 +42,11 @@ class ContinuityPeerCredential private constructor(
         }
     }
 
+    internal fun transferKey(): ByteArray = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(secret, "HmacSHA256"))
+        doFinal("HyperGet/transfer-envelope/v2".encodeToByteArray())
+    }
+
     override fun toString(): String = "ContinuityPeerCredential(redacted)"
 
     companion object {

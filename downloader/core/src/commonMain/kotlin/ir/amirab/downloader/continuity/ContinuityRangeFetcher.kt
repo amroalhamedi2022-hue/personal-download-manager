@@ -13,7 +13,7 @@ import java.security.MessageDigest
  * and persist the resulting receipt before counting progress. Redirects are
  * deliberately rejected until their representation scope can be established.
  */
-class ContinuityRangeFetcher(client: OkHttpClient) {
+class ContinuityRangeFetcher(client: OkHttpClient, private val source: ContinuitySourceContext? = null) {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     fun fetch(
@@ -51,7 +51,9 @@ class ContinuityRangeFetcher(client: OkHttpClient) {
         require(Files.isDirectory(parent))
         if (Files.exists(target)) throw IOException("Chunk destination exists")
         val last = range.endExclusive - 1
-        val request = Request.Builder().url(currentUrl)
+        val requestBuilder = Request.Builder().url(currentUrl)
+        source?.let { it.validate(passport); it.applyTo(requestBuilder,currentUrl) }
+        val request = requestBuilder
             .header("Range", "bytes=${range.start}-$last")
             .header("If-Range", passport.strongETag)
             .header("Accept-Encoding", "identity").build()
@@ -59,11 +61,18 @@ class ContinuityRangeFetcher(client: OkHttpClient) {
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             client.newCall(request).execute().use { response ->
-                if (response.code != 206 ||
-                    response.headers.values("Content-Range") != listOf("bytes ${range.start}-$last/${passport.manifest.fileSize}") ||
+                if (response.code != 206) throw ContinuityFetchException(when (response.code) {
+                    401,403,410 -> "Source access expired or was denied. Update the link or source session."
+                    in 300..399 -> "Source redirected. Use the final verified download URL."
+                    416 -> "Server rejected the requested file range."
+                    429 -> "Server is limiting requests. Try again later."
+                    200 -> "Server did not accept partial download or the file changed."
+                    else -> "Source returned HTTP ${response.code}."
+                })
+                if (response.headers.values("Content-Range") != listOf("bytes ${range.start}-$last/${passport.manifest.fileSize}") ||
                     response.headers.values("ETag") != listOf(passport.strongETag) ||
                     response.header("Content-Encoding")?.equals("identity", ignoreCase = true) == false
-                ) throw IOException("Range or representation validation failed")
+                ) throw ContinuityFetchException("File identity or range changed. Existing parts are safe.")
                 val body = response.body ?: throw IOException("Missing response body")
                 if (body.contentLength() >= 0 && body.contentLength() != range.length)
                     throw IOException("Unexpected response length")
@@ -93,3 +102,6 @@ class ContinuityRangeFetcher(client: OkHttpClient) {
         }
     }
 }
+
+/** Only fixed, user-safe explanations; never includes request URLs or headers. */
+class ContinuityFetchException(message: String): IOException(message)
