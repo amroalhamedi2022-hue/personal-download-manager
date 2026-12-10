@@ -13,6 +13,29 @@ class ContinuityTaskStoreTest {
     private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).continuityHex()
 
     @Test
+    fun retireUnsharedOriginalPreservesBytesAndRejectsAllocatedTask() {
+        val root = Files.createTempDirectory("continuity-retire").toFile()
+        try {
+            val data = ByteArray(100) { it.toByte() }
+            val file = root.resolve("original.part").apply { writeBytes(data) }
+            val receipt = ContinuityReceipt(ContinuityRange(0, 42), hash(data.copyOfRange(0, 42)), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId = "tablet:1",
+                fileName = "video.mp4", fileSize = 100, generation = 1, receipts = listOf(receipt), expectedSha256 = hash(data)),
+                continuityResourceFingerprint("https://example.com/video"), "\"v1\"")
+            val store = ContinuityTaskStore(root, "tablet")
+            store.registerOriginal(passport, file)
+            store.retireUnsharedOriginal("tablet:1")
+            assertNull(store.load("tablet:1"))
+            assertContentEquals(data, file.readBytes())
+            store.registerOriginal(passport, file)
+            store.handoffTo("tablet:1", "phone")
+            assertFailsWith<IllegalArgumentException> { store.retireUnsharedOriginal("tablet:1") }
+            assertNotNull(store.load("tablet:1")?.jointPlan)
+            assertContentEquals(data, file.readBytes())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun durableImportFetchRestartManualAssemblyAndStalePassport() {
         val data = ByteArray(100) { (it * 23).toByte() }
         val a = data.copyOfRange(0, 42)

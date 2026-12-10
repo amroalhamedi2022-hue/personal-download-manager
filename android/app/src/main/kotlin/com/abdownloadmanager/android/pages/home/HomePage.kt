@@ -364,31 +364,6 @@ fun HomePage(component: HomeComponent) {
                             .fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        continuitySummary?.takeIf { it.unfinished > 0 || it.unreadableTasks > 0 }?.let { summary ->
-                            Row(Modifier.fillMaxWidth().widthIn(max = 920.dp)
-                                .padding(top = topPaddingInDp, start = 12.dp, end = 12.dp, bottom = 6.dp)
-                                .hyperGetGlass(14.dp, surface = GlassSurface.Control).padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).clickable {
-                                    selectedContinuityTask = summary.entries.firstOrNull {
-                                        it.status != ir.amirab.downloader.continuity.ContinuityQueueStatus.SAVED_PREVIOUSLY
-                                    }?.id
-                                    showContinuity = true
-                                }) {
-                                    Text("Continuity · ${summary.unfinished} unfinished")
-                                    if (summary.unreadableTasks > 0) Text("${summary.unreadableTasks} records need attention")
-                                }
-                                if (summary.pendingAssembly > 0) {
-                                    Text("Assembly (${summary.pendingAssembly})", modifier = Modifier
-                                        .clickable {
-                                            selectedContinuityTask = summary.entries.firstOrNull {
-                                                it.status == ir.amirab.downloader.continuity.ContinuityQueueStatus.AWAITING_ASSEMBLY
-                                            }?.id
-                                            showAssembly = true
-                                        }.padding(8.dp))
-                                }
-                            }
-                        }
                         LiquidProgressClock(downloadList.any { it.statusOrFinished() == DownloadJobStatus.Downloading }) {
                         DownloadList(
                             downloadList = downloadList,
@@ -414,11 +389,7 @@ fun HomePage(component: HomeComponent) {
                                 .widthIn(max = 920.dp)
                                 .fillMaxWidth()
                                 .weight(1f),
-                            contentPadding = if (continuitySummary?.let { it.unfinished > 0 || it.unreadableTasks > 0 } == true)
-                                PaddingValues(bottom = bottomPaddingInDp,
-                                    start = params.paddingValues.calculateLeftPadding(direction),
-                                    end = params.paddingValues.calculateRightPadding(direction))
-                                else params.paddingValues,
+                            contentPadding = params.paddingValues,
                             downloadErrorReasons = component.failedDownloads.collectAsState().value,
                         )
                         }
@@ -693,13 +664,9 @@ private fun RenderDownloadOptions(
         source.supportResume == true && source.downloadLink.startsWith("http",ignoreCase = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Continue elsewhere", Modifier.weight(1f)
+            Text("Transfer download  ›", Modifier.weight(1f)
                 .hyperGetGlass(12.dp,surface = GlassSurface.Control)
-                .clickable { onContinuity(source.id,source.name,"handoff") }.padding(10.dp),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Download together", Modifier.weight(1f)
-                .hyperGetGlass(12.dp,surface = GlassSurface.Control)
-                .clickable { onContinuity(source.id,source.name,"joint") }.padding(10.dp),
+                .clickable { onContinuity(source.id,source.name,"choose") }.padding(10.dp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

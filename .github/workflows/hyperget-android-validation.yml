@@ -543,7 +543,7 @@ jobs:
           badging=$("$tools/aapt" dump badging "$apk")
           version=1.0.6
           code=524294
-          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ]]; then version=2.0; code=1048576; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ]]; then version=2.1; code=1049088; fi
           grep -q "^package: name='app.personaldownloadmanager' versionCode='$code' versionName='$version'" <<< "$badging"
           ! grep -q '^application-debuggable' <<< "$badging"
           mkdir -p "$RUNNER_TEMP/owner-input" "$RUNNER_TEMP/owner-delivery"
@@ -560,7 +560,7 @@ jobs:
           printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVTekNDQXJPZ0F3SUJBZ0lVRGdrNVBlY2c1ODg5K0xEQnVVYkRmZG95ZEIwd0RRWUpLb1pJaHZjTkFRRUwKQlFBd05URXpNREVHQTFVRUF3d3FTSGx3WlhKSFpYUWdRVzVrY205cFpDQlNaV3hsWVhObElFRnlkR2xtWVdOMApJRVJsYkdsMlpYSjVNQjRYRFRJMk1USXdOakV3TXpreE1Wb1hEVE0yTVRJd016RXdNemt4TVZvd05URXpNREVHCkExVUVBd3dxU0hsd1pYSkhaWFFnUVc1a2NtOXBaQ0JTWld4bFlYTmxJRUZ5ZEdsbVlXTjBJRVJsYkdsMlpYSjUKTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFseVFhUEFmZytEamNBR1hTMmJ5awpGMTN3alpkYlg3ZUpSeHZCVUFkTlN0UmtSWE9Ick9LZUNtT2dKSTF0RjloS1R3Z2t1bXNWRUpyUkxmbWFDUFJoCjlvRXJaY0RlNDZPVGR6WTRYK1pLWktreTZJUVM1TGlJRHdNa0ExRCsyNXFmZ1RkVlFpM29WcGhMeTlQa1k1ZGMKaFJnVlgrU2I2TElVUzdvNHk5b3o2VS9RekwyZ3I4V0hESDdpWlZETEFQWkx3cjFXb0lWazdlUkVtZ1MyVFIzSgpneXZhZE03ZFBJd1dQa1dFK0krWnNDcHpHQ2FtL0lYemNjL1NRbllGSFRUMSt0UU9ScXJ2OHZHNDRFTUZWWmFoCmlwVmZKVVdQNEdKN2wwa2dFNmt2UXFWYm1XaEVSekZVa1JJQVU0YmxUSUNyTXJ5a3B4ZEwzQ3VqTVl2RWV0blcKNGg2YkVRYTR1RUdTTkhGbW1KZmk2UHZJN3RBcVVpb1ZhYzdKK0pNMkVvL3hZTE10clZBNHlsd01tdmgvbm0xdwpVSUpkSWsyaDZ1WjI3TEF1ZDAzUUVMVDZGK3d2TTZkZUxJbTFpTjBuRFdlWDhmZTJJQXdwZHRvTHdPdTdQU0xDCmNBNnFWWHErZ1BhNEFqVVA4TGJDL0dac3NNb09FVVF5OHRhWTYzeWVGb0hqQWdNQkFBR2pVekJSTUIwR0ExVWQKRGdRV0JCUnhnVHR4aHNabVErQUlBVitULzA2RXpWalAwakFmQmdOVkhTTUVHREFXZ0JSeGdUdHhoc1ptUStBSQpBVitULzA2RXpWalAwakFQQmdOVkhSTUJBZjhFQlRBREFRSC9NQTBHQ1NxR1NJYjNEUUVCQ3dVQUE0SUJnUUJZCnJ5Uk1sYXZSS3YzS0ZWeml2VkNGWDNFR1FMUTJyZkVvajBCZmptZktnSFJKay9xQmswN2lqYkdYNU5hUEphalYKS01ETnordEZ0Z1c0QXhPbVp0Ymk4eWxIcGhNMEpsU2tyNDFYazZEejM2TzV2RnVsZlk2Y2tSWHFVVlpSUEpXYwpqb1Z5VjZpU0dKdmJlSkZCZTdtcXBSZG9PU21VVzNWV2VNdmRwNGVmVWthaXNUZHJNcHlkWWdJZXZJZ1FsdllsCms1SElJTWVxa3puQTlTbVhncjRSb3VwNlliQTRSNDJSMVlFREU3ajVsWEMycW9qankza09BdXBVZlFFbHB4TUcKdU5Jdi9rQ0k0ejZGZWFSRE1VcDF6RHFNZEthVVZ0UUsyY3FlWHpKemdxaXg0blV5L2htcWd4S3hwbUNUZS84bQpRaWt2dE1Lbk5PbUcyY1JXZWJHKzVuQXNPZzdaSHJaVCsxOGxEaC8yVG9JcjVJQ0x0Q2d6QXIwSWx4ZmplOS9zCldPU2E4RlhieWRZZTdDVCtQai93UkUxVHN4Q3VhQXNxSDdpNDh4bXFzbVRTMmNNTnlhMWpySFpocDJIdVBjSVAKclRUL0wzWG0zd1dkUUhHayswaVBNSEY3T294UEw4YUs0L2F2bU5iL0pJTkRRREVmWWJHODVkOEV4VGcvczI4PQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==' | base64 -d > "$RUNNER_TEMP/owner-recipient.pem"
           openssl x509 -in "$RUNNER_TEMP/owner-recipient.pem" -noout
           version=1.0.6
-          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ]]; then version=2.0; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/hyperget-final-polish" ]]; then version=2.1; fi
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/owner-input.zip" -out "$RUNNER_TEMP/owner-delivery/HyperGet-$version-owner-input.zip.cms" "$RUNNER_TEMP/owner-recipient.pem"
       - uses: actions/upload-artifact@v4
         if: success() && (github.ref_name == 'release-validation/hyperget-continuity-1.0.6' || github.ref_name == 'feature/hyperget-final-polish')

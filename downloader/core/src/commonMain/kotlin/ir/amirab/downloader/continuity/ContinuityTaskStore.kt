@@ -351,6 +351,23 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         return state
     }
 
+    /** Retire only an unshared local capture, after explicit owner confirmation.
+     * Preserve metadata and all file bytes. Distributed allocations fail closed. */
+    @Synchronized
+    fun retireUnsharedOriginal(id: String) {
+        require(id.startsWith("$deviceId:"))
+        val state = load(id) ?: return
+        val original = requireNotNull(state.originalSource)
+        require(state.jointPlan == null && state.freezes.isEmpty() &&
+            state.localParts.isEmpty() && state.lastAssembly == null &&
+            state.passport.manifest.receipts.toSet() == original.receipts.toSet()) {
+            "Shared or independently downloaded parts require coordinated recovery"
+        }
+        val source = stateFile(id)
+        Files.move(source.toPath(), source.parentFile.resolve("retired-" + UUID.randomUUID() + ".json").toPath(),
+            StandardCopyOption.ATOMIC_MOVE)
+    }
+
     @Synchronized
     fun exportPassport(id: String): ByteArray =
         requireNotNull(load(id)).let { state ->
