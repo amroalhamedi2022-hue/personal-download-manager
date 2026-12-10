@@ -361,6 +361,30 @@ def real_transfer(external=False):
             raise RuntimeError("Final filename was published before the transfer completed")
         time.sleep(1)
         adb("shell","am","force-stop",args.package)
+        if os.getenv("HYPERGET_TECHNICAL_REBOOT") == "1":
+            # Only enabled on a disposable CI emulator. Test the same persisted
+            # partial after a real OS reboot, not an Activity recreation.
+            before_boot = adb("shell", "cat", "/proc/sys/kernel/random/boot_id").decode().strip()
+            adb("reboot")
+            adb("wait-for-device", timeout=240)
+            deadline = time.monotonic() + 240
+            after_boot = ""
+            while time.monotonic() < deadline:
+                try:
+                    after_boot = adb("shell", "cat", "/proc/sys/kernel/random/boot_id", timeout=10).decode().strip()
+                    if after_boot != before_boot and adb("shell", "getprop", "sys.boot_completed", timeout=10).strip() == b"1":
+                        break
+                except subprocess.SubprocessError:
+                    pass
+                time.sleep(3)
+            else:
+                raise RuntimeError("Android did not complete a new boot")
+            adb("shell", "input", "keyevent", "82")
+            time.sleep(3)
+            assert int(adb("shell", "stat", "-c", "%s", staged[0]).strip()) == len(payload)
+            (args.output / "reboot-evidence.json").write_text(json.dumps({
+                "before": before_boot, "after": after_boot, "staged_bytes": len(payload)
+            }, indent=2))
         adb("shell","am","start","-W","-n",args.package+"/com.abdownloadmanager.android.ui.MainActivity")
         wait_for(name, 60)
         wait_for("Paused", 30)
@@ -398,6 +422,9 @@ def real_transfer(external=False):
             raise RuntimeError("Active home not proven by a partial percentage and a real HTTP body request")
         release_home.set()
         tap(stopped_home_toggle)
+        if os.getenv("HYPERGET_TECHNICAL_REBOOT") == "1":
+            # Keep the application in the background while it finishes.
+            adb("shell", "input", "keyevent", "KEYCODE_HOME")
         deadline = time.monotonic()+260
         actual = None
         while time.monotonic()<deadline:
@@ -425,7 +452,7 @@ def real_transfer(external=False):
             "published_sha256": actual,
         }, indent=2) + "\n")
         capture("08-completed-transfer")
-        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed,"pause_resume_passed":True,"process_restart_resume_passed":True,"resume_http_requests":received[requests_at_pause:],"restart_http_requests":received[persisted_request_count:]},indent=2))
+        (args.output/"transfer-report.json").write_text(json.dumps({"expected_sha256":expected,"actual_sha256":actual,"bytes":len(payload),"http_body_requests":received,"active_home_text":observed,"pause_resume_passed":True,"process_restart_resume_passed":True,"reboot_resume_passed":(args.output / "reboot-evidence.json").is_file(),"background_completion_checked":os.getenv("HYPERGET_TECHNICAL_REBOOT") == "1","resume_http_requests":received[requests_at_pause:],"restart_http_requests":received[persisted_request_count:]},indent=2))
         print("PASS: real HTTP fixture, pause/resume, nonzero-offset range request, download dialog and home captures, SHA-256 verified")
     finally:
         server.shutdown()
