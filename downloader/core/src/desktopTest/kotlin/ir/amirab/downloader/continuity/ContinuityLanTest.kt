@@ -39,4 +39,45 @@ class ContinuityLanTest {
             assertContentEquals(data, final.readBytes())
         } finally { executor.shutdownNow(); root.deleteRecursively() }
     }
+    @Test fun qrMapMovesAllocationAndSourceWithoutTransferringFileBytes() {
+        val root = Files.createTempDirectory("continuity-map-lan").toFile()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val url = "https://example.test/asset.bin"
+            val data = ByteArray(100_000) { (it * 17).toByte() }
+            val receipt = ContinuityReceipt(ContinuityRange(0, data.size.toLong()),
+                MessageDigest.getInstance("SHA-256").digest(data).continuityHex(), "tablet")
+            val p = ContinuityPassport(ContinuityManifest(downloadId = "map", fileName = "asset.bin",
+                fileSize = 200_000, generation = 1, receipts = listOf(receipt)),
+                continuityResourceFingerprint(url), "\"v1\"")
+            val tablet = ContinuityTaskStore(root.resolve("tablet"), "tablet")
+            val phone = ContinuityTaskStore(root.resolve("phone"), "phone")
+            tablet.registerOriginal(p, root.resolve("source").apply { writeBytes(data) })
+            val context = ContinuitySourceContext(url, headers = mapOf("Authorization" to "Bearer fixture"))
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val future = executor.submit {
+                    offer.serveMap(tablet, "map") { recipient ->
+                        assertEquals("phone", recipient)
+                        tablet.handoffTo("map", recipient)
+                        context
+                    }
+                }
+                val received = ContinuityLan.receiveMap(phone, "map", offer.code)
+                future.get(10, TimeUnit.SECONDS)
+                assertEquals(context, received.source)
+                phone.importPassport(ContinuityDocumentCodec.encode(received.document))
+                assertEquals("phone", phone.load("map")!!.jointPlan!!.devices.first().id)
+                assertEquals(0L, phone.verifiedLocalBytes("map"))
+                assertEquals(data.size.toLong(), tablet.verifiedLocalBytes("map"))
+            }
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val future = executor.submit { offer.serve(tablet, "map") }
+                val fresh = ContinuityTaskStore(root.resolve("fresh"), "fresh")
+                ContinuityLan.receive(fresh, "map", offer.code)
+                future.get(10, TimeUnit.SECONDS)
+                assertEquals(data.size.toLong(), fresh.verifiedLocalBytes("map"))
+            }
+        } finally { executor.shutdownNow(); root.deleteRecursively() }
+    }
+
 }
