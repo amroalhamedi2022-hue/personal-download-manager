@@ -52,6 +52,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.androidx.activity.compose)
