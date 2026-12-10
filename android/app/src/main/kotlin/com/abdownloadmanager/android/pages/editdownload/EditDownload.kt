@@ -145,15 +145,20 @@ fun ResponsiveDialogScope.EditDownloadPage(
                     Spacer(Modifier.height(6.dp))
                     Text("This is a valid link of a different protocol. Existing downloaded bytes cannot safely be attached to it. The original download will remain unchanged.",
                         color = myColors.warning, fontSize = myTextSizes.sm)
-                    ActionButton("Open as a new download", Modifier.fillMaxWidth(), true) {
-                        val normalized = if (newFtp) "ftp://" + candidate.substringAfter("://")
-                            else candidate
-                        val newIntent = android.content.Intent(context,
-                            com.abdownloadmanager.android.pages.add.AddDownloadActivity::class.java)
-                            .setAction(android.content.Intent.ACTION_VIEW)
-                            .setData(android.net.Uri.parse(normalized))
-                        context.startActivity(newIntent)
-                    }
+                    ActionButton(
+                        text = "Open as a new download",
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = true,
+                        onClick = {
+                            val normalized = if (newFtp) "ftp://" + candidate.substringAfter("://")
+                                else candidate
+                            val newIntent = android.content.Intent(context,
+                                com.abdownloadmanager.android.pages.add.AddDownloadActivity::class.java)
+                                .setAction(android.content.Intent.ACTION_VIEW)
+                                .setData(android.net.Uri.parse(normalized))
+                            context.startActivity(newIntent)
+                        },
+                    )
                 }
                 if (link.isNotBlank() && !differentProtocol) {
                     val status = when {
