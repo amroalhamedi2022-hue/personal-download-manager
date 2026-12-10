@@ -5,6 +5,8 @@ import ir.amirab.downloader.connection.response.HttpResponseInfo
 import ir.amirab.downloader.downloaditem.http.IHttpBasedDownloadCredentials
 import ir.amirab.downloader.downloaditem.http.IHttpDownloadCredentials
 import ir.amirab.downloader.downloaditem.http.HttpDownloadCredentials
+import ir.amirab.downloader.downloaditem.http.HttpDownloadItem
+import ir.amirab.downloader.downloaditem.http.isStrongHttpETag
 import ir.amirab.downloader.utils.await
 import ir.amirab.util.HttpUrlUtils
 import okhttp3.*
@@ -228,6 +230,12 @@ class OkHttpHttpDownloaderClient(
             end = end,
             extraBuilder = {
                 get()
+                // Bind actual ranged data requests to the established representation.
+                // Probes remain unconditional; weak validators are never sent in If-Range.
+                val tag = (credentials as? HttpDownloadItem)?.serverETag?.trim()
+                if (start != null && tag != null && isStrongHttpETag(tag)) {
+                    header("If-Range", tag)
+                }
             }
         )
         val response = call.await()

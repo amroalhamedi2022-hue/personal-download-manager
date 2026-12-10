@@ -13,6 +13,7 @@ import ir.amirab.downloader.downloaditem.http.HttpDownloadCredentials
 import ir.amirab.downloader.downloaditem.http.HttpDownloadItem
 import ir.amirab.downloader.utils.EmptyFileCreator
 import ir.amirab.downloader.utils.IDiskStat
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -263,6 +264,37 @@ class DownloadLifecycleSafetyTest {
             assertEquals(1, audit.activeResumeClaims.get())
         } finally {
             manager.downloadJobs.forEach(DownloadJob::close)
+            manager.downloadDataFolder.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun bootTenThousandPendingItemsKeepsStableOrderedJobSnapshots() = runBlocking {
+        val items = (1L..10_000L).map(::testItem)
+        val audit = LifecycleAudit()
+        val manager = createManager(items, audit)
+        try {
+            val elapsed = kotlin.system.measureTimeMillis { manager.boot() }
+            assertEquals(10_000, audit.created.get())
+            val first = manager.downloadJobs
+            assertEquals(items.map { it.id }, first.map { it.id })
+            kotlin.test.assertSame(first, manager.downloadJobs)
+            for (id in 10_000L downTo 1L) {
+                assertEquals(DownloadJobStatus.IDLE, manager.getJobStatusOf(id))
+            }
+            assertNull(manager.getJobStatusOf(10_001L))
+            assertEquals(0, manager.getActiveCount())
+            manager.deleteDownload(5000L, alsoRemoveFile = { false })
+            val second = manager.downloadJobs
+            assertEquals(10_000, first.size)
+            assertEquals(9_999, second.size)
+            assertEquals(items.map { it.id }.filterNot { it == 5000L }, second.map { it.id })
+            assertNull(manager.getJobStatusOf(5000L))
+            kotlin.test.assertSame(second, manager.downloadJobs)
+            println("10k pending job boot: ${elapsed}ms (host lifecycle fixture, not Android UI)")
+        } finally {
+            manager.downloadJobs.forEach(DownloadJob::close)
+            manager.scope.cancel()
             manager.downloadDataFolder.deleteRecursively()
         }
     }
