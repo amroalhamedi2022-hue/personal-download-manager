@@ -728,7 +728,24 @@ def verify_new_themes():
 
     def select_theme(name):
         print(f"Selecting theme: {name}", flush=True)
-        tap(open_settings_from_drawer())
+        # Drawer closing animations can leave a stale Settings node in the
+        # accessibility tree. Wait for the destination, not merely the tap.
+        for attempt in range(4):
+            root = tree()
+            if nodes(root, "Theme") and nodes(root, "Back"):
+                break
+            if nodes(root, "HyperGet · Frost") and nodes(root, "HyperGet · Midnight"):
+                break
+            tap(open_settings_from_drawer())
+            try:
+                wait_for_node("Settings theme row", lambda t:
+                    next(iter(nodes(t, "Theme")), None)
+                    if nodes(t, "Back") else None, 12)
+                break
+            except RuntimeError:
+                print(f"Settings destination not reached, retry {attempt + 1}", flush=True)
+        else:
+            raise RuntimeError("Could not navigate to Settings before selecting theme")
         open_theme_picker()
         root = tree()
         for _ in range(4):
@@ -790,6 +807,9 @@ def verify_new_themes():
             open_settings_from_drawer()
             capture(f"{13 + index}-{slug}-drawer")
             tap(wait_for("Close"))
+            wait_for_node("closed drawer", lambda root:
+                next(iter(nodes(root, "Menu")), None)
+                if not nodes(root, "Close") and not nodes(root, "Settings") else None, 20)
     adb("shell", "am", "force-stop", args.package)
     adb("shell", "am", "start", "-W", "-n", component)
     wait_for("HyperGet")
