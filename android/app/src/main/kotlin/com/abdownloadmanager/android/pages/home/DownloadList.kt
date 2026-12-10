@@ -1,7 +1,22 @@
 package com.abdownloadmanager.android.pages.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import com.abdownloadmanager.android.ui.GlassSurface
+import com.abdownloadmanager.android.ui.hyperGetGlass
+import com.abdownloadmanager.android.pages.continuity.continuitySize
+import com.abdownloadmanager.shared.util.ui.myColors
+import ir.amirab.downloader.continuity.ContinuityQueueEntry
+import ir.amirab.downloader.continuity.ContinuityQueueStatus
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +55,8 @@ internal fun DownloadList(
     modifier: Modifier,
     contentPadding: PaddingValues,
     downloadErrorReasons: Map<Long, DownloadErrorReason>,
+    continuityEntries: List<ContinuityQueueEntry> = emptyList(),
+    onContinuityItem: (ContinuityQueueEntry, Boolean) -> Unit = { _, _ -> },
 ) {
 
     fun newSelection(ids: List<Long>, isSelected: Boolean) {
@@ -65,6 +82,35 @@ internal fun DownloadList(
         ) {
             item(key = "hyperget-overview") {
                 DownloadOverviewHeader(overview, tablet, filterTitle, onFilterClick)
+            }
+            items(continuityEntries,key = { "continuity:" + it.id }) { entry ->
+                val ratio = (entry.downloadedBytes.toDouble()/entry.totalBytes).toFloat().coerceIn(0f,1f)
+                val status = when(entry.status) {
+                    ContinuityQueueStatus.READY -> "Ready to resume"
+                    ContinuityQueueStatus.PAUSED -> "Paused"
+                    ContinuityQueueStatus.WAITING_FOR_PEER -> "Waiting for other device"
+                    ContinuityQueueStatus.AWAITING_ASSEMBLY -> "Ready to assemble"
+                    ContinuityQueueStatus.SAVED_PREVIOUSLY -> "Saved"
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)
+                    .hyperGetGlass(16.dp,surface=GlassSurface.Row)
+                    .clickable { onContinuityItem(entry,false) }.padding(12.dp),
+                    verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Text("${continuitySize(entry.downloadedBytes)} / ${continuitySize(entry.totalBytes)} · $status",
+                            modifier=Modifier.weight(1f),maxLines=2)
+                        if(entry.status==ContinuityQueueStatus.READY || entry.status==ContinuityQueueStatus.PAUSED ||
+                            entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) {
+                            Text(if(entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) "Assemble" else "Resume",
+                                Modifier.hyperGetGlass(10.dp,surface=GlassSurface.Control)
+                                    .clickable { onContinuityItem(entry,true) }.padding(10.dp))
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(myColors.surface)) {
+                        Box(Modifier.fillMaxWidth(ratio).height(8.dp).clip(RoundedCornerShape(4.dp)).background(myColors.primary))
+                    }
+                }
             }
             items(
                 items = downloadList,
@@ -101,7 +147,7 @@ internal fun DownloadList(
                 }
             }
         }
-        if (downloadList.isEmpty()) {
+        if (downloadList.isEmpty() && continuityEntries.isEmpty()) {
             Box(
                 Modifier
                     .padding(contentPadding)

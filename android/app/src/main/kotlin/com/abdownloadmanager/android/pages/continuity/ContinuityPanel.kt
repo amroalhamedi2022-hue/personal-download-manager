@@ -47,6 +47,9 @@ import java.util.UUID
 
 /** Single in-process instance; files are app-private and no work runs when idle. */
 internal object AndroidContinuity {
+    private val _revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val revision: kotlinx.coroutines.flow.StateFlow<Long> = _revision
+    @Synchronized fun notifyChanged() { _revision.value = _revision.value + 1L }
     private var store: ContinuityTaskStore? = null
     @Synchronized fun existingStore(context: Context): ContinuityTaskStore? {
         if (store != null) return store
@@ -80,6 +83,7 @@ private fun InputStream.readPassport(): ByteArray {
 @Composable
 internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: Boolean = false,
                              initialTaskId: String? = null,
+                             resumeOnOpen: Boolean = false,
                              initialSource: Triple<Long,String,String>? = null,
                              externalUri: android.net.Uri? = null,
                              onDismiss: () -> Unit) {
@@ -102,6 +106,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var taskSearch by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var showLinkEditor by remember { mutableStateOf(false) }
+    var pendingAutoResume by remember { mutableStateOf(resumeOnOpen) }
     var activeDownload by remember { mutableStateOf(false) }
     var showTaskList by remember { mutableStateOf(initialTaskId == null) }
     var notice by remember { mutableStateOf("") }
@@ -175,6 +180,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         val inventory = withContext(Dispatchers.IO) { s.inventory() }
         tasks = inventory.tasks
         unreadableTasks = inventory.unreadableTasks
+        AndroidContinuity.notifyChanged()
         if (selected == null || tasks.none { it.passport.manifest.downloadId == selected }) selected = (if (assemblyOnly) tasks.firstOrNull { it.passport.validate().allBytesClaimed }
             ?: tasks.firstOrNull() else tasks.firstOrNull())?.passport?.manifest?.downloadId
     }
@@ -287,6 +293,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         try {
             val source = sourceFor(id)
             if (selected == id && source != null) url = source.url
+            if (pendingAutoResume && selected == id) {
+                pendingAutoResume = false
+                if (source != null) runOperation { downloadAssigned(id,source.url,clearPause=true) }
+                else { showLinkEditor = true; notice = "This older transfer needs its original link once." }
+            }
         } catch (_: Exception) { if (selected == id) notice = "Saved source unavailable. Update the link to resume." }
     }
 
@@ -1076,6 +1087,18 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         } else if (coordinator) Text("Collect all freeze acknowledgements via .hget or progress synchronization.")
                     }
                 }
+                if (!assemblyOnly && !activeDownload) ContinuityAction("Share download / progress", !busy) {
+                    runOperation {
+                        val s = requireNotNull(store)
+                        val source = sourceFor(m.downloadId)
+                        val sealed = if (source != null) sealTransfer(m.downloadId,trustedPeer) else null
+                        val bytes = sealed?.bytes ?: withContext(Dispatchers.IO) { s.exportPassport(m.downloadId) }
+                        exportCode = sealed?.code.orEmpty()
+                        val intent = withContext(Dispatchers.IO) { ContinuityShare.prepare(context,bytes) }
+                        context.startActivity(android.content.Intent.createChooser(intent,"Share download"))
+                        notice = if (exportCode.isNotBlank()) "Share the private unlock code separately." else "Download ready to share."
+                    }
+                }
                 if (showAdvanced) {
                 ContinuityAction("Export updated .hget", !busy) {
                     runOperation {
@@ -1127,10 +1150,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 }
                 if (assemblyOnly) {
-                Text("Assembly & transfer")
+                Text("Collect and verify parts")
                 assemblyProgress?.let { Text("Verified assembly: ${continuitySize(it)} / ${continuitySize(m.fileSize)}") }
                 localVerified?.let { Text("On this device: ${continuitySize(it)} / ${continuitySize(m.fileSize)}") }
-                ContinuityAction("Check local parts", !busy) {
+                ContinuityAction("Check available parts", !busy) {
                     runOperation {
                         localVerified = withContext(Dispatchers.IO) {
                             requireNotNull(store).verifiedLocalBytes(m.downloadId)
@@ -1431,7 +1454,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 if (assemblyOnly) ContinuityAction(if (showLan) "Hide device transfer" else "Transfer parts between devices", !busy) { showLan = !showLan }
                 if (showAdvanced || (assemblyOnly && showLan)) {
-                Text(if (trustedPeer == null) "Local devices · invitation required" else "Local devices · saved peer credential")
+                if (trustedIds.isNotEmpty() && !showAdvanced) {
+                    for (id in trustedIds) ContinuityAction("Paired device " + id.take(8) + if (trustedPeer == id) " · selected" else "", !busy) { trustedPeer = id }
+                }
+                Text(if (trustedPeer == null) "Choose a paired device" else "Paired device selected")
                 ContinuityAction("Search for devices", !busy) {
                     runOperation {
                         discovered = ContinuityDiscovery.search(context.applicationContext)
@@ -1448,7 +1474,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     advertiseOffer = !advertiseOffer
                 }
                 Text(if (assemblyOnly) "Direct LAN transfer · invitation only" else "Sync progress · metadata only")
-                ContinuityAction("Find local addresses", !busy) {
+                if (showAdvanced || address.isBlank()) ContinuityAction("Find local addresses", !busy) {
                     runOperation {
                         address = withContext(Dispatchers.IO) {
                             java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -1491,7 +1517,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
                 if (invitation.isNotEmpty()) {
-                    Text(if (trustedOffer) "Connection address only. Select the paired device on the receiver." else "One-use secret invitation. Send privately to the receiving device.")
+                    Text(if (trustedOffer) "Ready. Select this paired device on the receiver." else "One-use secret invitation. Send privately to the receiving device.")
+                    if (!trustedOffer || showAdvanced) {
                     Text(invitation)
                     ContinuityAction("Copy invitation", true) {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1502,10 +1529,27 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             }
                         clipboard.setPrimaryClip(clip)
                     }
+                    }
                     ContinuityAction("Cancel invitation", true) { offer?.close() }
                 }
                 val selectedPeer = trustedPeer
-                if (selectedPeer != null) {
+                if (selectedPeer != null && !showAdvanced) {
+                    ContinuityAction(if (assemblyOnly) "Receive missing parts" else "Sync progress", !busy) {
+                        runOperation {
+                            val s = requireNotNull(store)
+                            val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext, selectedPeer)
+                                ?: throw ContinuityFetchException("Paired device is not offering this task. Open the transfer on that device.")
+                            val imported = withContext(Dispatchers.IO) {
+                                ContinuityLan.connectTrusted(s,m.downloadId,endpoint,
+                                    requireNotNull(peerVault).load(selectedPeer),!assemblyOnly,missingOnly=assemblyOnly)
+                            }
+                            refresh()
+                            if (assemblyOnly) localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
+                            notice = if (assemblyOnly) "Missing parts received and verified." else "Progress synchronized."
+                        }
+                    }
+                }
+                if (selectedPeer != null && showAdvanced) {
                     ContinuityAction("Find paired device address", !busy) {
                         runOperation {
                             val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext, selectedPeer)
@@ -1522,7 +1566,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     Text(if (trustedPeer == null) "Receiver: paste invitation" else "Receiver: paste trusted connection address")
                     ContinuityInput(incomingCode, { incomingCode = it }, !busy)
                 }
-                ContinuityAction(if (assemblyOnly) "Receive parts over LAN" else "Sync progress with device", !busy && incomingCode.isNotBlank()) {
+                if (showAdvanced || trustedPeer == null) ContinuityAction(if (assemblyOnly) "Receive parts over LAN" else "Sync progress with device", !busy && incomingCode.isNotBlank()) {
                     val code = incomingCode
                     incomingCode = ""
                     runOperation {

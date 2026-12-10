@@ -220,15 +220,25 @@ fun HomePage(component: HomeComponent) {
     var selectedContinuityTask by remember { mutableStateOf<String?>(null) }
     var continuitySource by remember { mutableStateOf<Triple<Long,String,String>?>(null) }
     var continuitySummary by remember { mutableStateOf<ir.amirab.downloader.continuity.ContinuityQueueSummary?>(null) }
+    var importedContinuity by remember { mutableStateOf<List<ir.amirab.downloader.continuity.ContinuityQueueEntry>>(emptyList()) }
+    var resumeContinuityOnOpen by remember { mutableStateOf(false) }
+    val continuityRevision by com.abdownloadmanager.android.pages.continuity.AndroidContinuity.revision.collectAsState()
     // No store creation, background service, polling or hashing on an unused feature.
     // Refresh only when entering Home or closing a Continuity dialog.
-    LaunchedEffect(showContinuity, showAssembly) {
+    LaunchedEffect(showContinuity, showAssembly, continuityRevision) {
         if (!showContinuity && !showAssembly) {
-            continuitySummary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    com.abdownloadmanager.android.pages.continuity.AndroidContinuity.existingStore(context)?.queueSummary()
+                    val store = com.abdownloadmanager.android.pages.continuity.AndroidContinuity.existingStore(context)
+                        ?: return@runCatching null
+                    val inventory = store.inventory()
+                    val summary = ir.amirab.downloader.continuity.ContinuityQueueSummary.from(inventory.tasks,store.deviceId,inventory.unreadableTasks)
+                    val importedIds = inventory.tasks.filter { it.originalSource == null }.map { it.passport.manifest.downloadId }.toHashSet()
+                    summary to summary.entries.filter { it.id in importedIds }
                 }.getOrNull()
             }
+            continuitySummary = result?.first
+            importedContinuity = result?.second.orEmpty()
         }
     }
     var showManagement by remember { mutableStateOf(false) }
@@ -391,6 +401,14 @@ fun HomePage(component: HomeComponent) {
                                 .weight(1f),
                             contentPadding = params.paddingValues,
                             downloadErrorReasons = component.failedDownloads.collectAsState().value,
+                            continuityEntries = importedContinuity.filter { it.status != ir.amirab.downloader.continuity.ContinuityQueueStatus.SAVED_PREVIOUSLY },
+                            onContinuityItem = { entry, resume ->
+                                selectedContinuityTask = entry.id
+                                continuitySource = null
+                                resumeContinuityOnOpen = resume
+                                if (entry.status == ir.amirab.downloader.continuity.ContinuityQueueStatus.AWAITING_ASSEMBLY) showAssembly = true
+                                else showContinuity = true
+                            },
                         )
                         }
                     }
@@ -528,7 +546,8 @@ fun HomePage(component: HomeComponent) {
             existing = unfinished.map { it.id to it.name },
             initialTaskId = selectedContinuityTask,
             initialSource = continuitySource,
-            onDismiss = { showContinuity = false; continuitySource = null },
+            resumeOnOpen = resumeContinuityOnOpen,
+            onDismiss = { showContinuity = false; continuitySource = null; resumeContinuityOnOpen = false },
         )
     }
     if (showAssembly) {

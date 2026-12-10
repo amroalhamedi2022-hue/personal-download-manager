@@ -32,7 +32,7 @@ android {
         // Owner release numbering: 2.0, 2.1, 2.2, ...; each update must
         // increase Android's internal code. Preserve the existing package/signer.
         val releaseMajor = 2
-        val releaseMinor = 1
+        val releaseMinor = 2
         versionCode = (releaseMajor shl 19) or (releaseMinor shl 9)
         versionName = "$releaseMajor.$releaseMinor"
     }
