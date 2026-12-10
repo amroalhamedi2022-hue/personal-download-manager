@@ -68,7 +68,8 @@ object FtpMapper : CredentialAndItemMapper<FtpDownloadCredentials, FtpDownloadIt
     override fun itemWithEditedName(item: FtpDownloadItem, name: String) = item.copy(name = name)
     override fun credentialsWithEditedLink(credentials: FtpDownloadCredentials, link: String): FtpDownloadCredentials {
         // A new link may address another account/server; do not transfer saved secrets.
-        return credentials.copy(link = link, credentialRef = if (link == credentials.link) credentials.credentialRef else null)
+        return credentials.copy(link = link.trim(), credentialRef =
+            if (FtpEditPolicy.sameFile(link,credentials.link)) credentials.credentialRef else null)
     }
 }
 
@@ -133,7 +134,6 @@ class FtpEditChecker(current: MutableStateFlow<FtpDownloadItem>, edited: Mutable
         _canEditResult.value = when {
             old == new -> CanEditDownloadResult.NothingChanged
             !linkChecker.isValidCredentials(FtpMapper.itemToCredentials(new)) -> CanEditDownloadResult.InvalidURL
-            old.startTime != null && (old.link != new.link || old.username != new.username) -> CanEditDownloadResult.InvalidURL
             !FileNameValidator.isValidFileName(new.name) -> CanEditDownloadResult.InvalidFileName
             (old.name != new.name || old.folder != new.folder) && conflictDetector.checkAlreadyExists(old, new) -> CanEditDownloadResult.FileNameAlreadyExists
             else -> CanEditDownloadResult.CanEdit(emptyList())
@@ -148,10 +148,39 @@ class FtpEditInputs(current: MutableStateFlow<FtpDownloadItem>, edited: MutableS
         current, edited, FtpMapper, scope, conflict, factory, factory
     ) {
     override val downloadJobConfig: StateFlow<DownloadJobExtraConfig?> = MutableStateFlow(null)
+    val checkedCredentials = linkChecker.checkedCredentials
+
+    /** Human-readable reason separate from URL syntax and network failure. */
+    fun editBlockReason(): String? {
+        val old = currentDownloadItem.value
+        val new = editedDownloadItem.value
+        if (runCatching { parseFtpFileUri(new.link) }.isFailure)
+            return "Enter a valid FTP file URL, including the file path."
+        if (!linkChecker.isValidCredentials(FtpMapper.itemToCredentials(new)))
+            return "FTP login required. Enter the username and password in Settings."
+        val retained = FtpEditPolicy.requiresRetainedIdentity(old)
+        if (retained && !FtpEditPolicy.retainsIdentity(old,new))
+            return "This download has retained data. A different FTP server, file, account or destination cannot be verified safely. Keep the original task or create a new download."
+        if (FtpMapper.itemToCredentials(old) != FtpMapper.itemToCredentials(new)) {
+            if (linkChecker.isLoading.value) return "Checking the FTP server…"
+            if (checkedCredentials.value != FtpMapper.itemToCredentials(new) ||
+                linkChecker.responseResult.value?.getOrNull()?.isSuccessFul != true)
+                return "Verify the new FTP link and login using Refresh before saving."
+            val size = linkChecker.downloadSize.value?.bytes
+            if (retained && old.contentLength >= 0 && size != old.contentLength)
+                return "The remote file size is different or unknown. Existing bytes are protected."
+        }
+        return null
+    }
     override val configurableList = ftpSettings(credentials,
         edited.mapTwoWayStateFlow(map = { it.speedLimit }, unMap = { copy(speedLimit = it) }), units, vault)
     override fun applyEditedItemTo(item: FtpDownloadItem) {
+        check(editBlockReason() == null) { "Unsafe FTP edit" }
         val new = editedDownloadItem.value
+        if (!FtpEditPolicy.requiresRetainedIdentity(item) &&
+            checkedCredentials.value == FtpMapper.itemToCredentials(new)) {
+            item.contentLength = linkChecker.downloadSize.value?.bytes ?: IDownloadItem.LENGTH_UNKNOWN
+        }
         item.link = new.link
         item.name = new.name
         item.folder = new.folder

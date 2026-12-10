@@ -24,8 +24,18 @@ internal object AndroidNotificationSound : BaseNotificationSound(), KoinComponen
         return notificationSoundSettings
     }
 
-    override fun actualPlay(audioSource: String) {
+    private var previousRingtone: android.media.Ringtone? = null
 
+    @Synchronized
+    override fun actualPlay(audioSource: String) {
+        if (isInDNDMode(context) || isInSilentMode(context)) return
+        previousRingtone?.stop()
+        previousRingtone = null
+        if (audioSource.startsWith(HyperGetSoundPack.PREFIX)) {
+            HyperGetSoundPack.play(audioSource)
+            return
+        }
+        HyperGetSoundPack.stop()
         val uri = getAudioSourceUri(audioSource)
         // default system notification
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -40,6 +50,7 @@ internal object AndroidNotificationSound : BaseNotificationSound(), KoinComponen
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
+        previousRingtone = ringtone
         ringtone.play()
         return
     }

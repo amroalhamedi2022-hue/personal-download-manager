@@ -149,7 +149,7 @@ private fun AppIconAndVersion(
     ) {
         val shape = RoundedCornerShape(16.dp)
         Image(
-            MyIcons.appIcon.rememberPainter(),
+            androidx.compose.ui.res.painterResource(com.abdownloadmanager.android.R.drawable.ic_launcher_foreground),
             null,
             Modifier
                 .shadow(12.dp, shape, spotColor = myColors.primary)
@@ -161,9 +161,8 @@ private fun AppIconAndVersion(
                     ),
                     shape
                 )
-                .background(myColors.surface)
-                .padding(16.dp)
-                .size(52.dp)
+                .background(androidx.compose.ui.graphics.Color(0xFF090D14))
+                .size(92.dp)
         )
         Spacer(Modifier.size(16.dp))
         Column(
@@ -177,15 +176,16 @@ private fun AppIconAndVersion(
             Spacer(Modifier.height(2.dp))
             WithContentAlpha(0.75f) {
                 Text(
-                    myStringResource(
-                        Res.string.version_n,
-                        Res.string.version_n_createArgs(
-                            value = AppVersion.get().toString(),
-                        )
-                    ),
+                    "Version " + com.abdownloadmanager.android.BuildConfig.VERSION_NAME,
                     fontSize = myTextSizes.base,
                 )
             }
+            Spacer(Modifier.height(12.dp))
+            Text("A personal download manager for fast, reliable file transfers, browser capture, queues and cross-device continuity.",
+                color=myColors.onSurface.copy(alpha=.8f),
+                modifier=Modifier.fillMaxWidth(),
+                fontSize=myTextSizes.base,
+                textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -211,10 +211,11 @@ fun MainWebsite(
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = websiteDisplayName,
-            color = myColors.info,
-        )
+        Text("HyperGet project",color=myColors.info)
+        Text("Developer · @amroalhamedi2022-hue",
+            color=myColors.info,modifier=Modifier.clickable {
+                uriHandler.openUri("https://github.com/amroalhamedi2022-hue")
+            }.padding(top=8.dp))
     }
 }
 

@@ -55,6 +55,7 @@ class ABDMServiceNotificationManager(
     private val downloadEvents: DownloadManagerMinimalControl,
     private val sizeAndSpeedUnitProvider: SizeAndSpeedUnitProvider,
     private val appSettingsStorage: AppSettingsStorage,
+    private val queueManager: ir.amirab.downloader.queue.QueueManager,
 ) {
     private val _keepAliveServiceReason: MutableStateFlow<KeepAliveServiceReason?> = MutableStateFlow(null)
 
@@ -130,6 +131,14 @@ class ABDMServiceNotificationManager(
                 launch {
                     postSystemNotificationForFinishedDownloads()
                 }
+                launch {
+                    queueManager.queueEvents.collect { event ->
+                        if (event is ir.amirab.downloader.queue.QueueEvent.OnQueueBecomesEmpty &&
+                            appSettingsStorage.notificationSound.value) {
+                            playEventSound(appSettingsStorage.successNotificationSound.value)
+                        }
+                    }
+                }
             }
 
         }
@@ -143,10 +152,31 @@ class ABDMServiceNotificationManager(
         return event.context[ResumedBy]?.by == User
     }
 
+    // Coalesce rapid events (batch starts/completions), respect Android's
+    // silence/DND in the platform player, and never sound progress updates.
+    private var lastAudioEvent = -10000L
+    @Synchronized
+    private fun playEventSound(source: String) {
+        if (!appSettingsStorage.notificationSound.value) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now-lastAudioEvent < 900L) return
+        lastAudioEvent=now
+        runCatching { com.abdownloadmanager.shared.util.notification.platformNotificationSound().actualPlay(source) }
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun postSystemNotificationForFinishedDownloads() {
         coroutineScope {
             downloadEvents.listOfJobsEvents.onEach { event ->
+                when (event) {
+                    is DownloadManagerEvents.OnJobStarted -> if (event.context[ResumedBy]?.by == User)
+                        playEventSound(appSettingsStorage.generalNotificationSound.value)
+                    is DownloadManagerEvents.OnJobCanceled -> if (event.context[StoppedBy]?.by != User &&
+                        event.e !is kotlinx.coroutines.CancellationException)
+                        playEventSound(appSettingsStorage.errorNotificationSound.value)
+                    is DownloadManagerEvents.OnJobCompleted -> playEventSound(appSettingsStorage.successNotificationSound.value)
+                    else -> Unit
+                }
                 if (event is DownloadManagerEvents.OnJobCompleted) {
                     if (shouldShowDownloadCompletionNotifications(event)) {
                         launch {

@@ -40,6 +40,7 @@ class AndroidEditDownloadComponent(
         val inputs: TAEditDownloadInputs = editDownloadInputsFlow.value ?: return
         if (!inputs.canEdit.value) return
         if (inputs is HttpEditDownloadInputs && !inputs.isSafeRetainedLinkChange()) return
+        if (inputs is com.abdownloadmanager.android.ftp.FtpEditInputs && inputs.editBlockReason() != null) return
         super.onRequestEdit()
     }
 

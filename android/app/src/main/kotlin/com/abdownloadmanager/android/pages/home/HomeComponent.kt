@@ -351,8 +351,11 @@ class HomeComponent(
     val activeQueuesFlow = queueManager.activeQueuesFlow()
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
     val helpMenu = buildMenu {
+        item("Developer · GitHub".asStringSource(), MyIcons.info) {
+            URLOpener.openUrl("https://github.com/amroalhamedi2022-hue")
+        }
         item(Res.string.hyperget_project_help.asStringSource(), MyIcons.question) {
-            URLOpener.openUrl(SharedConstants.projectSourceCode)
+            URLOpener.openUrl("https://github.com/amroalhamedi2022-hue/personal-download-manager")
         }
         item(Res.string.hyperget_report_feedback.asStringSource(), MyIcons.info) {
             URLOpener.openUrl(SharedConstants.projectSourceCode.trimEnd('/') + "/issues")
@@ -401,6 +404,9 @@ class HomeComponent(
         +createOpenSettingsAction(settingsPageManager = settingsPageManager)
         separator()
         subMenu(Res.string.help.asStringSource(), MyIcons.question) {
+            item("Developer · GitHub".asStringSource(), MyIcons.info) {
+                URLOpener.openUrl("https://github.com/amroalhamedi2022-hue")
+            }
             item(Res.string.hyperget_project_help.asStringSource(), MyIcons.question) {
                 URLOpener.openUrl(SharedConstants.projectSourceCode)
             }

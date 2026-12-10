@@ -177,7 +177,10 @@ class HttpEditDownloadInputs(
     fun isSafeRetainedLinkChange(): Boolean {
         val original = currentDownloadItem.value
         val edited = editedDownloadItem.value
-        if (original.link.substringBefore('#') == edited.link.substringBefore('#')) return true
+        if (original.link.substringBefore('#') == edited.link.substringBefore('#') &&
+            original.username == edited.username && original.password == edited.password &&
+            original.headers == edited.headers && original.userAgent == edited.userAgent &&
+            original.downloadPage == edited.downloadPage) return true
         if (original.startTime == null && original.status == DownloadStatus.Added) return true
         if (linkChecker.isLoading.value || checkedCredentials.value != HttpDownloadCredentials.from(edited)) return false
         val response = linkChecker.responseInfo.value?.takeIf { it.isSuccessFul && !it.isWebPage } ?: return false

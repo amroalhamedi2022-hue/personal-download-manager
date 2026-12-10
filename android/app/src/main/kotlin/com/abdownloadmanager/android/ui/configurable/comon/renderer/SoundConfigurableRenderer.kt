@@ -89,7 +89,10 @@ object SoundConfigurableRenderer : ConfigurableRenderer<SoundConfigurable> {
                 val context = LocalContext.current
                 val notifications = remember {
                     buildList {
-                        add(Res.string.default.asStringSource() to null)
+                        add("System default".asStringSource() to null)
+                        addAll(com.abdownloadmanager.shared.util.notification.HyperGetSoundPack.choices.map {
+                            ("HyperGet · " + it.key).asStringSource() to Uri.parse(it.value)
+                        })
                         addAll(
                             loadNotificationSounds(context).map {
                                 it.first.asStringSource() to it.second

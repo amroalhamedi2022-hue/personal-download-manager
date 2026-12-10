@@ -96,6 +96,17 @@ fun ResponsiveDialogScope.EditDownloadPage(
             ) {
                 val canAddResult by downloadInputs.canEditDownloadResult.collectAsState()
                 val link by downloadInputs.link.collectAsState()
+                val checking by downloadInputs.isLinkLoading.collectAsState()
+                val response by downloadInputs.responseResult.collectAsState()
+                val original by downloadInputs.currentDownloadItem.collectAsState()
+                Text("Original source · " + when {
+                    original.link.startsWith("ftp://",true) -> "FTP"
+                    original.link.startsWith("https://",true) -> "HTTPS"
+                    else -> "HTTP / media"
+                },fontSize = myTextSizes.sm,color = myColors.onSurface)
+                Text("Update the source without discarding existing data. A changed representation must be verified.",
+                    fontSize = myTextSizes.sm,color = myColors.onSurface.copy(alpha=.72f))
+                Spacer(Modifier.height(8.dp))
                 fun setLink(link: String) {
                     downloadInputs.setLink(link)
                 }
@@ -120,6 +131,16 @@ fun ResponsiveDialogScope.EditDownloadPage(
                     // stranger part is that in this case if we use ? before takeIf then it will work! (`}.takeIf {` is  buggy but `}?.takeIf {` works!)
                     // maybe there is a bug in compose compiler, or maybe I'm missed something. if you read this ,and you know why! please let me know!
                 )
+                if (link.isNotBlank()) {
+                    val status = when {
+                        checking -> "Checking source…"
+                        response?.isFailure == true -> "Source check failed · tap Refresh or inspect error details."
+                        response?.getOrNull()?.isSuccessFul == true -> "Source reachable · file identity checked separately."
+                        else -> null
+                    }
+                    status?.let { Text(it,fontSize = myTextSizes.sm,
+                        color = if (response?.isFailure == true) myColors.warning else myColors.onSurface) }
+                }
                 val name by downloadInputs.name.collectAsState()
                 Spacer(Modifier.size(8.dp))
                 NameTextField(
@@ -292,8 +313,17 @@ private fun MainActionButtons(
             val response = editDownloadUiChecker.responseInfo.collectAsState().value
             val loading = editDownloadUiChecker.isLinkLoading.collectAsState().value
             remember(current, edited, checked, response, loading) { editDownloadUiChecker.isSafeRetainedLinkChange() }
+        } else if (editDownloadUiChecker is com.abdownloadmanager.android.ftp.FtpEditInputs) {
+            val current by editDownloadUiChecker.currentDownloadItem.collectAsState()
+            val edited by editDownloadUiChecker.editedDownloadItem.collectAsState()
+            val checked by editDownloadUiChecker.checkedCredentials.collectAsState()
+            val response by editDownloadUiChecker.responseResult.collectAsState()
+            val loading by editDownloadUiChecker.isLinkLoading.collectAsState()
+            val reason = remember(current,edited,checked,response,loading) { editDownloadUiChecker.editBlockReason() }
+            reason?.let { Text(it,color = myColors.warning,modifier = Modifier.padding(bottom=8.dp)) }
+            reason == null
         } else true
-        if (!safeLink) {
+        if (!safeLink && editDownloadUiChecker is HttpEditDownloadInputs) {
             Text(myStringResource(Res.string.hyperget_resume_link_not_verified), color = myColors.warning,
                 modifier = Modifier.padding(bottom = 8.dp))
         }

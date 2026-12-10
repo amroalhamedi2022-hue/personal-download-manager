@@ -8,6 +8,9 @@ actual object PlatformDefaultSettings : DefaultAppSettings() {
     override val defaultLightTheme: String get() = "hyperget_light"
     override val appendExtensionToIncompleteDownloads: Boolean get() = true
     override val useSparseFileAllocation: Boolean get() = false
+    override val generalNotificationSound: String get() = "hyperget://sound/mist"
+    override val successNotificationSound: String get() = "hyperget://sound/bloom"
+    override val errorNotificationSound: String get() = "hyperget://sound/alert"
 
     override val defaultDownloadFolder: String
         get() = PlatformDownloadLocationProvider.instance.getDownloadLocation()
