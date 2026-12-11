@@ -368,6 +368,27 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             StandardCopyOption.ATOMIC_MOVE)
     }
 
+    /** Owner-requested local deletion. Never follow symlinks or delete the original
+     * download path or an exported document. A rename removes the record atomically;
+     * only app-private transfer files are then reclaimed. */
+    @Synchronized
+    fun deleteLocalTask(id: String): Boolean {
+        val state = load(id) ?: return true
+        val dir = folder(id)
+        val original = state.originalSource?.let { File(it.absolutePath).canonicalFile.toPath() }
+        require(original == null || !original.startsWith(dir.canonicalFile.toPath())) {
+            "Original source must remain outside transfer storage"
+        }
+        val tombstone = root.resolve(".deleted-" + UUID.randomUUID())
+        Files.move(dir.toPath(), tombstone.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        return runCatching {
+            Files.walk(tombstone.toPath()).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     @Synchronized
     fun exportPassport(id: String): ByteArray =
         requireNotNull(load(id)).let { state ->
