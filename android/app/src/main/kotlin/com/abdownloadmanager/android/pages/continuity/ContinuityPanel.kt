@@ -149,6 +149,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var assemblyPreparing by remember { mutableStateOf(false) }
     val cancelAssembly = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     var confirmDiscardCheckpoint by remember { mutableStateOf(false) }
+    var deleteIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var deleteLabel by remember { mutableStateOf("") }
     var offer by remember { mutableStateOf<ContinuityLan.Offer?>(null) }
     var invitation by remember { mutableStateOf("") }
     var qrPayload by remember { mutableStateOf<String?>(null) }
@@ -558,6 +560,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     fun navigate(next: TransferScreen) {
         if (!navigationEnabled) return
         screen = next
+        deleteIds = emptyList()
         notice = ""
         cameraOpen = false
         pendingCameraTransfer = null
@@ -775,6 +778,34 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         refresh()
         onDismiss()
     }
+    suspend fun deleteTransfers(ids: List<String>) {
+        val s = requireNotNull(store)
+        var removed = 0
+        var cleanupWarnings = 0
+        var failed = 0
+        for (id in ids.distinct()) {
+            try {
+                val state = withContext(Dispatchers.IO) { s.load(id) } ?: continue
+                val originalId = id.takeIf { state.originalSource != null && it.startsWith(s.deviceId + ":") }
+                    ?.substringAfterLast(':')?.toLongOrNull()
+                // Explicit deletion abandons this transfer, not the original download.
+                // Release only the matching protection; never reset or delete the original.
+                if (originalId != null) GlobalContext.get().get<DownloadManager>()
+                    .releaseContinuityProtection(originalId, id)
+                val cleaned = withContext(Dispatchers.IO) { s.deleteLocalTask(id) }
+                removed++
+                if (!cleaned) cleanupWarnings++
+                if (withContext(Dispatchers.IO) { runCatching { sourceVault.delete(id); true }.getOrDefault(false) } == false)
+                    cleanupWarnings++
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed++ }
+        }
+        if (selected in ids) { selected = null; showTaskList = true; url = ""; localVerified = null }
+        refresh()
+        notice = "$removed transfer(s) deleted. Original and exported files kept." +
+            (if (failed > 0) " $failed could not be deleted." else "") +
+            (if (cleanupWarnings > 0) " Some private storage could not be reclaimed." else "")
+    }
     val current = tasks.firstOrNull { it.passport.manifest.downloadId == selected }
     Dialog(onDismissRequest = { if (!busy && !remoteListening && !liveRunning && !pairBusy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy && !remoteListening && !liveRunning && !pairBusy, dismissOnClickOutside = !busy && !remoteListening && !liveRunning && !pairBusy)) {
@@ -795,6 +826,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 Text("Close", fontSize = 17.sp, modifier = Modifier.clickable(enabled = !busy && !remoteListening && !liveRunning && !pairBusy,onClick = onDismiss).padding(8.dp))
             }
             if (notice.isNotBlank()) Text(notice, color = myColors.onBackground, fontSize = 16.sp)
+            if (deleteIds.isNotEmpty()) {
+                Text(deleteLabel, fontSize = 19.sp)
+                Text("Delete local transfer records and saved parts? Original downloads and exported files stay. Other devices may still need these parts.", fontSize = 16.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) { ContinuityAction("Cancel", navigationEnabled) { deleteIds = emptyList() } }
+                    Box(Modifier.weight(1f)) { ContinuityAction("Delete", navigationEnabled) {
+                        val ids = deleteIds; deleteIds = emptyList()
+                        runOperation { deleteTransfers(ids) }
+                    } }
+                }
+            }
             if (activeDownload) ContinuityAction("Pause download", true) { stop = true }
             if (protectedResume != null && initialTaskId != null && current == null &&
                 store != null && !showTaskList && screen == TransferScreen.RESUME) {
@@ -1266,6 +1308,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 screen !in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS) ||
                     existing.none { (id, _) -> task.passport.manifest.downloadId == (store?.deviceId + ":" + id) }
             }
+            if (showTaskList && screen in setOf(TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.ADVANCED)) {
+                val clearIds = tasks.filter { screen != TransferScreen.ASSEMBLE || it.passport.validate().allBytesClaimed }
+                    .map { it.passport.manifest.downloadId }
+                if (clearIds.isNotEmpty()) ContinuityAction(if (screen == TransferScreen.ASSEMBLE) "Clear Assembly (${clearIds.size})" else "Clear Continuity (${clearIds.size})", navigationEnabled && deleteIds.isEmpty()) {
+                    deleteIds = clearIds; deleteLabel = if (screen == TransferScreen.ASSEMBLE) "Clear Assembly?" else "Clear all Continuity transfers?"
+                }
+            }
             if (screen == TransferScreen.ASSEMBLE && showTaskList) {
                 Text(if (visibleTasks.isEmpty()) "No downloads ready to assemble." else "Choose a completed download", fontSize = 19.sp)
                 ContinuityAction("Resume incomplete downloads", navigationEnabled) { navigate(TransferScreen.RESUME) }
@@ -1283,12 +1332,30 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 val progress = continuitySize(task.passport.validate().downloadedBytes) + " / " + continuitySize(m.fileSize)
                 val duplicate = visibleTasks.count { it.passport.manifest.fileName == m.fileName } > 1
                 val suffix = if (duplicate) " · " + m.downloadId.takeLast(8) else ""
-                ContinuityAction(m.fileName + "\n" + progress + state + suffix, navigationEnabled) {
-                    selected = m.downloadId; url = ""; showTaskList = false; showLinkEditor = false; localVerified = null; assemblyProgress = null; confirmDiscardCheckpoint = false; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""; liveInput = ""; liveNotice = ""
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        ContinuityAction(m.fileName + "\n" + progress + state + suffix, navigationEnabled) {
+                            selected = m.downloadId; url = ""; showTaskList = false; showLinkEditor = false; localVerified = null; assemblyProgress = null; confirmDiscardCheckpoint = false; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""; liveInput = ""; liveNotice = ""
+                        }
+                    }
+                    if (screen in setOf(TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.ADVANCED)) {
+                        Box(Modifier.size(48.dp).hyperGetGlass(12.dp, surface = GlassSurface.Control)
+                            .clickable(enabled = navigationEnabled && deleteIds.isEmpty()) {
+                                deleteIds = listOf(m.downloadId); deleteLabel = "Delete " + m.fileName + "?"
+                            }, contentAlignment = Alignment.Center) {
+                            Text("×", fontSize = 26.sp)
+                        }
+                    }
                 }
             }
             if (current != null && (!showTaskList || showAdvanced)) {
                 val m = current.passport.manifest
+                if (screen in setOf(TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.ADVANCED)) {
+                    ContinuityAction("Delete transfer", navigationEnabled && deleteIds.isEmpty()) {
+                        deleteIds = listOf(m.downloadId); deleteLabel = "Delete " + m.fileName + "?"
+                    }
+                    ContinuityAction("All transfers", navigationEnabled) { showTaskList = true }
+                }
                 val coverage = remember(current.passport) { current.passport.validate() }
                 val percent = (coverage.downloadedBytes.toDouble() / m.fileSize * 100).toInt()
                 Text(m.fileName, fontSize = 20.sp)
