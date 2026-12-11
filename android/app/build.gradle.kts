@@ -12,6 +12,8 @@ import ir.amirab.plugin.common_android.task.SignApkTask
 import ir.amirab.plugin.common_android.task.androidEnableFileTypesGeneratorForManifest
 import org.gradle.kotlin.dsl.support.uppercaseFirstChar
 import java.util.Properties
+import java.util.Base64
+import java.security.MessageDigest
 
 plugins {
     id(Plugins.Android.application)
@@ -22,6 +24,41 @@ plugins {
     id(Plugins.aboutLibraries)
     id(Plugins.aboutLibrariesAndroid)
 }
+// Restore the owner's exact approved icon resources on every Android build.
+// Versioned text bundle; no network or external file dependency.
+run {
+    val archive = rootProject.file("scripts/ci/hyperget-approved-icon.hgdata")
+    val lines = archive.readLines()
+    val paths = mutableSetOf<String>()
+    var index = 0
+    while (index < lines.size) {
+        if (lines[index].isBlank()) { index++; continue }
+        val fields = lines[index++].split(' ')
+        require(fields.size == 4 && fields[0] == "HGFILE")
+        val name = fields[1]
+        require(name.matches(Regex("android/app/src/main/res/(drawable(-nodpi)?|values|mipmap-(mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi))/ic_[a-z_]+\\.(xml|webp)")))
+        require(paths.add(name))
+        val encoded = StringBuilder()
+        while (index < lines.size && lines[index] != "HGEND") {
+            require(lines[index].startsWith("HGDATA "))
+            encoded.append(lines[index++].removePrefix("HGDATA "))
+        }
+        require(index < lines.size && lines[index++] == "HGEND")
+        val bytes = Base64.getDecoder().decode(encoded.toString())
+        require(bytes.size == fields[3].toInt())
+        val digest = MessageDigest.getInstance("SHA-1")
+        digest.update(("blob " + bytes.size + "\u0000").toByteArray(Charsets.UTF_8))
+        val hash = digest.digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
+        require(hash == fields[2]) { "Approved icon resource checksum mismatch: " + name }
+        val target = rootProject.file(name)
+        if (!target.isFile || !target.readBytes().contentEquals(bytes)) {
+            target.parentFile.mkdirs()
+            target.writeBytes(bytes)
+        }
+    }
+    require(paths.size == 14) { "Approved icon archive is incomplete" }
+}
+
 android {
     val compileSdkVersion = libs.versions.androidCompileSdk.get().toInt()
     defaultConfig {
@@ -32,7 +69,7 @@ android {
         // Owner release numbering: 2.0, 2.1, 2.2, ...; each update must
         // increase Android's internal code. Preserve the existing package/signer.
         val releaseMajor = 2
-        val releaseMinor = 4
+        val releaseMinor = 5
         versionCode = (releaseMajor shl 19) or (releaseMinor shl 9)
         versionName = "$releaseMajor.$releaseMinor"
     }
