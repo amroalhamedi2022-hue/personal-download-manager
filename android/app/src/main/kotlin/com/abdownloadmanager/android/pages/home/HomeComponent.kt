@@ -269,15 +269,22 @@ class HomeComponent(
     }
 
     private suspend fun resumeDownload(id: Long) {
-        if (!openProtectedDownload(id)) downloadSystem.userManualResume(id)
+        if (!openProtectedDownload(id, resume = true)) downloadSystem.userManualResume(id)
     }
 
-    private suspend fun openProtectedDownload(id: Long): Boolean {
+    fun resumeOrdinaryDownload(id: Long) {
+        scope.launch {
+            downloadSystem.releaseTransferProtectionForUser(id)
+            downloadSystem.userManualResume(id)
+        }
+    }
+
+    private suspend fun openProtectedDownload(id: Long, resume: Boolean = false): Boolean {
         val item = downloadSystem.getDownloadItemById(id)
             as? ir.amirab.downloader.downloaditem.http.HttpDownloadItem ?: return false
         val transferId = item.continuityProtectionId ?: return false
         clearSelection()
-        sendEffect(Effects.ResumeProtectedDownload(id, item.name, transferId))
+        sendEffect(Effects.ResumeProtectedDownload(id, item.name, transferId, resume))
         return true
     }
 
@@ -615,7 +622,7 @@ class HomeComponent(
 
     sealed interface Effects : BaseHomeComponent.Effects.PlatformEffects {
         data class OwnerOverride(val title: String, val warning: String, val proceed: () -> Unit) : Effects
-        data class ResumeProtectedDownload(val id: Long, val name: String, val transferId: String) : Effects
+        data class ResumeProtectedDownload(val id: Long, val name: String, val transferId: String, val resume: Boolean = false) : Effects
         data class ShareFiles(
             val files: List<File>,
         ) : Effects
