@@ -146,6 +146,11 @@ fun HomePage(component: HomeComponent) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val direction = LocalLayoutDirection.current
+    var showContinuity by remember { mutableStateOf(false) }
+    var showAssembly by remember { mutableStateOf(false) }
+    var selectedContinuityTask by remember { mutableStateOf<String?>(null) }
+    var continuitySource by remember { mutableStateOf<Triple<Long,String,String>?>(null) }
+    var protectedResume by remember { mutableStateOf<Pair<Long, String>?>(null) }
     HandleEffects(component) { effect ->
         when (effect) {
             is BaseHomeComponent.Effects.Common -> {
@@ -205,6 +210,12 @@ fun HomePage(component: HomeComponent) {
 
             is HomeComponent.Effects -> {
                 when (effect) {
+                    is HomeComponent.Effects.ResumeProtectedDownload -> {
+                        selectedContinuityTask = effect.transferId
+                        continuitySource = null
+                        protectedResume = effect.id to effect.name
+                        showContinuity = true
+                    }
                     is HomeComponent.Effects.ShareFiles -> {
                         AndroidIntentUtils.shareFiles(context, effect.files)
                     }
@@ -215,14 +226,14 @@ fun HomePage(component: HomeComponent) {
     }
     val isOverlayVisible by component.isOverlayVisible.collectAsState()
     val drawerOpen by component.isMainMenuShowing.collectAsState()
-    var showContinuity by remember { mutableStateOf(false) }
-    var showAssembly by remember { mutableStateOf(false) }
-    var selectedContinuityTask by remember { mutableStateOf<String?>(null) }
-    var continuitySource by remember { mutableStateOf<Triple<Long,String,String>?>(null) }
     var continuitySummary by remember { mutableStateOf<ir.amirab.downloader.continuity.ContinuityQueueSummary?>(null) }
     var importedContinuity by remember { mutableStateOf<List<ir.amirab.downloader.continuity.ContinuityQueueEntry>>(emptyList()) }
     var resumeContinuityOnOpen by remember { mutableStateOf(false) }
     val continuityRevision by com.abdownloadmanager.android.pages.continuity.AndroidContinuity.revision.collectAsState()
+    val transferPreferences = remember(context) { context.getSharedPreferences("continuity_home", 0) }
+    var hiddenTransfers by remember(transferPreferences) {
+        mutableStateOf(transferPreferences.getStringSet("hidden", emptySet()).orEmpty().toSet())
+    }
     // No store creation, background service, polling or hashing on an unused feature.
     // Refresh only when entering Home or closing a Continuity dialog.
     LaunchedEffect(showContinuity, showAssembly, continuityRevision) {
@@ -401,7 +412,14 @@ fun HomePage(component: HomeComponent) {
                                 .weight(1f),
                             contentPadding = params.paddingValues,
                             downloadErrorReasons = component.failedDownloads.collectAsState().value,
-                            continuityEntries = importedContinuity.filter { it.status != ir.amirab.downloader.continuity.ContinuityQueueStatus.SAVED_PREVIOUSLY },
+                            continuityEntries = importedContinuity.filter {
+                                it.id !in hiddenTransfers &&
+                                    it.status != ir.amirab.downloader.continuity.ContinuityQueueStatus.SAVED_PREVIOUSLY
+                            },
+                            onHideTransfer = { entry ->
+                                hiddenTransfers = hiddenTransfers + entry.id
+                                transferPreferences.edit().putStringSet("hidden", hiddenTransfers).apply()
+                            },
                             onContinuityItem = { entry, resume ->
                                 selectedContinuityTask = entry.id
                                 continuitySource = null
@@ -508,7 +526,7 @@ fun HomePage(component: HomeComponent) {
                         closeDrawer()
                         component.openSettings()
                     }
-                    DrawerItem(MyIcons.share, "Continuity" +
+                    DrawerItem(MyIcons.share, "Device transfer" +
                         (continuitySummary?.unfinished?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) {
                         closeDrawer()
                         selectedContinuityTask = null
@@ -543,17 +561,36 @@ fun HomePage(component: HomeComponent) {
 
     if (showContinuity) {
         com.abdownloadmanager.android.pages.continuity.ContinuityPanel(
-            existing = unfinished.map { it.id to it.name },
+            existing = unfinished.filterIsInstance<ir.amirab.downloader.monitor.RangeBasedProcessingDownloadItemState>()
+                .filter { it.contentLength > 0 && it.hasProgress && it.supportResume == true &&
+                    it.downloadLink.startsWith("http", ignoreCase = true) }
+                .map { it.id to it.name },
+            protectedResume = protectedResume,
+            hiddenFromHome = hiddenTransfers,
+            onShowOnHome = { id ->
+                hiddenTransfers = hiddenTransfers - id
+                transferPreferences.edit().putStringSet("hidden", hiddenTransfers).apply()
+            },
             initialTaskId = selectedContinuityTask,
             initialSource = continuitySource,
             resumeOnOpen = resumeContinuityOnOpen,
-            onDismiss = { showContinuity = false; continuitySource = null; resumeContinuityOnOpen = false },
+            onDismiss = {
+                showContinuity = false
+                continuitySource = null
+                protectedResume = null
+                resumeContinuityOnOpen = false
+            },
         )
     }
     if (showAssembly) {
         com.abdownloadmanager.android.pages.continuity.ContinuityPanel(
             existing = emptyList(),
             assemblyOnly = true,
+            hiddenFromHome = hiddenTransfers,
+            onShowOnHome = { id ->
+                hiddenTransfers = hiddenTransfers - id
+                transferPreferences.edit().putStringSet("hidden", hiddenTransfers).apply()
+            },
             initialTaskId = selectedContinuityTask,
             onDismiss = { showAssembly = false },
         )

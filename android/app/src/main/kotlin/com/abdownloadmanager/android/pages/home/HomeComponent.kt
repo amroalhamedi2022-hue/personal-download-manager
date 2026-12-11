@@ -174,6 +174,7 @@ class HomeComponent(
         openWith = ::openWith,
         requestDelete = ::requestDelete,
         onRequestShareFiles = ::shareFiles,
+        onResumeDownload = ::resumeDownload,
     )
 
     private fun shareFiles(finishedDownloads: List<CompletedDownloadItemState>) {
@@ -193,7 +194,9 @@ class HomeComponent(
 
     fun showDownloadDetails(item: IDownloadItemState) {
         if (item is ProcessingDownloadItemState) {
-            downloadDialogManager.openDownloadDialog(item.id)
+            scope.launch {
+                if (!openProtectedDownload(item.id)) downloadDialogManager.openDownloadDialog(item.id)
+            }
         } else {
             onItemClicked(item)
         }
@@ -218,9 +221,22 @@ class HomeComponent(
 
     suspend fun toggleDownload(dItem: ProcessingDownloadItemState) {
         when {
-            dItem.canBeResumed() -> downloadSystem.userManualResume(dItem.id)
+            dItem.canBeResumed() -> resumeDownload(dItem.id)
             dItem.canBePaused() -> downloadSystem.manualPause(dItem.id)
         }
+    }
+
+    private suspend fun resumeDownload(id: Long) {
+        if (!openProtectedDownload(id)) downloadSystem.userManualResume(id)
+    }
+
+    private suspend fun openProtectedDownload(id: Long): Boolean {
+        val item = downloadSystem.getDownloadItemById(id)
+            as? ir.amirab.downloader.downloaditem.http.HttpDownloadItem ?: return false
+        val transferId = item.continuityProtectionId ?: return false
+        clearSelection()
+        sendEffect(Effects.ResumeProtectedDownload(id, item.name, transferId))
+        return true
     }
 
     private val _selectedSort = homePageStorage.sortBy
@@ -556,6 +572,7 @@ class HomeComponent(
     }
 
     sealed interface Effects : BaseHomeComponent.Effects.PlatformEffects {
+        data class ResumeProtectedDownload(val id: Long, val name: String, val transferId: String) : Effects
         data class ShareFiles(
             val files: List<File>,
         ) : Effects

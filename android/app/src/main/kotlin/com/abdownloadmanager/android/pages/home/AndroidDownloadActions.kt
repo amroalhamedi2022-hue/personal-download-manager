@@ -11,6 +11,7 @@ import com.abdownloadmanager.shared.util.ui.icon.MyIcons
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.monitor.CompletedDownloadItemState
 import ir.amirab.downloader.monitor.IDownloadItemState
+import ir.amirab.downloader.monitor.ProcessingDownloadItemState
 import ir.amirab.downloader.monitor.statusOrFinished
 import ir.amirab.downloader.queue.QueueManager
 import ir.amirab.util.compose.action.buildMenu
@@ -36,6 +37,7 @@ class AndroidDownloadActions(
     openWith: (Long) -> Unit,
     requestDelete: (List<Long>) -> Unit,
     onRequestShareFiles: (ids: List<CompletedDownloadItemState>) -> Unit,
+    onResumeDownload: suspend (Long) -> Unit,
 ) : AbstractDownloadActions(
     scope = scope,
     downloadSystem = downloadSystem,
@@ -68,8 +70,19 @@ class AndroidDownloadActions(
         checkEnable = editDownloadAction.isEnabled,
         onActionPerformed = { editDownloadAction() },
     )
+    private val resumeDownloadAction = simpleAction(
+        title = Res.string.resume.asStringSource(),
+        icon = MyIcons.resume,
+        checkEnable = resumeAction.isEnabled,
+        onActionPerformed = {
+            scope.launch {
+                selections.value.filterIsInstance<ProcessingDownloadItemState>()
+                    .filter { it.canBeResumed() }.forEach { onResumeDownload(it.id) }
+            }
+        },
+    )
     private val mainOptions = buildMenu {
-        +resumeAction
+        +resumeDownloadAction
         +pauseAction
         +deleteAction
         +openDownloadDialogAction
