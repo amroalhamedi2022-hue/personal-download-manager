@@ -532,12 +532,6 @@ fun HomePage(component: HomeComponent) {
                         selectedContinuityTask = null
                         showContinuity = true
                     }
-                    DrawerItem(MyIcons.folder, "Assembly" +
-                        (continuitySummary?.pendingAssembly?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) {
-                        closeDrawer()
-                        selectedContinuityTask = null
-                        showAssembly = true
-                    }
                     Spacer(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(1.dp)
                         .background(myColors.onSurface.copy(alpha = .18f)))
                     Box {
@@ -584,7 +578,10 @@ fun HomePage(component: HomeComponent) {
     }
     if (showAssembly) {
         com.abdownloadmanager.android.pages.continuity.ContinuityPanel(
-            existing = emptyList(),
+            existing = unfinished.filterIsInstance<ir.amirab.downloader.monitor.RangeBasedProcessingDownloadItemState>()
+                .filter { it.contentLength > 0 && it.hasProgress && it.supportResume == true &&
+                    it.downloadLink.startsWith("http", ignoreCase = true) }
+                .map { it.id to it.name },
             assemblyOnly = true,
             hiddenFromHome = hiddenTransfers,
             onShowOnHome = { id ->
