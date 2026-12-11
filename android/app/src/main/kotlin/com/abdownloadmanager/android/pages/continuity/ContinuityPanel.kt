@@ -133,7 +133,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var unlockCode by remember { mutableStateOf("") }
     var exportCode by remember { mutableStateOf("") }
     var newJoint by remember { mutableStateOf(false) }
-    var newRemote by remember { mutableStateOf(false) }
     var newLink by remember { mutableStateOf("") }
     var newName by remember { mutableStateOf("") }
     var newPeers by remember { mutableStateOf("") }
@@ -663,6 +662,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val copyId = UUID.randomUUID().toString()
             val wasCaptured = withContext(Dispatchers.IO) { s.load(id) != null }
             var sent = false
+            val downloads = GlobalContext.get().get<com.abdownloadmanager.shared.util.DownloadSystem>()
+            val wasRunning = originalId?.let { downloads.getDownloadItemById(it)?.status == ir.amirab.downloader.downloaditem.DownloadStatus.Downloading } == true
             try {
                 showTransferQr(copyId, TransferQrPayload.Kind.MOVE) { active ->
                     active.serveMap(s, copyId, includeParts = true) {
@@ -691,6 +692,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             GlobalContext.get().get<DownloadManager>().releaseContinuityProtection(originalId, id)
                     }
                 }
+                if (originalId != null && wasRunning && (mode == TransferScreen.COPY || !sent))
+                    downloads.userManualResume(originalId)
                 refresh()
             }
             return
@@ -1023,6 +1026,16 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     TransferTile(TransferScreen.COPY, navigationEnabled, Modifier.fillMaxWidth()) {
                         sourceRequest = request.copy(third = "copy"); screen = TransferScreen.COPY
                     }
+                    ContinuityAction("Continue here", navigationEnabled && store != null) {
+                        confirmLocalRecovery = true
+                    }
+                    if (confirmLocalRecovery) {
+                        Text("Both devices may download the same remaining bytes.")
+                        ContinuityAction("Continue anyway", navigationEnabled) {
+                            runOperation { recoverOriginal(request.first, requireNotNull(store).deviceId + ":" + request.first) }
+                        }
+                        ContinuityAction("Cancel", navigationEnabled) { confirmLocalRecovery = false }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TransferTile(TransferScreen.HANDOFF, navigationEnabled, Modifier.weight(1f)) {
                             sourceRequest = request.copy(third = "handoff"); screen = TransferScreen.HANDOFF
@@ -1227,9 +1240,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     notice = "Device ID copied. This identifies an assignment; it is not an authentication secret."
                 }
                 Text("Import .hget to join a shared plan or update progress.")
-                ContinuityAction(if (newJoint && !newRemote) "Cancel new download" else "New shared download", !busy && !remoteListening && !liveRunning && store != null) {
-                    newJoint = !(newJoint && !newRemote)
-                    newRemote = false
+                ContinuityAction(if (newJoint) "Cancel new download" else "New shared download", !busy && !remoteListening && !liveRunning && store != null) {
+                    newJoint = !newJoint
                     newLink = ""; newName = ""; newPeers = ""
                 }
                 if (newJoint) {
@@ -1237,15 +1249,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     ContinuityInput(newLink, { newLink = it }, !busy)
                     Text("File name")
                     ContinuityInput(newName, { newName = it }, !busy)
-                    Text(if (newRemote) "Target device ID · all bytes assigned to this device"
-                        else "Other device IDs, separated by commas · equal initial split")
+                    Text("Other device IDs, separated by commas · equal initial split")
                     ContinuityInput(newPeers, { newPeers = it }, !busy)
-                    ContinuityAction(if (newRemote) "Create protected remote download passport" else "Create shared download and passport",
+                    ContinuityAction("Create shared download and passport",
                         !busy && newLink.isNotBlank() && newName.isNotBlank() && newPeers.isNotBlank()) {
                         val link = newLink.trim()
                         val name = newName.trim()
                         val peers = newPeers
-                        val remote = newRemote
                         runOperation {
                             val s = requireNotNull(store)
                             val result = withContext(Dispatchers.IO) {
@@ -1253,24 +1263,16 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                     .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
                                 val passport = ContinuitySourceProbe.create(client, link, name)
                                 val id = passport.manifest.downloadId
-                                if (remote) {
-                                    val target = peers.trim()
-                                    val created = s.createRemoteDownload(passport, target)
-                                    val doc = ContinuityPassportDocument(created.passport, created.jointPlan, freezes = created.freezes)
-                                    val sealed = ContinuityProtectedPassport.seal(doc, link)
-                                    Triple(id, sealed.bytes, sealed.code)
-                                } else {
-                                    val devices = listOf(JointDevice(s.deviceId)) + peers.split(',').map { JointDevice(it.trim()) }
-                                    require(devices.size in 2..32 && devices.map { it.id }.distinct().size == devices.size)
-                                    val created = ContinuityJointPlan.create(passport, devices, JointMode.EQUAL)
-                                    s.activateJointPlan(created)
-                                    Triple(id, s.exportPassport(id), "")
-                                }
+                                val devices = listOf(JointDevice(s.deviceId)) + peers.split(',').map { JointDevice(it.trim()) }
+                                require(devices.size in 2..32 && devices.map { it.id }.distinct().size == devices.size)
+                                val created = ContinuityJointPlan.create(passport, devices, JointMode.EQUAL)
+                                s.activateJointPlan(created)
+                                Triple(id, s.exportPassport(id), "")
                             }
                             selected = result.first
                             url = link
                             localVerified = null; showJointSetup = false
-                            newJoint = false; newRemote = false; newLink = ""; newName = ""; newPeers = ""
+                            newJoint = false; newLink = ""; newName = ""; newPeers = ""
                             exportCode = result.third; pendingExport = result.second
                             refresh()
                             save.launch("continuity.hget")
