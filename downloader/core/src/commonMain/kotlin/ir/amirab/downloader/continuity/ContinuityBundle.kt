@@ -51,16 +51,19 @@ object ContinuityBundle {
         val buffer = ByteArray(64 * 1024)
         for ((i, receipt) in available.withIndex()) {
             out.writeInt(indexes[i])
-            store.openLocalPart(id, receipt).use { input ->
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            store.openLocalPartForCopy(id, receipt).use { input ->
                 var remaining = receipt.range.length
                 while (remaining > 0L) {
                     val n = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
                     if (n <= 0) throw IOException("Part disappeared")
                     out.write(buffer, 0, n)
+                    digest.update(buffer, 0, n)
                     remaining -= n
                 }
                 if (input.read() != -1) throw IOException("Unexpected extra data")
             }
+            if (digest.digest().continuityHex() != receipt.sha256) throw IOException("Part checksum mismatch; recheck local parts")
         }
         out.flush()
         return available.sumOf { it.range.length }
