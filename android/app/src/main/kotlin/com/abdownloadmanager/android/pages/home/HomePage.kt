@@ -210,6 +210,13 @@ fun HomePage(component: HomeComponent) {
 
             is HomeComponent.Effects -> {
                 when (effect) {
+                    is HomeComponent.Effects.OwnerOverride -> {
+                        showConfirmPrompt = ConfirmPromptState(
+                            title = effect.title.asStringSource(),
+                            description = effect.warning.asStringSource(),
+                            onConfirm = effect.proceed,
+                        )
+                    }
                     is HomeComponent.Effects.ResumeProtectedDownload -> {
                         selectedContinuityTask = effect.transferId
                         continuitySource = null
