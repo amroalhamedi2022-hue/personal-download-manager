@@ -98,13 +98,13 @@ internal fun DownloadList(
                     ContinuityQueueStatus.AWAITING_ASSEMBLY -> "Ready to assemble"
                     ContinuityQueueStatus.SAVED_PREVIOUSLY -> "Saved"
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)
+                Column(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=2.dp)
                     .hyperGetGlass(16.dp,surface=GlassSurface.Row)
-                    .clickable { onContinuityItem(entry,false) }.padding(horizontal = 12.dp, vertical = 4.dp),
+                    .clickable { onContinuityItem(entry,false) }.padding(horizontal = 10.dp, vertical = 2.dp),
                     verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(entry.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.size(48.dp)
+                        Box(Modifier.size(44.dp)
                             .clickable { onHideTransfer(entry) }
                             .semantics { contentDescription = "Hide transfer from Home" },
                             contentAlignment = Alignment.Center) {
@@ -113,12 +113,12 @@ internal fun DownloadList(
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text("${continuitySize(entry.downloadedBytes)} / ${continuitySize(entry.totalBytes)} · $status",
-                            modifier=Modifier.weight(1f),maxLines=2)
+                            modifier=Modifier.weight(1f),maxLines=1, overflow = TextOverflow.Ellipsis)
                         if(entry.status==ContinuityQueueStatus.READY || entry.status==ContinuityQueueStatus.PAUSED ||
                             entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) {
                             Text(if(entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) "Assemble" else "Resume",
                                 Modifier.hyperGetGlass(10.dp,surface=GlassSurface.Control)
-                                    .clickable { onContinuityItem(entry,true) }.padding(horizontal = 9.dp, vertical = 7.dp))
+                                    .clickable { onContinuityItem(entry,true) }.padding(horizontal = 9.dp, vertical = 4.dp))
                         }
                     }
                     Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)).background(myColors.surface)) {
