@@ -794,11 +794,18 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (supportsFiveGhz && qrPayload == null &&
                 screen in setOf(TransferScreen.SEND, TransferScreen.CONTEXT, TransferScreen.HANDOFF,
                     TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS)) {
-                ContinuityAction(if (useFiveGhz) "Connection · Wi-Fi Direct 5 GHz" else "Connection · Shared Wi-Fi",
-                    navigationEnabled) {
-                    if (useFiveGhz) useFiveGhz = false
-                    else if (hasPermission(NEARBY_WIFI_PERMISSION)) useFiveGhz = true
-                    else wifiPermission.launch(NEARBY_WIFI_PERMISSION)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        ContinuityAction(if (useFiveGhz) "Shared Wi-Fi" else "Shared Wi-Fi ✓", navigationEnabled) {
+                            useFiveGhz = false
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        ContinuityAction(if (useFiveGhz) "5 GHz Wi-Fi Direct ✓" else "5 GHz Wi-Fi Direct", navigationEnabled) {
+                            if (hasPermission(NEARBY_WIFI_PERMISSION)) useFiveGhz = true
+                            else wifiPermission.launch(NEARBY_WIFI_PERMISSION)
+                        }
+                    }
                 }
             }
             qrPayload?.let { payload ->
