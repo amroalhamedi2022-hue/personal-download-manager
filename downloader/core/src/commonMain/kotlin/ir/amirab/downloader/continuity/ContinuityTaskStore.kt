@@ -301,10 +301,13 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             require((newClaims - priorClaims).none { it.deviceId == deviceId }) { "Unknown local claims" }
             val merged = (priorClaims + newClaims).toList().sortedWith(
                 compareBy<ContinuityReceipt> { it.range.start }.thenBy { it.deviceId })
-            require(document.freezes.filter { it.deviceId == deviceId }.all { it in old.freezes }) {
+            require(document.freezes.filter { it.deviceId == deviceId }.all { it in old.freezes || merged.any { receipt -> receipt.deviceId == deviceId && receipt.manualResume } }) {
                 "Only this device may freeze its local allocation"
             }
-            val freezes = mergeFreezes(old.freezes, document.freezes)
+            // A manually resumed worker may invalidate its former stop acknowledgement.
+            // Keep legacy strict freeze behavior for ordinary shared downloads.
+            val resumed = merged.filter { it.manualResume }.map { it.deviceId }.toSet()
+            val freezes = mergeFreezes(old.freezes.filterNot { it.deviceId in resumed }, document.freezes.filterNot { it.deviceId in resumed })
             if (merged.toSet() == priorClaims) {
                 if (old.jointPlan != null && freezes == old.freezes) return old
                 return old.copy(jointPlan = plan, freezes = freezes).also { persist(it) }
@@ -458,11 +461,12 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
      * clear it. Remote commands are authorized by the separate trusted
      * control session; a resume never bypasses a frozen allocation. */
     @Synchronized
-    fun setLocalPaused(id: String, paused: Boolean): ContinuityTaskState {
+    fun setLocalPaused(id: String, paused: Boolean, manualResume: Boolean = false): ContinuityTaskState {
         val state = requireNotNull(load(id))
-        if (!paused) check(state.freezes.none { it.deviceId == deviceId }) { "Allocation is frozen" }
-        if (state.localPaused == paused) return state
-        return state.copy(localPaused = paused).also { persist(it) }
+        if (!paused && !manualResume) check(state.freezes.none { it.deviceId == deviceId }) { "Allocation is frozen" }
+        val freezes = if (!paused && manualResume) state.freezes.filterNot { it.deviceId == deviceId } else state.freezes
+        if (state.localPaused == paused && freezes == state.freezes) return state
+        return state.copy(localPaused = paused, freezes = freezes).also { persist(it) }
     }
 
     @Synchronized
@@ -494,13 +498,14 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
      * a false completed receipt. Do not reuse or delete orphan data implicitly.
      */
     @Synchronized
-    fun fetchNext(id: String, currentUrl: String, fetcher: ContinuityRangeFetcher): ContinuityTaskState {
+    fun fetchNext(id: String, currentUrl: String, fetcher: ContinuityRangeFetcher, manualResume: Boolean = false): ContinuityTaskState {
         val state = requireNotNull(load(id))
         val passport = state.passport
         val coverage = passport.validate()
         if (state.localPaused) return state
         check(state.freezes.none { it.deviceId == deviceId }) { "Allocation is frozen; import a successor plan" }
-        val range = if (state.jointPlan != null) state.jointPlan.nextRange(deviceId, coverage) ?: return state
+        val range = if (state.jointPlan != null) (state.jointPlan.nextRange(deviceId, coverage)
+            ?: if (manualResume) state.jointPlan.nextRange(deviceId, coverage, allMissing = true) else null) ?: return state
         else {
             val missing = coverage.missing().firstOrNull() ?: return state
             ContinuityRange(missing.start, missing.start + minOf(missing.length, ContinuityJointPlan.CHUNK))
@@ -509,7 +514,8 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         require(passport.manifest.receipts.size < ContinuityCoverage.MAX_RECEIPTS)
         val fileId = UUID.randomUUID().toString()
         val started = System.nanoTime()
-        val receipt = fetcher.fetch(passport, currentUrl, range, deviceId, fileFor(id, fileId))
+        val fetched = fetcher.fetch(passport, currentUrl, range, deviceId, fileFor(id, fileId))
+        val receipt = if (manualResume && state.jointPlan?.accepts(fetched) == false) fetched.copy(manualResume = true) else fetched
         val elapsed = (System.nanoTime() - started).coerceAtLeast(1L)
         val sample = (range.length.toDouble() * 1_000_000_000.0 / elapsed).toLong().coerceAtLeast(1L)
         val measured = if (state.measuredBytesPerSecond == 0L) sample
