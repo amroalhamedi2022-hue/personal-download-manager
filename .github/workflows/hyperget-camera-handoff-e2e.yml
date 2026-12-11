@@ -1,7 +1,6 @@
 name: HyperGet Android 13 camera and handoff
 on:
-  push:
-    branches: [qa/hyperget-camera-handoff]
+  # APK/emulator builds are explicitly started after owner approval.
   workflow_dispatch:
 permissions:
   contents: read
