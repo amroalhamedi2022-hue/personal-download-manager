@@ -515,7 +515,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val fileId = UUID.randomUUID().toString()
         val started = System.nanoTime()
         val fetched = fetcher.fetch(passport, currentUrl, range, deviceId, fileFor(id, fileId))
-        val receipt = if (manualResume && state.jointPlan?.accepts(fetched) == false) fetched.copy(manualResume = true) else fetched
+        val receipt = if (manualResume && state.jointPlan != null) fetched.copy(manualResume = true) else fetched
         val elapsed = (System.nanoTime() - started).coerceAtLeast(1L)
         val sample = (range.length.toDouble() * 1_000_000_000.0 / elapsed).toLong().coerceAtLeast(1L)
         val measured = if (state.measuredBytesPerSecond == 0L) sample
