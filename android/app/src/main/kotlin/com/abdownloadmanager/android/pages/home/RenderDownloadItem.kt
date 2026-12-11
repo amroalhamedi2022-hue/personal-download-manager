@@ -76,19 +76,19 @@ fun RenderDownloadItem(
     WithContentColor(myColors.onSurface) {
         Column(
             modifier.fillMaxWidth()
-                .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 4.dp)
-                .hyperGetGlass(radius = if (tablet) 24.dp else 18.dp, selected = checked == true)
+                .padding(horizontal = if (tablet) 12.dp else 10.dp, vertical = 2.dp)
+                .hyperGetGlass(radius = if (tablet) 20.dp else 16.dp, selected = checked == true)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 8.dp),
+                .padding(horizontal = if (tablet) 12.dp else 10.dp, vertical = 5.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (checked != null) {
                     CheckBox(value = checked, onValueChange = { onLongClick() }, size = 18.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                RenderFileIcon(downloadItem, fileIconProvider, if (tablet) 42.dp else 36.dp)
-                Spacer(Modifier.width(if (tablet) 14.dp else 8.dp))
-                Text(downloadItem.name, fontSize = myTextSizes.lg,
+                RenderFileIcon(downloadItem, fileIconProvider, if (tablet) 36.dp else 32.dp)
+                Spacer(Modifier.width(if (tablet) 10.dp else 7.dp))
+                Text(downloadItem.name, fontSize = myTextSizes.base,
                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f))
                 if (checked == null) {
@@ -100,7 +100,7 @@ fun RenderDownloadItem(
                             if (canPause) MyIcons.pause else MyIcons.resume,
                             myStringResource(if (canPause) Res.string.pause else Res.string.resume),
                             Modifier.hyperGetGlass(13.dp, surface = GlassSurface.Control)
-                                .clickable(onClick = onQuickAction).padding(12.dp).size(20.dp),
+                                .clickable(onClick = onQuickAction).size(44.dp).padding(12.dp),
                         )
                     }
                     Spacer(Modifier.width(8.dp))
@@ -108,11 +108,11 @@ fun RenderDownloadItem(
                 }
             }
             val progress = downloadItem.downloadFraction()
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RenderProgressBar(
                     downloadItem,
-                    Modifier.weight(1f).height(if (tablet) 17.dp else 14.dp).semantics {
+                    Modifier.weight(1f).height(if (tablet) 13.dp else 11.dp).semantics {
                         progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
                             ?: ProgressBarRangeInfo.Indeterminate
                     },
@@ -123,7 +123,7 @@ fun RenderDownloadItem(
                         modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
                 }
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(3.dp))
             RenderSubTexts(downloadItem, errorReason)
         }
     }
@@ -134,7 +134,7 @@ internal fun HomeOverflow(onClick: () -> Unit) {
     val label = myStringResource(Res.string.hyperget_download_actions)
     val color = myColors.onSurface
     Box(
-        Modifier.size(46.dp).hyperGetGlass(13.dp, surface = GlassSurface.Control)
+        Modifier.size(44.dp).hyperGetGlass(12.dp, surface = GlassSurface.Control)
             .clickable(onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
@@ -190,7 +190,7 @@ fun RenderSubTexts(itemState: IDownloadItemState, errorReason: DownloadErrorReas
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.hyperGetGlass(14.dp, surface = GlassSurface.Control)
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                        .padding(horizontal = 7.dp, vertical = 1.dp)
                 ) {
                     RenderCenterSubText(itemState, errorReason, Modifier)
                 }
@@ -348,7 +348,7 @@ private fun RenderFileIcon(
     MyIcon(
         icon = fileIconProvider.rememberIcon(downloadItem.name),
         contentDescription = null,
-        modifier = Modifier.size(badgeSize).hyperGetGlass(15.dp, surface = GlassSurface.Control).padding(11.dp),
+        modifier = Modifier.size(badgeSize).hyperGetGlass(15.dp, surface = GlassSurface.Control).padding(7.dp),
     )
 }
 
