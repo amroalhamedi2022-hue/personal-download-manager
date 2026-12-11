@@ -172,10 +172,52 @@ class HomeComponent(
         categoryManager = categoryManager,
         openFile = ::openFile,
         openWith = ::openWith,
-        requestDelete = ::requestDelete,
+        requestDelete = ::requestOwnerDelete,
         onRequestShareFiles = ::shareFiles,
         onResumeDownload = ::resumeDownload,
+        onRestartDownloads = ::requestOwnerRestart,
+        onEditDownload = ::requestOwnerEdit,
     )
+
+    private suspend fun hasProtectedDownloads(ids: List<Long>): Boolean = ids.any { id ->
+        (downloadSystem.getDownloadItemById(id) as? ir.amirab.downloader.downloaditem.http.HttpDownloadItem)?.continuityProtectionId != null
+    }
+
+    private fun requestOwnerDelete(ids: List<Long>) {
+        scope.launch {
+            if (hasProtectedDownloads(ids)) sendEffect(Effects.OwnerOverride("Delete protected downloads?", "Other devices may lose access to their saved parts.") { requestDelete(ids) })
+            else requestDelete(ids)
+        }
+    }
+
+    override suspend fun beforeConfirmedDelete(id: Long) {
+        downloadSystem.releaseTransferProtectionForUser(id)
+    }
+
+    private fun requestOwnerRestart(ids: List<Long>) {
+        scope.launch {
+            val action: () -> Unit = { scope.launch {
+                for (id in ids) {
+                    downloadSystem.releaseTransferProtectionForUser(id)
+                    downloadSystem.reset(id)
+                    downloadSystem.userManualResume(id)
+                }
+            }; Unit }
+            if (hasProtectedDownloads(ids)) sendEffect(Effects.OwnerOverride("Restart protected downloads?", "Restart discards existing progress. Other devices may lose access to those parts.", action))
+            else action()
+        }
+    }
+
+    private fun requestOwnerEdit(id: Long) {
+        scope.launch {
+            val action: () -> Unit = { scope.launch {
+                downloadSystem.releaseTransferProtectionForUser(id)
+                editDownloadDialogManager.openEditDownloadDialog(id)
+            }; Unit }
+            if (hasProtectedDownloads(listOf(id))) sendEffect(Effects.OwnerOverride("Edit protected download?", "Changing its source or location may invalidate the transfer on other devices.", action))
+            else action()
+        }
+    }
 
     private fun shareFiles(finishedDownloads: List<CompletedDownloadItemState>) {
         finishedDownloads.mapNotNull {
@@ -572,6 +614,7 @@ class HomeComponent(
     }
 
     sealed interface Effects : BaseHomeComponent.Effects.PlatformEffects {
+        data class OwnerOverride(val title: String, val warning: String, val proceed: () -> Unit) : Effects
         data class ResumeProtectedDownload(val id: Long, val name: String, val transferId: String) : Effects
         data class ShareFiles(
             val files: List<File>,
