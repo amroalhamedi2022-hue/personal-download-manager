@@ -62,11 +62,28 @@ class Phone:
         time.sleep(.55)
 
     def shot(self, name):
-        data = self.adb('exec-out', 'screencap', '-p')
-        assert data.startswith(b'\x89PNG\r\n\x1a\n')
         path = evidence / f'{name}.png'
-        path.write_bytes(data)
-        return path
+        remote = '/data/local/tmp/hyperget-qa-screen.png'
+        errors = []
+        for attempt in range(3):
+            try:
+                if attempt == 1:
+                    # Avoid a blocked exec-out stream; capture on-device and pull.
+                    self.adb('shell', 'screencap', '-p', remote, timeout=25)
+                    self.adb('pull', remote, str(path), timeout=20)
+                    data = path.read_bytes()
+                else:
+                    data = self.adb('exec-out', 'screencap', '-p', timeout=25)
+                if not data.startswith(b'\x89PNG\r\n\x1a\n') or not data.endswith(b'IEND\xaeB\x60\x82'):
+                    raise ValueError('incomplete PNG screenshot')
+                path.write_bytes(data)
+                return path
+            except (subprocess.SubprocessError, OSError, ValueError) as exc:
+                errors.append(str(exc))
+                path.unlink(missing_ok=True)
+                print(f'{self.serial}: screenshot {name}, attempt {attempt+1}: {exc}', flush=True)
+                time.sleep(2)
+        raise RuntimeError(f'{self.serial}: screenshot {name} failed: {errors}')
 
     def back(self):
         self.adb('shell', 'input', 'keyevent', '4')
