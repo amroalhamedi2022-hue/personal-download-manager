@@ -140,7 +140,11 @@ class ContinuityTaskStoreTest {
                 store.verifySavedAssembly("id", result) { ByteArrayInputStream(data.copyOf(99)) }
             }
             assertEquals(null, store.load("id")?.lastAssembly)
+            assertFailsWith<IllegalArgumentException> { store.recordCopiedAssembly("id", result, 99L) }
+            val normalSave = store.recordCopiedAssembly("id", result, 100L)
+            assertFalse(normalSave.readbackVerified)
             val record = store.verifySavedAssembly("id", result) { target.inputStream() }
+            assertTrue(record.readbackVerified)
             store = ContinuityTaskStore(root, "phone")
             assertEquals(record, store.load("id")?.lastAssembly)
             assertEquals(hash(data), record.sha256)
