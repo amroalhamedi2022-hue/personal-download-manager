@@ -392,16 +392,17 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
     /** Explicit independent recovery. Copy only locally verified bytes into a fresh
      * identity, without changing the shared allocation or claiming remote bytes. */
     @Synchronized
-    fun forkIndependent(id: String): ContinuityTaskState {
+    fun forkIndependent(id: String, newId: String = UUID.randomUUID().toString()): ContinuityTaskState {
         val state = requireNotNull(load(id))
-        val receipts = verifiedLocalReceipts(id, state)
-        val newId = UUID.randomUUID().toString()
+        require(newId != id && load(newId) == null)
+        val receipts = availableLocalReceipts(id, state)
+        val copiedReceipts = receipts.map { it.copy(deviceId = deviceId) }
         val passport = state.passport.copy(manifest = state.passport.manifest.copy(
-            downloadId = newId, generation = 1, receipts = receipts))
+            downloadId = newId, generation = 1, receipts = copiedReceipts))
         persist(ContinuityTaskState(passport))
         try {
-            for (receipt in receipts) {
-                receivePart(newId, receipt) { openLocalPart(id, receipt) }
+            for ((index, receipt) in receipts.withIndex()) {
+                receivePart(newId, copiedReceipts[index]) { openLocalPartForCopy(id, receipt) }
             }
             return requireNotNull(load(newId))
         } catch (e: Exception) {
@@ -607,7 +608,39 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val state = requireNotNull(load(id))
         val doc = ContinuityDocumentCodec.encode(ContinuityPassportDocument(state.passport,state.jointPlan,
             freezes = state.freezes))
-        return TransferSnapshot(doc,verifiedLocalReceipts(id,state))
+        return TransferSnapshot(doc,availableLocalReceipts(id,state))
+    }
+
+    /** Cheap inventory; length is not a checksum. The receiving writer or assembler
+     * verifies the digest in its normal streaming pass. */
+    private fun availableLocalReceipts(id: String, state: ContinuityTaskState): List<ContinuityReceipt> {
+        val copied = state.localParts.filter {
+            val f = fileFor(id, it.fileId)
+            f.isFile && f.length() == it.receipt.range.length
+        }.map { it.receipt }
+        val originals = state.originalSource?.let {
+            val f = File(it.absolutePath)
+            if (f.isFile && f.length() == state.passport.manifest.fileSize) it.receipts else emptyList()
+        }.orEmpty()
+        return (copied + originals).distinctBy { it.range }
+    }
+
+    @Synchronized
+    fun availableLocalBytes(id: String): Long =
+        availableLocalReceipts(id, requireNotNull(load(id))).sumOf { it.range.length }
+
+    @Synchronized
+    internal fun openLocalPartForCopy(id: String, receipt: ContinuityReceipt): InputStream {
+        val state = requireNotNull(load(id))
+        require(receipt in state.passport.manifest.receipts)
+        val local = state.localParts.firstOrNull { it.receipt.range == receipt.range && it.receipt.sha256 == receipt.sha256 }
+        if (local != null) {
+            val f = fileFor(id, local.fileId)
+            if (f.isFile && f.length() == receipt.range.length) return f.inputStream()
+        }
+        val original = state.originalSource?.receipts?.firstOrNull { it.range == receipt.range && it.sha256 == receipt.sha256 }
+            ?: throw IOException("Part not present locally")
+        return openOriginal(state, original)
     }
 
     private fun verifiedLocalReceipts(id: String, state: ContinuityTaskState): List<ContinuityReceipt> {
@@ -682,7 +715,7 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         val result = ContinuityResumableAssembly.prepare(state.passport.manifest, stage, { receipt ->
             val local = copied[receipt.range]
             val original = originals[receipt.range]
-            if (local != null && local.receipt.sha256 == receipt.sha256 && verifyPart(id, local)) {
+            if (local != null && local.receipt.sha256 == receipt.sha256 && fileFor(id, local.fileId).let { it.isFile && it.length() == receipt.range.length }) {
                 fileFor(id, local.fileId).inputStream()
             } else if (original != null && original.sha256 == receipt.sha256) {
                 // The assembly primitive checks the digest as it copies.
