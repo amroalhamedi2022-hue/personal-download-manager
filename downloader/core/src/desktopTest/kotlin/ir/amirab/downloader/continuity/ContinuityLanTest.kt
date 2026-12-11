@@ -11,6 +11,38 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
 class ContinuityLanTest {
+    @Test fun ordinaryFilesUseAuthenticatedStreamWithoutDownloadRecords() {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val bytes = ByteArray(300_001) { (it * 17).toByte() }
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val sender = executor.submit {
+                    offer.serveFiles("files") { output ->
+                        output.writeInt(bytes.size)
+                        output.write(bytes)
+                    }
+                }
+                val received = ContinuityLan.receiveFiles("files", offer.code) { input ->
+                    ByteArray(input.readInt()).also(input::readFully)
+                }
+                assertContentEquals(bytes, received)
+                sender.get(10, TimeUnit.SECONDS)
+            }
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val sender = executor.submit {
+                    offer.serveFiles("files") { output -> output.writeInt(123) }
+                }
+                assertFails {
+                    ContinuityLan.receiveFiles("files", offer.code) { input ->
+                        assertEquals(123, input.readInt())
+                        error("Receiver save failed")
+                    }
+                }
+                assertFails { sender.get(10, TimeUnit.SECONDS) }
+            }
+        } finally { executor.shutdownNow() }
+    }
+
     @Test fun encryptedLoopbackTransfersOriginalRangesAndRejectsWrongInvitation() {
         val root = Files.createTempDirectory("continuity-lan").toFile()
         val executor = Executors.newSingleThreadExecutor()
