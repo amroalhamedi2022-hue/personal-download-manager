@@ -856,7 +856,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val state = s.load(transferId)
             if (state != null && state.jointPlan == null && state.freezes.isEmpty() &&
                 state.originalSource != null && state.localParts.isEmpty() && state.lastAssembly == null &&
-                state.passport.manifest.receipts.toSet() == state.originalSource.receipts.toSet()) {
+                state.passport.manifest.receipts.toSet() == state.originalSource?.receipts?.toSet()) {
                 s.retireUnsharedOriginal(transferId)
             }
         }
