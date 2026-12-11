@@ -115,6 +115,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     val uiAssembly = screen in setOf(TransferScreen.SEND_PARTS, TransferScreen.ASSEMBLE) ||
         (showAdvanced && assemblyOnly)
     var confirmLocalRecovery by remember { mutableStateOf(false) }
+    var confirmIndependentResume by remember { mutableStateOf(false) }
     var taskFilter by remember { mutableStateOf("All") }
     var taskSearch by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
@@ -569,6 +570,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         showJointSetup = false
         confirmHandoff = false
         confirmLocalRecovery = false
+        confirmIndependentResume = false
         showLinkEditor = false
         taskFilter = "All"
         taskSearch = ""
@@ -770,7 +772,16 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
 
     suspend fun recoverOriginal(id: Long, transferId: String) {
         val s = requireNotNull(store)
-        withContext(Dispatchers.IO) { s.retireUnsharedOriginal(transferId) }
+        // The owner explicitly accepts the risk. Retire an unshared capture when possible;
+        // preserve shared metadata instead of requiring another device's authorization.
+        withContext(Dispatchers.IO) {
+            val state = s.load(transferId)
+            if (state != null && state.jointPlan == null && state.freezes.isEmpty() &&
+                state.originalSource != null && state.localParts.isEmpty() && state.lastAssembly == null &&
+                state.passport.manifest.receipts.toSet() == state.originalSource.receipts.toSet()) {
+                s.retireUnsharedOriginal(transferId)
+            }
+        }
         val manager = GlobalContext.get().get<DownloadManager>()
         manager.releaseContinuityProtection(id, transferId)
         GlobalContext.get().get<com.abdownloadmanager.shared.util.DownloadSystem>().userManualResume(id)
@@ -841,11 +852,13 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (protectedResume != null && initialTaskId != null && current == null &&
                 store != null && !showTaskList && screen == TransferScreen.RESUME) {
                 Text(protectedResume.second, fontSize = 20.sp)
-                Text("The transfer record is unavailable. If no other device uses these parts, resume here.")
+                Text("The transfer record is unavailable. Resuming here may invalidate parts used by another device.")
                 ContinuityAction("Resume on this device", navigationEnabled) { confirmLocalRecovery = true }
                 if (confirmLocalRecovery) {
                     ContinuityAction("Confirm resume", navigationEnabled) {
                         runOperation { recoverOriginal(protectedResume.first, initialTaskId) }
+                    }
+                    ContinuityAction("Cancel", navigationEnabled) { confirmLocalRecovery = false
                     }
                 }
             }
@@ -1383,16 +1396,16 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     })
                 val recoveryId = m.downloadId.takeIf { it.startsWith("${store?.deviceId}:") }
                     ?.substringAfterLast(':')?.toLongOrNull()
-                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT) || (showAdvanced && !uiAssembly)) && plan == null && current.originalSource != null && recoveryId != null) {
+                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT) || (showAdvanced && !uiAssembly)) && current.originalSource != null && recoveryId != null) {
                     ContinuityAction("Resume on this device", !busy && !remoteListening && !liveRunning) { confirmLocalRecovery = true }
                     if (confirmLocalRecovery) {
-                        Text("Confirm that no other device received a passport or parts.")
-                        ContinuityAction("Confirm local recovery", !busy) {
+                        Text("Continuing here may duplicate downloads or invalidate the other device’s saved parts.")
+                        ContinuityAction("Continue anyway", !busy) {
                             runOperation {
                                 recoverOriginal(recoveryId, m.downloadId)
                             }
                         }
-                        ContinuityAction("Keep protected", !busy) { confirmLocalRecovery = false }
+                        ContinuityAction("Cancel", !busy) { confirmLocalRecovery = false }
                     }
                 }
                 if ((screen == TransferScreen.RESUME || (showAdvanced && !uiAssembly)) && !coverage.allBytesClaimed && !frozen && (plan == null || myNext != null)) {
@@ -1405,6 +1418,34 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         runOperation(allowLive = true) { downloadAssigned(m.downloadId, link, clearPause = true) }
                     }
                     if (url.isNotBlank() && !activeDownload) ContinuityAction(if (showLinkEditor) "Hide link" else "Update link", !busy) { showLinkEditor = !showLinkEditor }
+                }
+                if (screen == TransferScreen.RESUME && !coverage.allBytesClaimed && plan != null && (frozen || myNext == null)) {
+                    ContinuityAction("Resume independently", navigationEnabled) { confirmIndependentResume = true }
+                    if (confirmIndependentResume) {
+                        Text("This creates a separate download from verified local parts. Missing remote parts will be downloaded again; extra storage and data may be used.")
+                        if (url.isBlank()) ContinuityInput(url, { url = it }, navigationEnabled)
+                        ContinuityAction("Continue anyway", navigationEnabled && url.isNotBlank()) {
+                            val link = url
+                            confirmIndependentResume = false
+                            runOperation {
+                                val s = requireNotNull(store)
+                                val source = sourceFor(m.downloadId)?.copy(url = link.trim()) ?: ContinuitySourceContext(link.trim())
+                                source.validate(current.passport)
+                                val fork = withContext(Dispatchers.IO) {
+                                    val newTask = s.forkIndependent(m.downloadId)
+                                    try { sourceVault.save(newTask.passport.manifest.downloadId, source) }
+                                    catch (e: Exception) { s.deleteLocalTask(newTask.passport.manifest.downloadId); throw e }
+                                    newTask
+                                }
+                                selected = fork.passport.manifest.downloadId
+                                showTaskList = false
+                                localVerified = null
+                                refresh()
+                                downloadAssigned(fork.passport.manifest.downloadId, link, clearPause = true)
+                            }
+                        }
+                        ContinuityAction("Cancel", navigationEnabled) { confirmIndependentResume = false }
+                    }
                 }
                 if (screen == TransferScreen.RESUME && !busy && frozen) {
                     Text("The remaining download is assigned to the other device. Send it your saved parts or download together again from that device.")
