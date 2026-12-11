@@ -389,6 +389,27 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         }.getOrDefault(false)
     }
 
+    /** Explicit independent recovery. Copy only locally verified bytes into a fresh
+     * identity, without changing the shared allocation or claiming remote bytes. */
+    @Synchronized
+    fun forkIndependent(id: String): ContinuityTaskState {
+        val state = requireNotNull(load(id))
+        val receipts = verifiedLocalReceipts(id, state)
+        val newId = UUID.randomUUID().toString()
+        val passport = state.passport.copy(manifest = state.passport.manifest.copy(
+            downloadId = newId, generation = 1, receipts = receipts))
+        persist(ContinuityTaskState(passport))
+        try {
+            for (receipt in receipts) {
+                receivePart(newId, receipt) { openLocalPart(id, receipt) }
+            }
+            return requireNotNull(load(newId))
+        } catch (e: Exception) {
+            runCatching { deleteLocalTask(newId) }
+            throw e
+        }
+    }
+
     @Synchronized
     fun exportPassport(id: String): ByteArray =
         requireNotNull(load(id)).let { state ->
