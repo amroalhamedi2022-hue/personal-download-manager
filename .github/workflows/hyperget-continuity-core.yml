@@ -1,9 +1,10 @@
 name: HyperGet Continuity core tests
 on:
   push:
-    branches: ['feature/hyperget-continuity']
+    branches: ['feature/hyperget-continuity', 'qa/hyperget-camera-handoff']
     paths:
       - 'downloader/core/src/**'
+      - 'android/app/src/main/**'
       - '.github/workflows/hyperget-continuity-core.yml'
   workflow_dispatch:
 permissions:
