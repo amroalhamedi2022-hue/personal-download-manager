@@ -113,9 +113,11 @@ object ContinuityLan {
                     val length = inbound.readInt()
                     require(length in 1..512)
                     require(ByteArray(length).also(inbound::readFully).decodeToString(throwOnInvalidSequence = true) == id)
-                    require(inbound.readInt() == -8 && inbound.read() == -1)
+                    require(inbound.readInt() == -8)
                     write(DataOutputStream(outbound))
                     outbound.finish()
+                    // The sender reports success only after the receiver saved the files.
+                    require(inbound.readInt() == 1 && inbound.read() == -1)
                 } finally {
                     synchronized(this) { peer = null }
                 }
@@ -453,8 +455,12 @@ object ContinuityLan {
                 val encodedId = id.encodeToByteArray()
                 require(encodedId.size in 1..512)
                 req.writeInt(encodedId.size); req.write(encodedId); req.writeInt(-8)
+                outbound.flush()
+                val result = read(inbound)
+                require(inbound.read() == -1)
+                req.writeInt(1)
                 outbound.finish()
-                return read(inbound)
+                return result
             }
         } finally { secret.fill(0) }
     }
