@@ -1,13 +1,4 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M27,21H81Q87,21 87,27V81Q87,87 81,87H27Q21,87 21,81V27Q21,21 27,21Z" android:strokeColor="#475B70" android:strokeWidth="0.65">
-        <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="23" android:startY="22" android:endX="85" android:endY="87"><item android:offset="0" android:color="#29313E"/><item android:offset="0.45" android:color="#131B26"/><item android:offset="1" android:color="#080D15"/></gradient></aapt:attr>
-    </path>
-    <path android:pathData="M27,23H81Q85,23 85,27" android:fillColor="#00000000" android:strokeColor="#74818D" android:strokeAlpha="0.55" android:strokeWidth="0.7" android:strokeLineCap="round"/>
-    <path android:pathData="M33,32C45,23 68,24 78,37M30,68C33,77 40,81 49,81" android:fillColor="#00000000" android:strokeColor="#487B89" android:strokeAlpha="0.65" android:strokeWidth="1.2" android:strokeLineCap="round"/>
-    <path android:pathData="M47,32Q47,30 49,30H59Q61,30 61,32V54H70Q72,54 70,56L55,72Q54,73 53,72L38,56Q36,54 38,54H47Z" android:strokeColor="#C9F8F5" android:strokeWidth="0.6" android:strokeLineJoin="round">
-        <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="44" android:startY="31" android:endX="65" android:endY="73"><item android:offset="0" android:color="#E6FFF8"/><item android:offset="0.42" android:color="#72E2D7"/><item android:offset="1" android:color="#3095A6"/></gradient></aapt:attr>
-    </path>
-    <path android:pathData="M33,70V76Q33,80 37,80H71Q75,80 75,76V70" android:fillColor="#00000000" android:strokeColor="#86D9DA" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-    <path android:pathData="M49,33H59" android:strokeColor="#FFFFFF" android:strokeWidth="0.9" android:strokeAlpha="0.8" android:strokeLineCap="round"/>
-</vector>
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_brand_launcher"
+    android:inset="18dp" />
