@@ -659,6 +659,37 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
 
     suspend fun sendMapQr(id: String, mode: TransferScreen, originalId: Long? = null) {
         val s = requireNotNull(store)
+        if (mode == TransferScreen.COPY) {
+            val copyId = UUID.randomUUID().toString()
+            val wasCaptured = withContext(Dispatchers.IO) { s.load(id) != null }
+            try {
+                showTransferQr(copyId, TransferQrPayload.Kind.MOVE) { active ->
+                    active.serveMap(s, copyId, includeParts = true) {
+                        kotlinx.coroutines.runBlocking {
+                            if (originalId != null) captureOriginal(originalId, id)
+                            val source = sourceFor(id) ?: throw ContinuityFetchException("Update the download link first")
+                            withContext(Dispatchers.IO) { s.forkIndependent(id, copyId) }
+                            source
+                        }
+                    }
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    try {
+                        s.deleteLocalTask(copyId)
+                        if (originalId != null && !wasCaptured && s.load(id) != null) {
+                            s.deleteLocalTask(id)
+                            sourceVault.delete(id)
+                        }
+                    } finally {
+                        if (originalId != null && !wasCaptured)
+                            GlobalContext.get().get<DownloadManager>().releaseContinuityProtection(originalId, id)
+                    }
+                }
+                refresh()
+            }
+            return
+        }
         val kind = if (mode == TransferScreen.HANDOFF) TransferQrPayload.Kind.MOVE else TransferQrPayload.Kind.MAP
         showTransferQr(id, kind) { active ->
             active.serveMap(s, id, includeParts = kind == TransferQrPayload.Kind.MOVE) { recipient ->
@@ -854,7 +885,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         if (sourceRequest != null) {
                             sourceRequest = sourceRequest?.copy(third = "choose")
                             navigate(TransferScreen.CONTEXT)
-                        } else navigate(if (screen in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT,
+                        } else navigate(if (screen in setOf(TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT,
                             TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS)) TransferScreen.SEND else TransferScreen.MENU)
                     }.padding(10.dp))
                 Text("Close", fontSize = 17.sp, modifier = Modifier.clickable(enabled = !busy && !remoteListening && !liveRunning && !pairBusy,onClick = onDismiss).padding(8.dp))
@@ -912,9 +943,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (screen == TransferScreen.SEND && qrPayload == null) {
                 TransferTile(TransferScreen.FILES, navigationEnabled, Modifier.fillMaxWidth()) { chooseSendFiles.launch(arrayOf("*/*")) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TransferTile(TransferScreen.COPY, navigationEnabled, Modifier.weight(1f)) { navigate(TransferScreen.COPY) }
                     TransferTile(TransferScreen.HANDOFF, navigationEnabled, Modifier.weight(1f)) { navigate(TransferScreen.HANDOFF) }
-                    TransferTile(TransferScreen.JOINT, navigationEnabled, Modifier.weight(1f)) { navigate(TransferScreen.JOINT) }
                 }
+                TransferTile(TransferScreen.JOINT, navigationEnabled, Modifier.fillMaxWidth()) { navigate(TransferScreen.JOINT) }
                 ContinuityAction("More options", navigationEnabled) { navigate(TransferScreen.ADVANCED) }
             }
             if (screen == TransferScreen.MENU || receiveScreen) {
@@ -929,7 +961,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 ContinuityAction("Send download details", navigationEnabled) { navigate(TransferScreen.SEND_MAP) }
             }
             if (supportsFiveGhz && qrPayload == null &&
-                screen in setOf(TransferScreen.SEND, TransferScreen.CONTEXT, TransferScreen.HANDOFF,
+                screen in setOf(TransferScreen.SEND, TransferScreen.CONTEXT, TransferScreen.COPY, TransferScreen.HANDOFF,
                     TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f)) {
@@ -980,9 +1012,12 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
             }
 
-            if (screen in setOf(TransferScreen.CONTEXT, TransferScreen.HANDOFF, TransferScreen.JOINT)) sourceRequest?.let { request ->
+            if (screen in setOf(TransferScreen.CONTEXT, TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT)) sourceRequest?.let { request ->
                 Text(request.second, fontSize = 19.sp)
                 if (request.third == "choose") {
+                    TransferTile(TransferScreen.COPY, navigationEnabled, Modifier.fillMaxWidth()) {
+                        sourceRequest = request.copy(third = "copy"); screen = TransferScreen.COPY
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TransferTile(TransferScreen.HANDOFF, navigationEnabled, Modifier.weight(1f)) {
                             sourceRequest = request.copy(third = "handoff"); screen = TransferScreen.HANDOFF
@@ -992,13 +1027,16 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         }
                     }
                 } else {
-                    Text(if (request.third == "handoff") "Continue the remaining download on the other device."
-                        else "Split the remaining download between both devices.", fontSize = 17.sp)
+                    Text(when (request.third) {
+                        "copy" -> "Copy saved bytes and continue on either device."
+                        "handoff" -> "Pause here and continue on the other device."
+                        else -> "Split the remaining bytes between both devices."
+                    }, fontSize = 17.sp)
                     ContinuityAction("Show QR", navigationEnabled && store != null) {
                         runOperation {
                             val s = requireNotNull(store)
                             val id = "${s.deviceId}:${request.first}"
-                            val mode = if (request.third == "handoff") TransferScreen.HANDOFF else TransferScreen.JOINT
+                            val mode = when (request.third) { "copy" -> TransferScreen.COPY; "handoff" -> TransferScreen.HANDOFF; else -> TransferScreen.JOINT }
                             sendMapQr(id, mode, originalId = request.first)
                             if (withContext(Dispatchers.IO) { s.load(id) } != null) {
                                 selected = id
@@ -1304,7 +1342,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
             }
-            if (sourceRequest == null && (showAdvanced || screen in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS, TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT))) {
+            if (sourceRequest == null && (showAdvanced || screen in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS, TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT))) {
             if (!showTaskList && tasks.size > 1) ContinuityAction("Choose another file", navigationEnabled) { showTaskList = true }
             if (showTaskList && tasks.isNotEmpty() && screen != TransferScreen.ASSEMBLE) Text("Transferred downloads", fontSize = 19.sp)
             if (tasks.isEmpty() && store != null && screen !in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS)) Text(if (uiAssembly)
@@ -1336,7 +1374,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val visibleTasks = (if (screen == TransferScreen.ASSEMBLE) matching.filter {
                 taskMap[it.id]?.passport?.validate()?.allBytesClaimed == true
             } else matching).mapNotNull { taskMap[it.id] }.filter { task ->
-                screen !in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS) ||
+                screen !in setOf(TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS) ||
                     existing.none { (id, _) -> task.passport.manifest.downloadId == (store?.deviceId + ":" + id) }
             }
             if (showTaskList && screen in setOf(TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.ADVANCED)) {
@@ -1423,7 +1461,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     })
                 val recoveryId = m.downloadId.takeIf { it.startsWith("${store?.deviceId}:") }
                     ?.substringAfterLast(':')?.toLongOrNull()
-                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT) || (showAdvanced && !uiAssembly)) && current.originalSource != null && recoveryId != null) {
+                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT) || (showAdvanced && !uiAssembly)) && current.originalSource != null && recoveryId != null) {
                     ContinuityAction("Resume on this device", !busy && !remoteListening && !liveRunning) { confirmLocalRecovery = true }
                     if (confirmLocalRecovery) {
                         Text("Both devices may download the same remaining bytes.")
@@ -1485,6 +1523,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     ContinuityAction("Assemble", navigationEnabled) { screen = TransferScreen.ASSEMBLE }
                 }
                 if (screen == TransferScreen.RESUME && !coverage.allBytesClaimed && !busy) {
+                    ContinuityAction("Copy download", navigationEnabled) { screen = TransferScreen.COPY; showTaskList = false }
                     if (canHandoff) ContinuityAction("Move download", navigationEnabled) {
                         screen = TransferScreen.HANDOFF; showTaskList = false
                     }
@@ -1492,7 +1531,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         screen = TransferScreen.JOINT; showTaskList = false
                     }
                 }
-                if (screen in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT) && !coverage.allBytesClaimed && qrPayload == null) {
+                if (screen in setOf(TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT) && !coverage.allBytesClaimed && qrPayload == null) {
                     ContinuityAction("Show QR", navigationEnabled) {
                         val mode = screen
                         runOperation { sendMapQr(m.downloadId, mode) }
@@ -2104,7 +2143,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
 
             if ((!uiAssembly && showAdvanced) ||
-                (showTaskList && screen in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT,
+                (showTaskList && screen in setOf(TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT,
                     TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS))) {
                 if (existing.isNotEmpty()) Text("Downloads on this device", fontSize = 19.sp)
                 for ((id, name) in existing) {
@@ -2150,6 +2189,7 @@ private enum class TransferScreen(val title: String, val label: String) {
     CONTEXT("Transfer download", ""), SEND_MAP("Send download details", "Send download details"),
     SEND_PARTS("Send saved parts", "Send saved parts"),
     ASSEMBLE("Assemble file", "Assemble"), RESUME("Transferred downloads", "Transferred downloads"),
+    COPY("Copy download", "Copy download"),
     HANDOFF("Move a download", "Move a download"), JOINT("Download together", "Download together"),
     ADVANCED("Advanced options", "Advanced options"), INCOMING("Received file", "")
 }
