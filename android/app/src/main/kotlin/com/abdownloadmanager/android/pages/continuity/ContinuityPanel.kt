@@ -94,6 +94,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sourceVault = remember(context) { ContinuitySourceVault(context.applicationContext) }
+    val homeActive by HomeTransferRunner.active.collectAsState()
     var store by remember { mutableStateOf<ContinuityTaskStore?>(null) }
     var tasks by remember { mutableStateOf<List<ContinuityTaskState>>(emptyList()) }
     var selected by remember { mutableStateOf(initialTaskId) }
@@ -115,7 +116,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     val uiAssembly = screen in setOf(TransferScreen.SEND_PARTS, TransferScreen.ASSEMBLE) ||
         (showAdvanced && assemblyOnly)
     var confirmLocalRecovery by remember { mutableStateOf(false) }
-    var confirmIndependentResume by remember { mutableStateOf(false) }
     var taskFilter by remember { mutableStateOf("All") }
     var taskSearch by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
@@ -279,7 +279,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         }
     }
 
-    suspend fun downloadAssigned(id: String, link: String, clearPause: Boolean) {
+    suspend fun downloadAssigned(id: String, link: String, clearPause: Boolean, manualResume: Boolean = false) {
+        if (!HomeTransferRunner.acquirePanel(id)) throw ContinuityFetchException("This download is already running")
+        try {
         val s = requireNotNull(store)
         val cleanLink = link.trim()
         val state = withContext(Dispatchers.IO) { requireNotNull(s.load(id)) }
@@ -294,26 +296,26 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         if (!state.passport.acceptsLocation(cleanLink)) throw ContinuityFetchException("This link does not match the original file. Update the original download link.")
         source.validate(state.passport)
         withContext(Dispatchers.IO) { sourceVault.save(id,source) }
-        if (clearPause) withContext(Dispatchers.IO) { s.setLocalPaused(id, false) }
+        if (clearPause) withContext(Dispatchers.IO) { s.setLocalPaused(id, false, manualResume = manualResume) }
         val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
             .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build(),source)
         activeDownload = true
         notice = "Connecting to source…"
         try {
         while (!stop) {
-            val block = withContext(Dispatchers.IO) { preferences.downloadBlockReason(context) }
+            val block = if (manualResume) null else withContext(Dispatchers.IO) { preferences.downloadBlockReason(context) }
             if (block != null) {
                 withContext(Dispatchers.IO) { s.setLocalPaused(id,true) }
                 refresh()
                 notice = block + " You can continue on another device using the handoff option."
                 return
             }
-            val next = withContext(Dispatchers.IO) { s.fetchNext(id, cleanLink, fetcher) }
+            val next = withContext(Dispatchers.IO) { s.fetchNext(id, cleanLink, fetcher, manualResume = manualResume) }
             refresh()
             val coverage = next.passport.validate()
             notice = "Downloading · ${continuitySize(coverage.downloadedBytes)} / ${continuitySize(coverage.fileSize)}"
             if (next.localPaused || coverage.allBytesClaimed ||
-                (next.jointPlan?.let { it.nextRange(s.deviceId, coverage) == null } == true)) break
+                (next.jointPlan?.let { it.nextRange(s.deviceId, coverage, allMissing = manualResume) == null } == true)) break
         }
         val final = withContext(Dispatchers.IO) {
             if (stop) s.setLocalPaused(id,true) else requireNotNull(s.load(id))
@@ -325,6 +327,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             else -> "Your assigned parts are complete. Share progress with the other device."
         }
         } finally { activeDownload = false }
+        } finally { HomeTransferRunner.releasePanel(id) }
     }
 
     LaunchedEffect(selected, store) {
@@ -335,7 +338,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (selected == id && source != null) url = source.url
             if (pendingAutoResume && selected == id) {
                 pendingAutoResume = false
-                if (source != null) runOperation { downloadAssigned(id, source.url, clearPause = true) }
+                if (source != null) runOperation { downloadAssigned(id, source.url, clearPause = true, manualResume = true) }
                 else { showLinkEditor = true; notice = "This older transfer needs its original link once." }
             }
         } catch (e: CancellationException) {
@@ -529,7 +532,21 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val verified = withContext(Dispatchers.IO) {
                 val prepared = cached ?: s.prepareAssembly(id)
                 val copied = requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
-                    prepared.file.inputStream().use { it.copyTo(output, 64 * 1024) }
+                    prepared.file.inputStream().use { input ->
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                        val buffer = ByteArray(64 * 1024)
+                        var count = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            output.write(buffer, 0, n)
+                            digest.update(buffer, 0, n)
+                            count += n
+                        }
+                        check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == prepared.result.sha256) { "Assembly changed during save" }
+                        count
+                    }
                 }
                 s.recordCopiedAssembly(id, prepared.result, copied)
                 // A cleanup error must not hide an already verified save.
@@ -592,7 +609,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         showJointSetup = false
         confirmHandoff = false
         confirmLocalRecovery = false
-        confirmIndependentResume = false
         showLinkEditor = false
         taskFilter = "All"
         taskSearch = ""
@@ -858,6 +874,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         var failed = 0
         for (id in ids.distinct()) {
             try {
+                HomeTransferRunner.pauseAndJoin(id)
                 val state = withContext(Dispatchers.IO) { s.load(id) } ?: continue
                 val originalId = id.takeIf { state.originalSource != null && it.startsWith(s.deviceId + ":") }
                     ?.substringAfterLast(':')?.toLongOrNull()
@@ -1025,16 +1042,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if (request.third == "choose") {
                     TransferTile(TransferScreen.COPY, navigationEnabled, Modifier.fillMaxWidth()) {
                         sourceRequest = request.copy(third = "copy"); screen = TransferScreen.COPY
-                    }
-                    ContinuityAction("Continue here", navigationEnabled && store != null) {
-                        confirmLocalRecovery = true
-                    }
-                    if (confirmLocalRecovery) {
-                        Text("Both devices may download the same remaining bytes.")
-                        ContinuityAction("Continue anyway", navigationEnabled) {
-                            runOperation { recoverOriginal(request.first, requireNotNull(store).deviceId + ":" + request.first) }
-                        }
-                        ContinuityAction("Cancel", navigationEnabled) { confirmLocalRecovery = false }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TransferTile(TransferScreen.HANDOFF, navigationEnabled, Modifier.weight(1f)) {
@@ -1468,65 +1475,30 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     plan.devices.filter { it.id != store?.deviceId }.all { worker ->
                         current.freezes.any { it.deviceId == worker.id }
                     })
-                val recoveryId = m.downloadId.takeIf { it.startsWith("${store?.deviceId}:") }
-                    ?.substringAfterLast(':')?.toLongOrNull()
-                if ((screen in setOf(TransferScreen.RESUME, TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT) || (showAdvanced && !uiAssembly)) && current.originalSource != null && recoveryId != null) {
-                    ContinuityAction("Resume on this device", !busy && !remoteListening && !liveRunning) { confirmLocalRecovery = true }
-                    if (confirmLocalRecovery) {
-                        Text("Both devices may download the same remaining bytes.")
-                        ContinuityAction("Continue anyway", !busy) {
-                            runOperation {
-                                recoverOriginal(recoveryId, m.downloadId)
-                            }
-                        }
-                        ContinuityAction("Cancel", !busy) { confirmLocalRecovery = false }
-                    }
-                }
-                if ((screen == TransferScreen.RESUME || (showAdvanced && !uiAssembly)) && !coverage.allBytesClaimed && !frozen && (plan == null || myNext != null)) {
+                if ((screen == TransferScreen.RESUME || (showAdvanced && !uiAssembly)) && !coverage.allBytesClaimed) {
                     if (url.isBlank() || showLinkEditor) {
-                        Text(if (url.isBlank()) "Source link needed for this older transfer" else "Update source link")
+                        Text("Source link")
                         ContinuityInput(url, { url = it }, !busy)
                     }
-                    ContinuityAction(if (activeDownload) "Downloading…" else "Resume download", !busy && !remoteListening && url.isNotBlank()) {
-                        val link = url
-                        runOperation(allowLive = true) { downloadAssigned(m.downloadId, link, clearPause = true) }
+                    val runningHere = m.downloadId in homeActive
+                    ContinuityAction(if (runningHere) "Pause" else "Resume", navigationEnabled && (runningHere || url.isNotBlank())) {
+                        if (runningHere) HomeTransferRunner.pause(m.downloadId)
+                        else {
+                            val link = url
+                            runOperation(allowLive = true) { downloadAssigned(m.downloadId, link, clearPause = true, manualResume = true) }
+                        }
+                    }
+                    if (plan != null && myNext != null && !runningHere) {
+                        ContinuityAction("Download my assigned parts", navigationEnabled && url.isNotBlank()) {
+                            val link = url
+                            runOperation(allowLive = true) { downloadAssigned(m.downloadId, link, clearPause = true) }
+                        }
                     }
                     if (url.isNotBlank() && !activeDownload) ContinuityAction(if (showLinkEditor) "Hide link" else "Update link", !busy) { showLinkEditor = !showLinkEditor }
-                }
-                if (screen == TransferScreen.RESUME && !coverage.allBytesClaimed && plan != null && (frozen || myNext == null)) {
-                    ContinuityAction("Resume independently", navigationEnabled) { confirmIndependentResume = true }
-                    if (confirmIndependentResume) {
-                        Text("Both devices may download the same remaining bytes. Local parts are reused.")
-                        if (url.isBlank()) ContinuityInput(url, { url = it }, navigationEnabled)
-                        ContinuityAction("Continue anyway", navigationEnabled && url.isNotBlank()) {
-                            val link = url
-                            confirmIndependentResume = false
-                            runOperation {
-                                val s = requireNotNull(store)
-                                val source = sourceFor(m.downloadId)?.copy(url = link.trim()) ?: ContinuitySourceContext(link.trim())
-                                source.validate(current.passport)
-                                val fork = withContext(Dispatchers.IO) {
-                                    val newTask = s.forkIndependent(m.downloadId)
-                                    try { sourceVault.save(newTask.passport.manifest.downloadId, source) }
-                                    catch (e: Exception) { s.deleteLocalTask(newTask.passport.manifest.downloadId); throw e }
-                                    newTask
-                                }
-                                selected = fork.passport.manifest.downloadId
-                                showTaskList = false
-                                localVerified = null
-                                refresh()
-                                downloadAssigned(fork.passport.manifest.downloadId, link, clearPause = true)
-                            }
-                        }
-                        ContinuityAction("Cancel", navigationEnabled) { confirmIndependentResume = false }
+                    if (plan != null) {
+                        Text("Resume downloads only bytes not yet recorded. Devices may download the same bytes if progress has not been shared.", fontSize = 15.sp)
+                        ContinuityAction("Receive saved parts", navigationEnabled) { navigate(TransferScreen.RECEIVE) }
                     }
-                }
-                if (screen == TransferScreen.RESUME && !busy && frozen) {
-                    Text("The remaining download is assigned to the other device. Send it your saved parts or download together again from that device.")
-                    ContinuityAction("Send saved parts", navigationEnabled) { screen = TransferScreen.SEND_PARTS }
-                } else if (screen == TransferScreen.RESUME && !busy && plan != null && myNext == null && !coverage.allBytesClaimed) {
-                    Text("Your parts are finished. Receive the other device’s parts when it is done.")
-                    ContinuityAction("Receive", navigationEnabled) { navigate(TransferScreen.RECEIVE) }
                 }
                 if (screen == TransferScreen.RESUME && coverage.allBytesClaimed) {
                     ContinuityAction("Assemble", navigationEnabled) { screen = TransferScreen.ASSEMBLE }
@@ -1842,19 +1814,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         notice = "Checking available parts…"
                         localVerified = withContext(Dispatchers.IO) { s.availableLocalBytes(id) }
                         if ((localVerified ?: 0L) < m.fileSize) {
-                            val peer = trustedPeer ?: trustedIds.singleOrNull()
-                                ?: throw ContinuityFetchException("Receive the remaining parts first.")
-                            notice = "Collecting missing parts from " + peerLabel(peer) + "…"
-                            val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext,peer)
-                                ?: throw ContinuityFetchException("Open the part transfer on " + peerLabel(peer) + " and try again.")
-                            withContext(Dispatchers.IO) {
-                                ContinuityLan.connectTrusted(s,id,endpoint,requireNotNull(peerVault).load(peer),
-                                    false,missingOnly=true)
-                            }
-                            refresh()
-                            localVerified = withContext(Dispatchers.IO) { s.availableLocalBytes(id) }
-                            if ((localVerified ?: 0L) < m.fileSize)
-                                throw ContinuityFetchException("Some parts are still missing. Select another device or import its parts.")
+                            throw ContinuityFetchException("Receive the remaining parts from your other device, then assemble. They will not be downloaded again.")
                         }
                         assemblyPreparing = true
                         cancelAssembly.set(false)
