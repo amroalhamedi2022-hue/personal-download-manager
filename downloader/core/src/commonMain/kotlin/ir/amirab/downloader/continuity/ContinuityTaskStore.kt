@@ -20,7 +20,7 @@ data class ContinuityOriginalSource(val absolutePath: String, val receipts: List
 
 /** Historical record of a successful readback, not proof the output still exists. */
 @Serializable
-data class ContinuityAssemblyRecord(val sha256: String, val size: Long, val verifiedAt: Long)
+data class ContinuityAssemblyRecord(val sha256: String, val size: Long, val verifiedAt: Long, val readbackVerified: Boolean = true)
 
 @Serializable
 data class ContinuityTaskState(
@@ -696,6 +696,19 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         }
         if (digest.digest().continuityHex() != assembled.sha256) throw IOException("Saved file checksum mismatch")
         val record = ContinuityAssemblyRecord(assembled.sha256, m.fileSize, System.currentTimeMillis())
+        persist(state.copy(lastAssembly = record))
+        return record
+    }
+
+    /** Normal save checks the copied byte count; optional readback verification
+     * is separate. The digest is the assembly digest, not a verified destination hash. */
+    @Synchronized
+    fun recordCopiedAssembly(id: String, assembled: ContinuityAssembler.Result, copiedBytes: Long): ContinuityAssemblyRecord {
+        val state = requireNotNull(load(id))
+        val m = state.passport.manifest
+        require(state.passport.validate().allBytesClaimed && copiedBytes == m.fileSize)
+        require(m.expectedSha256 == null || assembled.sha256 == m.expectedSha256)
+        val record = ContinuityAssemblyRecord(assembled.sha256, copiedBytes, System.currentTimeMillis(), readbackVerified = false)
         persist(state.copy(lastAssembly = record))
         return record
     }
