@@ -32,6 +32,8 @@ internal object ContinuityResumableAssembly {
         RandomAccessFile(stage, "rw").use { output ->
             var validEnd = 0L
             var firstMissing = 0
+            // A resumed checkpoint is verified once; fresh bytes are hashed as written.
+            val full = MessageDigest.getInstance("SHA-256")
             // A length alone never proves that a range was committed.
             for (receipt in parts) {
                 val r = receipt.range
@@ -44,9 +46,23 @@ internal object ContinuityResumableAssembly {
                     val n = output.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
                     if (n <= 0) throw IOException("Unable to read assembly checkpoint")
                     hash.update(buffer, 0, n)
+                    full.update(buffer, 0, n)
                     left -= n
                 }
-                if (hash.digest().continuityHex() != receipt.sha256) break
+                if (hash.digest().continuityHex() != receipt.sha256) {
+                    // Discard the bad suffix from the full digest as well.
+                    full.reset()
+                    output.seek(0L)
+                    var prefix = validEnd
+                    while (prefix > 0) {
+                        checkStop()
+                        val n = output.read(buffer, 0, minOf(prefix, buffer.size.toLong()).toInt())
+                        if (n <= 0) throw IOException("Unable to read valid prefix")
+                        full.update(buffer, 0, n)
+                        prefix -= n
+                    }
+                    break
+                }
                 validEnd = r.endExclusive
                 firstMissing++
                 checkpoint(validEnd)
@@ -73,6 +89,7 @@ internal object ContinuityResumableAssembly {
                             if (n <= 0) throw IOException("Incomplete assembly part")
                             output.write(buffer, 0, n)
                             hash.update(buffer, 0, n)
+                            full.update(buffer, 0, n)
                             remaining -= n
                         }
                         if (input.read() != -1) throw IOException("Unexpected assembly part length")
@@ -90,16 +107,7 @@ internal object ContinuityResumableAssembly {
                 checkpoint(validEnd)
             }
             check(validEnd == manifest.fileSize && output.length() == manifest.fileSize)
-            output.seek(0L)
-            val full = MessageDigest.getInstance("SHA-256")
-            var left = manifest.fileSize
-            while (left > 0) {
-                checkStop()
-                val n = output.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-                if (n <= 0) throw IOException("Incomplete staged file")
-                full.update(buffer, 0, n)
-                left -= n
-            }
+            checkStop()
             val sha = full.digest().continuityHex()
             if (manifest.expectedSha256 != null && sha != manifest.expectedSha256)
                 throw IOException("Original file checksum mismatch")
