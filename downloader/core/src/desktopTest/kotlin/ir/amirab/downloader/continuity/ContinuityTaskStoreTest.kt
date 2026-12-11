@@ -13,6 +13,32 @@ class ContinuityTaskStoreTest {
     private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).continuityHex()
 
     @Test
+    fun deleteLocalTransferKeepsOriginalAndSavedOutputAndOtherTasks() {
+        val root = Files.createTempDirectory("continuity-delete").toFile()
+        try {
+            val data = ByteArray(100) { it.toByte() }
+            val original = root.resolve("original.part").apply { writeBytes(data) }
+            val saved = root.resolve("saved.bin").apply { writeBytes(data) }
+            val receipt = ContinuityReceipt(ContinuityRange(0, 100), hash(data), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId = "tablet:1",
+                fileName = "video.mp4", fileSize = 100, generation = 1, receipts = listOf(receipt),
+                expectedSha256 = hash(data)), continuityResourceFingerprint("https://example.com/video"), "\"v1\"")
+            val store = ContinuityTaskStore(root.resolve("private"), "tablet")
+            store.registerOriginal(passport, original)
+            store.registerOriginal(passport.copy(manifest = passport.manifest.copy(downloadId = "tablet:2")), original)
+            val staged = store.prepareAssembly("tablet:1").file
+            assertTrue(staged.exists())
+            assertTrue(store.deleteLocalTask("tablet:1"))
+            assertNull(store.load("tablet:1"))
+            assertFalse(staged.exists())
+            assertNotNull(store.load("tablet:2"))
+            assertContentEquals(data, original.readBytes())
+            assertContentEquals(data, saved.readBytes())
+            assertTrue(store.deleteLocalTask("tablet:1"))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun retireUnsharedOriginalPreservesBytesAndRejectsAllocatedTask() {
         val root = Files.createTempDirectory("continuity-retire").toFile()
         try {
