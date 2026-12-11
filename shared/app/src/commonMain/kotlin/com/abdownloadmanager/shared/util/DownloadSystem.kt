@@ -130,6 +130,13 @@ class DownloadSystem(
         return downloadId
     }
 
+    /** Explicit user override; background queues and duplicate removal still honor protection. */
+    suspend fun releaseTransferProtectionForUser(id: Long) {
+        val item = getDownloadItemById(id) as? ir.amirab.downloader.downloaditem.http.HttpDownloadItem ?: return
+        val transfer = item.continuityProtectionId ?: return
+        downloadManager.releaseContinuityProtection(id, transfer)
+    }
+
     suspend fun removeDownload(
         id: Long,
         alsoRemoveFile: Boolean,
