@@ -146,6 +146,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var jointMode by remember { mutableStateOf(JointMode.EQUAL) }
     var pendingBundle by remember { mutableStateOf<String?>(null) }
     var pendingAssembly by remember { mutableStateOf<String?>(null) }
+    var preparedAssembly by remember { mutableStateOf<ContinuityTaskStore.PreparedAssembly?>(null) }
     var assemblyProgress by remember { mutableStateOf<Long?>(null) }
     var assemblyPreparing by remember { mutableStateOf(false) }
     val cancelAssembly = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
@@ -515,31 +516,53 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             url = sourceFor(requireNotNull(selected))?.url.orEmpty()
             showTaskList = false
             refresh()
-            localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
+            localVerified = withContext(Dispatchers.IO) { s.availableLocalBytes(imported.passport.manifest.downloadId) }
             notice = "Verified archive parts imported."
         }
     }
     val assemblySave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val id = pendingAssembly
         pendingAssembly = null
+        val cached = preparedAssembly
+        preparedAssembly = null
         if (uri != null && id != null) runOperation {
             val s = requireNotNull(store)
             val verified = withContext(Dispatchers.IO) {
-                val prepared = s.prepareAssembly(id)
-                requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
+                val prepared = cached ?: s.prepareAssembly(id)
+                val copied = requireNotNull(context.contentResolver.openOutputStream(uri, "w")).use { output ->
                     prepared.file.inputStream().use { it.copyTo(output, 64 * 1024) }
                 }
-                s.verifySavedAssembly(id, prepared.result) {
-                    requireNotNull(context.contentResolver.openInputStream(uri))
-                }
+                s.recordCopiedAssembly(id, prepared.result, copied)
                 // A cleanup error must not hide an already verified save.
                 runCatching { s.discardAssemblyCheckpoint(id) }
                 prepared.result
             }
             assemblyProgress = null
             refresh()
-            notice = if (verified.matchesExpectedHash) "File saved · original SHA-256 matched." else
-                "File saved · all recorded range checks passed. No trusted original checksum was supplied."
+            notice = "File saved. You can recheck SHA-256 manually."
+        }
+    }
+    val checkFinalFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val task = tasks.firstOrNull { it.passport.manifest.downloadId == selected }
+        if (uri != null && task != null) runOperation {
+            val hash = withContext(Dispatchers.IO) {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (n > 0) digest.update(buffer, 0, n)
+                    }
+                }
+                digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            }
+            val expected = task.passport.manifest.expectedSha256 ?: task.lastAssembly?.sha256
+            notice = when {
+                expected == null -> "SHA-256: $hash"
+                expected.equals(hash, ignoreCase = true) -> "SHA-256 matches: $hash"
+                else -> "SHA-256 does not match: $hash"
+            }
         }
     }
     val navigationEnabled = !busy && !remoteListening && !liveRunning && !pairBusy
@@ -852,7 +875,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             if (protectedResume != null && initialTaskId != null && current == null &&
                 store != null && !showTaskList && screen == TransferScreen.RESUME) {
                 Text(protectedResume.second, fontSize = 20.sp)
-                Text("The transfer record is unavailable. Resuming here may invalidate parts used by another device.")
+                Text("The transfer record is unavailable. Both devices may download the same bytes.")
                 ContinuityAction("Resume on this device", navigationEnabled) { confirmLocalRecovery = true }
                 if (confirmLocalRecovery) {
                     ContinuityAction("Confirm resume", navigationEnabled) {
@@ -1037,7 +1060,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 }
                             }
                             selected = imported.passport.manifest.downloadId
-                            localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
+                            localVerified = withContext(Dispatchers.IO) { s.availableLocalBytes(imported.passport.manifest.downloadId) }
                             pendingExternal = null; externalArchiveReady = false
                             screen = if (imported.passport.validate().allBytesClaimed) TransferScreen.ASSEMBLE else TransferScreen.RESUME
                             url = sourceFor(requireNotNull(selected))?.url.orEmpty()
@@ -1163,11 +1186,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     newJoint = !(newJoint && !newRemote)
                     newRemote = false
                     newLink = ""; newName = ""; newPeers = ""
-                }
-                ContinuityAction(if (newJoint && newRemote) "Cancel remote download" else "Download on another device", !busy && !remoteListening && !liveRunning && store != null) {
-                    newJoint = !(newJoint && newRemote)
-                    newRemote = newJoint
-                    newLink = ""; newName = ""; newPeers = trustedPeer.orEmpty()
                 }
                 if (newJoint) {
                     Text("Direct HTTP(S) link")
@@ -1383,6 +1401,15 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     ContinuityAction("Resume download", navigationEnabled) { screen = TransferScreen.RESUME; showTaskList = false }
                     ContinuityAction("Receive more parts", navigationEnabled) { navigate(TransferScreen.RECEIVE) }
                 }
+                if (screen in setOf(TransferScreen.RESUME, TransferScreen.ASSEMBLE, TransferScreen.ADVANCED)) {
+                    ContinuityAction("Recheck parts", navigationEnabled) {
+                        runOperation {
+                            localVerified = withContext(Dispatchers.IO) { requireNotNull(store).verifiedLocalBytes(m.downloadId) }
+                            notice = "Valid local bytes: " + continuitySize(localVerified ?: 0L) + " / " + continuitySize(m.fileSize)
+                        }
+                    }
+                    ContinuityAction("Check file SHA-256", navigationEnabled) { checkFinalFile.launch(arrayOf("*/*")) }
+                }
                 if (m.downloadId in hiddenFromHome) {
                     ContinuityAction("Show on Home", navigationEnabled) { onShowOnHome(m.downloadId) }
                 }
@@ -1399,7 +1426,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if ((screen in setOf(TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT) || (showAdvanced && !uiAssembly)) && current.originalSource != null && recoveryId != null) {
                     ContinuityAction("Resume on this device", !busy && !remoteListening && !liveRunning) { confirmLocalRecovery = true }
                     if (confirmLocalRecovery) {
-                        Text("Continuing here may duplicate downloads or invalidate the other device’s saved parts.")
+                        Text("Both devices may download the same remaining bytes.")
                         ContinuityAction("Continue anyway", !busy) {
                             runOperation {
                                 recoverOriginal(recoveryId, m.downloadId)
@@ -1422,7 +1449,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if (screen == TransferScreen.RESUME && !coverage.allBytesClaimed && plan != null && (frozen || myNext == null)) {
                     ContinuityAction("Resume independently", navigationEnabled) { confirmIndependentResume = true }
                     if (confirmIndependentResume) {
-                        Text("This creates a separate download from verified local parts. Missing remote parts will be downloaded again; extra storage and data may be used.")
+                        Text("Both devices may download the same remaining bytes. Local parts are reused.")
                         if (url.isBlank()) ContinuityInput(url, { url = it }, navigationEnabled)
                         ContinuityAction("Continue anyway", navigationEnabled && url.isNotBlank()) {
                             val link = url
@@ -1764,8 +1791,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     runOperation {
                         val s = requireNotNull(store)
                         val id = m.downloadId
-                        notice = "Checking verified parts…"
-                        localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(id) }
+                        notice = "Checking available parts…"
+                        localVerified = withContext(Dispatchers.IO) { s.availableLocalBytes(id) }
                         if ((localVerified ?: 0L) < m.fileSize) {
                             val peer = trustedPeer ?: trustedIds.singleOrNull()
                                 ?: throw ContinuityFetchException("Receive the remaining parts first.")
@@ -1777,7 +1804,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                     false,missingOnly=true)
                             }
                             refresh()
-                            localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(id) }
+                            localVerified = withContext(Dispatchers.IO) { s.availableLocalBytes(id) }
                             if ((localVerified ?: 0L) < m.fileSize)
                                 throw ContinuityFetchException("Some parts are still missing. Select another device or import its parts.")
                         }
@@ -1797,7 +1824,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                     shouldStop = { cancelAssembly.get() })
                             }
                             assemblyProgress = prepared.file.length()
-                            notice = "Assembly verified. Choose where to save the final file."
+                            notice = "Choose where to save the file."
+                            preparedAssembly = prepared
                             pendingAssembly = id
                             assemblySave.launch(m.fileName)
                         } catch (_: ContinuityAssemblyPausedException) {
@@ -1930,104 +1958,6 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         liveResource?.close(); liveJob?.cancel()
                     }
                     if (liveNotice.isNotBlank()) Text(liveNotice)
-                    Text("Remote controls · trusted device only")
-                    Text("Open a one-command session on this device. No background listener runs when it is closed.")
-                    ContinuityAction(if (armRemoteStart) "Start on remote resume · armed" else "Start on remote resume · off",
-                        !busy && !remoteListening && !liveRunning && url.isNotBlank() && !frozen) {
-                        armRemoteStart = !armRemoteStart
-                    }
-                    ContinuityAction("Allow one remote command (2 minutes)", !remoteListening && !liveRunning && offer == null && address.isNotBlank()) {
-                        val s = requireNotNull(store)
-                        val id = m.downloadId
-                        val peer = requireNotNull(trustedPeer)
-                        val link = url
-                        val start = armRemoteStart
-                        remoteListening = true
-                        remoteNotice = ""
-                        remoteJob = scope.launch {
-                            val created = java.util.concurrent.atomic.AtomicReference<ContinuityLan.Offer?>(null)
-                            try {
-                                val active = withContext(Dispatchers.IO) {
-                                    ContinuityLan.offerRemote(address, requireNotNull(peerVault).load(peer), s, id)
-                                        .also { created.set(it) }
-                                }
-                                remoteOffer = active
-                                remoteEndpoint = active.endpoint
-                                val registration = if (advertiseOffer) runCatching {
-                                    ContinuityDiscovery.advertise(context.applicationContext, active.port, s.deviceId)
-                                }.getOrNull() else null
-                                val command = try {
-                                    withContext(Dispatchers.IO) { active.serveRemote(s, id) }
-                                } finally { registration?.close(); active.close() }
-                                remoteNotice = "Authenticated command received: " + command.name
-                                refresh()
-                                if (command == ContinuityRemoteCommand.PAUSE) stop = true
-                                remoteOffer = null; remoteEndpoint = ""; remoteListening = false
-                                armRemoteStart = false
-                                if (command == ContinuityRemoteCommand.RESUME && start && link.isNotBlank() && !busy) {
-                                    runOperation { downloadAssigned(id, link, clearPause = false) }
-                                }
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { remoteNotice = "Remote session closed or command rejected." }
-                            finally {
-                                created.getAndSet(null)?.close()
-                                remoteOffer?.close(); remoteOffer = null; remoteEndpoint = ""; remoteListening = false
-                                armRemoteStart = false
-                            }
-                        }
-                    }
-                    if (remoteEndpoint.isNotBlank()) {
-                        Text(remoteEndpoint)
-                        ContinuityAction("Copy remote connection address", true) {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("HyperGet remote address", remoteEndpoint))
-                        }
-                    }
-                    if (remoteListening) ContinuityAction("Close remote session", true) {
-                        remoteOffer?.close(); remoteJob?.cancel()
-                    }
-                    Text("Control paired device · paste its remote connection address")
-                    ContinuityInput(remoteInput, { remoteInput = it }, !busy && !remoteListening && !liveRunning)
-                    ContinuityAction("Find remote device address", !busy && !remoteListening && !liveRunning) {
-                        val peer = requireNotNull(trustedPeer)
-                        runOperation {
-                            val endpoint = ContinuityDiscovery.resolveTrusted(context.applicationContext, peer)
-                            if (endpoint != null) remoteInput = endpoint
-                            else remoteNotice = "No active paired offer found."
-                        }
-                    }
-                    for (command in ContinuityRemoteCommand.entries) {
-                        ContinuityAction(when (command) {
-                            ContinuityRemoteCommand.STATUS -> "Read remote status"
-                            ContinuityRemoteCommand.PAUSE -> "Pause remote worker"
-                            ContinuityRemoteCommand.RESUME -> "Resume remote worker"
-                        }, !busy && !remoteListening && !liveRunning && remoteInput.isNotBlank()) {
-                            val code = remoteInput
-                            val peer = requireNotNull(trustedPeer)
-                            val id = m.downloadId
-                            runOperation {
-                                remoteStatus = withContext(Dispatchers.IO) {
-                                    ContinuityLan.commandRemote(requireNotNull(store), id, code,
-                                        requireNotNull(peerVault).load(peer), command)
-                                }
-                                remoteInput = ""
-                                remoteNotice = if (command == ContinuityRemoteCommand.RESUME)
-                                    "Remote resume permission granted; download starts only if armed on the other device."
-                                    else "Authenticated remote response received."
-                            }
-                        }
-                    }
-                    remoteStatus?.let { status ->
-                        Text("Last remote status · " + status.deviceId.take(8) +
-                            " · ${status.downloadedBytes}/${status.fileSize} bytes")
-                        Text(when {
-                            status.frozen -> "Remote allocation frozen"
-                            status.paused -> "Remote worker paused"
-                            !status.hasRemainingAssignment -> "No remaining remote assignment"
-                            else -> "Remote worker permitted to download (not proof of active transfer)"
-                        })
-                    }
-                    if (remoteNotice.isNotBlank()) Text(remoteNotice)
                 }
 
                 if (screen == TransferScreen.SEND_PARTS) ContinuityAction("Show QR", navigationEnabled) {
@@ -2124,7 +2054,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                     requireNotNull(peerVault).load(selectedPeer),!uiAssembly,missingOnly=uiAssembly)
                             }
                             refresh()
-                            if (uiAssembly) localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
+                            if (uiAssembly) localVerified = withContext(Dispatchers.IO) { s.availableLocalBytes(imported.passport.manifest.downloadId) }
                             notice = if (uiAssembly) "Missing parts received and verified." else "Progress synchronized."
                         }
                     }
@@ -2163,7 +2093,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                         refresh()
                         if (uiAssembly) {
                             localVerified = withContext(Dispatchers.IO) {
-                                s.verifiedLocalBytes(imported.passport.manifest.downloadId)
+                                s.availableLocalBytes(imported.passport.manifest.downloadId)
                             }
                         }
                         notice = if (uiAssembly) "Local sync complete. Only missing verified parts were requested."
