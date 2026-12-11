@@ -86,4 +86,44 @@ class ContinuityLanTest {
         } finally { executor.shutdownNow(); root.deleteRecursively() }
     }
 
+    @Test fun movingDownloadCarriesSavedBytesAndSourceInOneSession() {
+        val root = Files.createTempDirectory("continuity-move-lan").toFile()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val url = "https://example.test/file.bin"
+            val source = ContinuitySourceContext(url)
+            val bytes = ByteArray(131_072) { it.toByte() }
+            val part = ContinuityReceipt(ContinuityRange(0, bytes.size.toLong()),
+                MessageDigest.getInstance("SHA-256").digest(bytes).continuityHex(), "tablet")
+            val passport = ContinuityPassport(
+                ContinuityManifest(downloadId = "move", fileName = "file.bin", fileSize = bytes.size * 2L,
+                    generation = 1, receipts = listOf(part)),
+                continuityResourceFingerprint(url), "\"v1\"",
+            )
+            val tablet = ContinuityTaskStore(root.resolve("tablet"), "tablet")
+            val phone = ContinuityTaskStore(root.resolve("phone"), "phone")
+            val original = root.resolve("staging.bin").apply { writeBytes(bytes + bytes) }
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val sender = executor.submit {
+                    offer.serveMap(tablet, "move", includeParts = true) { recipient ->
+                        tablet.registerOriginal(passport, original)
+                        tablet.handoffTo("move", recipient)
+                        source
+                    }
+                }
+                val map = ContinuityLan.receiveMap(phone, "move", offer.code, includeParts = true)
+                sender.get(10, TimeUnit.SECONDS)
+                assertEquals(source, map.source)
+            }
+            val state = assertNotNull(phone.load("move"))
+            assertEquals("phone", state.jointPlan?.devices?.first()?.id)
+            assertEquals(ContinuityRange(bytes.size.toLong(), bytes.size * 2L),
+                state.jointPlan?.nextRange("phone", state.passport.validate()))
+            assertEquals(bytes.size.toLong(), phone.verifiedLocalBytes("move"))
+            assertEquals(bytes.size.toLong(), tablet.verifiedLocalBytes("move"))
+        } finally {
+            executor.shutdownNow()
+            root.deleteRecursively()
+        }
+    }
 }

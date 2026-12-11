@@ -76,19 +76,19 @@ fun RenderDownloadItem(
     WithContentColor(myColors.onSurface) {
         Column(
             modifier.fillMaxWidth()
-                .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 6.dp)
+                .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 4.dp)
                 .hyperGetGlass(radius = if (tablet) 24.dp else 18.dp, selected = checked == true)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = if (tablet) 20.dp else 12.dp, vertical = if (tablet) 17.dp else 12.dp),
+                .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (checked != null) {
                     CheckBox(value = checked, onValueChange = { onLongClick() }, size = 18.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                RenderFileIcon(downloadItem, fileIconProvider, if (tablet) 52.dp else 42.dp)
+                RenderFileIcon(downloadItem, fileIconProvider, if (tablet) 42.dp else 36.dp)
                 Spacer(Modifier.width(if (tablet) 14.dp else 8.dp))
-                Text(downloadItem.name, fontSize = if (tablet) myTextSizes.xl else myTextSizes.lg,
+                Text(downloadItem.name, fontSize = myTextSizes.lg,
                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f))
                 if (checked == null) {
@@ -108,11 +108,11 @@ fun RenderDownloadItem(
                 }
             }
             val progress = downloadItem.downloadFraction()
-            Spacer(Modifier.height(if (tablet) 18.dp else 12.dp))
+            Spacer(Modifier.height(7.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RenderProgressBar(
                     downloadItem,
-                    Modifier.weight(1f).height(if (tablet) 26.dp else 18.dp).semantics {
+                    Modifier.weight(1f).height(if (tablet) 17.dp else 14.dp).semantics {
                         progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
                             ?: ProgressBarRangeInfo.Indeterminate
                     },
@@ -123,7 +123,7 @@ fun RenderDownloadItem(
                         modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(5.dp))
             RenderSubTexts(downloadItem, errorReason)
         }
     }

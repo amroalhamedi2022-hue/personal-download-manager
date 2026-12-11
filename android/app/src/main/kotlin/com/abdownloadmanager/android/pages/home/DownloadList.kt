@@ -7,9 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.abdownloadmanager.shared.util.ui.widget.MyIcon
+import com.abdownloadmanager.shared.util.ui.icon.MyIcons
 import androidx.compose.ui.text.style.TextOverflow
 import com.abdownloadmanager.android.ui.GlassSurface
 import com.abdownloadmanager.android.ui.hyperGetGlass
@@ -56,6 +61,7 @@ internal fun DownloadList(
     contentPadding: PaddingValues,
     downloadErrorReasons: Map<Long, DownloadErrorReason>,
     continuityEntries: List<ContinuityQueueEntry> = emptyList(),
+    onHideTransfer: (ContinuityQueueEntry) -> Unit = {},
     onContinuityItem: (ContinuityQueueEntry, Boolean) -> Unit = { _, _ -> },
 ) {
 
@@ -94,9 +100,17 @@ internal fun DownloadList(
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)
                     .hyperGetGlass(16.dp,surface=GlassSurface.Row)
-                    .clickable { onContinuityItem(entry,false) }.padding(12.dp),
-                    verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(entry.name,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    .clickable { onContinuityItem(entry,false) }.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(entry.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.size(48.dp)
+                            .clickable { onHideTransfer(entry) }
+                            .semantics { contentDescription = "Hide transfer from Home" },
+                            contentAlignment = Alignment.Center) {
+                            MyIcon(MyIcons.close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text("${continuitySize(entry.downloadedBytes)} / ${continuitySize(entry.totalBytes)} · $status",
                             modifier=Modifier.weight(1f),maxLines=2)
@@ -104,11 +118,11 @@ internal fun DownloadList(
                             entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) {
                             Text(if(entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) "Assemble" else "Resume",
                                 Modifier.hyperGetGlass(10.dp,surface=GlassSurface.Control)
-                                    .clickable { onContinuityItem(entry,true) }.padding(10.dp))
+                                    .clickable { onContinuityItem(entry,true) }.padding(horizontal = 9.dp, vertical = 7.dp))
                         }
                     }
-                    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(myColors.surface)) {
-                        Box(Modifier.fillMaxWidth(ratio).height(8.dp).clip(RoundedCornerShape(4.dp)).background(myColors.primary))
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)).background(myColors.surface)) {
+                        Box(Modifier.fillMaxWidth(ratio).height(5.dp).clip(RoundedCornerShape(4.dp)).background(myColors.primary))
                     }
                 }
             }
