@@ -11,6 +11,38 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
 class ContinuityLanTest {
+    @Test fun copySnapshotIsIndependentAndKeepsSourceBytes() {
+        val root = Files.createTempDirectory("continuity-copy").toFile()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val bytes = ByteArray(100_000) { (it * 23).toByte() }
+            val original = root.resolve("original").apply { writeBytes(bytes + ByteArray(100_000)) }
+            val url = "https://example.test/copy.bin"
+            val receipt = ContinuityReceipt(ContinuityRange(0, bytes.size.toLong()),
+                MessageDigest.getInstance("SHA-256").digest(bytes).continuityHex(), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId = "original",
+                fileName = "copy.bin", fileSize = 200_000, generation = 1, receipts = listOf(receipt)),
+                continuityResourceFingerprint(url), "\"v1\"")
+            val sender = ContinuityTaskStore(root.resolve("sender"), "tablet")
+            val receiver = ContinuityTaskStore(root.resolve("receiver"), "phone")
+            sender.registerOriginal(passport, original)
+            sender.forkForTransfer("original", "copy")
+            ContinuityLan.offer("127.0.0.1").use { offer ->
+                val future = executor.submit {
+                    offer.serveMap(sender, "copy", includeParts = true) { ContinuitySourceContext(url) }
+                }
+                ContinuityLan.receiveMap(receiver, "copy", offer.code, includeParts = true)
+                future.get(10, TimeUnit.SECONDS)
+            }
+            assertTrue(sender.deleteLocalTask("copy"))
+            assertNull(receiver.load("copy")!!.jointPlan)
+            assertFalse(receiver.load("copy")!!.localPaused)
+            assertEquals(bytes.size.toLong(), receiver.verifiedLocalBytes("copy"))
+            assertEquals(bytes.size.toLong(), sender.verifiedLocalBytes("original"))
+            assertContentEquals(bytes + ByteArray(100_000), original.readBytes())
+        } finally { executor.shutdownNow(); root.deleteRecursively() }
+    }
+
     @Test fun ordinaryFilesUseAuthenticatedStreamWithoutDownloadRecords() {
         val executor = Executors.newSingleThreadExecutor()
         try {
