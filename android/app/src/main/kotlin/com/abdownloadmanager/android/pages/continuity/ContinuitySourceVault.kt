@@ -55,5 +55,6 @@ internal class ContinuitySourceVault(context: Context) {
         val plain = cipher.doFinal(bytes,12,bytes.size-12)
         try { ContinuitySourceCodec.decode(plain) } finally { plain.fill(0) }
     }
+    fun delete(id: String) = synchronized(lock) { Files.deleteIfExists(file(id).toPath()) }
     companion object { private val lock = Any() }
 }
