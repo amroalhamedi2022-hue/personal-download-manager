@@ -83,6 +83,45 @@ object ContinuityLan {
             serveInternal(store, id, false, mapPrepare = prepare, mapIncludesParts = includeParts)
         }
 
+        /** One-shot ordinary file stream using the existing authenticated record protocol. */
+        fun serveFiles(id: String, write: (DataOutputStream) -> Unit) {
+            check(!trusted && !remoteOnly && !liveOnly)
+            synchronized(this) {
+                check(!accepted && !closed)
+                accepted = true
+            }
+            listener.accept().use { socket ->
+                synchronized(this) {
+                    check(!closed)
+                    peer = socket
+                }
+                try {
+                    requireLocal(socket.inetAddress)
+                    socket.soTimeout = 30_000
+                    socket.tcpNoDelay = true
+                    val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                    val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                    val nonce = randomBytes(32)
+                    output.write(nonce); output.flush()
+                    val clientNonce = ByteArray(32).also(input::readFully)
+                    val proof = ByteArray(32).also(input::readFully)
+                    if (!MessageDigest.isEqual(proof, mac(secret, label("client"), nonce, clientNonce)))
+                        throw IOException("Invalid invitation")
+                    output.write(mac(secret, label("server"), nonce, clientNonce)); output.flush()
+                    val inbound = DataInputStream(RecordsIn(input, mac(secret, label("c2s"), nonce, clientNonce)))
+                    val outbound = RecordsOut(output, mac(secret, label("s2c"), nonce, clientNonce))
+                    val length = inbound.readInt()
+                    require(length in 1..512)
+                    require(ByteArray(length).also(inbound::readFully).decodeToString(throwOnInvalidSequence = true) == id)
+                    require(inbound.readInt() == -8 && inbound.read() == -1)
+                    write(DataOutputStream(outbound))
+                    outbound.finish()
+                } finally {
+                    synchronized(this) { peer = null }
+                }
+            }
+        }
+
         /** Only exchanges bounded metadata, never actual file parts. */
         fun serveProgress(store: ContinuityTaskStore, id: String) {
             check(!remoteOnly && !liveOnly)
@@ -379,6 +418,43 @@ object ContinuityLan {
                     onMap?.invoke(map)
                 }
                 return map
+            }
+        } finally { secret.fill(0) }
+    }
+
+    /** The consumer must read the entire authenticated stream before publishing files. */
+    fun <T> receiveFiles(id: String, code: String, socketFactory: () -> Socket = ::Socket,
+                         read: (DataInputStream) -> T): T {
+        val fields = code.trim().split(':')
+        require(fields.size == 4 && fields[0] == "HG1" && fields[3].length == 43)
+        val address = localAddress(fields[1])
+        val port = fields[2].toInt()
+        require(port in 1024..65535)
+        val secret = Base64.getUrlDecoder().decode(fields[3])
+        require(secret.size == 32)
+        try {
+            socketFactory().use { socket ->
+                socket.connect(InetSocketAddress(address, port), 10_000)
+                socket.soTimeout = 30_000
+                socket.tcpNoDelay = true
+                val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+                val nonce = ByteArray(32).also(input::readFully)
+                val clientNonce = randomBytes(32)
+                output.write(clientNonce)
+                output.write(mac(secret, label("client"), nonce, clientNonce))
+                output.flush()
+                val proof = ByteArray(32).also(input::readFully)
+                if (!MessageDigest.isEqual(proof, mac(secret, label("server"), nonce, clientNonce)))
+                    throw IOException("Invalid peer proof")
+                val outbound = RecordsOut(output, mac(secret, label("c2s"), nonce, clientNonce))
+                val inbound = DataInputStream(RecordsIn(input, mac(secret, label("s2c"), nonce, clientNonce)))
+                val req = DataOutputStream(outbound)
+                val encodedId = id.encodeToByteArray()
+                require(encodedId.size in 1..512)
+                req.writeInt(encodedId.size); req.write(encodedId); req.writeInt(-8)
+                outbound.finish()
+                return read(inbound)
             }
         } finally { secret.fill(0) }
     }
