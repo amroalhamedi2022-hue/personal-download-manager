@@ -108,10 +108,13 @@ abstract class BaseHomeComponent(
         }
     }
 
+    protected open suspend fun beforeConfirmedDelete(id: Long) {}
+
     fun confirmDelete(promptState: DeletePromptState) {
         scope.launch {
             val selectionList = promptState.downloadList
             for (id in selectionList) {
+                beforeConfirmedDelete(id)
                 downloadSystem.removeDownload(
                     id = id,
                     alsoRemoveFile = promptState.alsoDeleteFile,
