@@ -1,6 +1,11 @@
 package com.abdownloadmanager.android.pages.home
 
 import androidx.activity.compose.BackHandler
+import com.abdownloadmanager.android.pages.continuity.HomeTransferRunner
+import com.abdownloadmanager.android.pages.continuity.AndroidContinuity
+import ir.amirab.downloader.continuity.ContinuityQueueStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.rememberScrollState
@@ -151,6 +156,8 @@ fun HomePage(component: HomeComponent) {
     var selectedContinuityTask by remember { mutableStateOf<String?>(null) }
     var continuitySource by remember { mutableStateOf<Triple<Long,String,String>?>(null) }
     var protectedResume by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    val transferActive by HomeTransferRunner.active.collectAsState()
+    val transferMessages by HomeTransferRunner.messages.collectAsState()
     HandleEffects(component) { effect ->
         when (effect) {
             is BaseHomeComponent.Effects.Common -> {
@@ -427,12 +434,21 @@ fun HomePage(component: HomeComponent) {
                                 hiddenTransfers = hiddenTransfers + entry.id
                                 transferPreferences.edit().putStringSet("hidden", hiddenTransfers).apply()
                             },
+                            transferActive = transferActive,
+                            transferMessages = transferMessages,
                             onContinuityItem = { entry, resume ->
-                                selectedContinuityTask = entry.id
-                                continuitySource = null
-                                resumeContinuityOnOpen = resume
-                                if (entry.status == ir.amirab.downloader.continuity.ContinuityQueueStatus.AWAITING_ASSEMBLY) showAssembly = true
-                                else showContinuity = true
+                                if (resume && entry.id in transferActive) {
+                                    HomeTransferRunner.pause(entry.id)
+                                } else if (resume && entry.status != ContinuityQueueStatus.AWAITING_ASSEMBLY) {
+                                    HomeTransferRunner.start(context, entry.id)
+                                } else {
+                                    selectedContinuityTask = entry.id
+                                    continuitySource = null
+                                    resumeContinuityOnOpen = false
+                                    protectedResume = null
+                                    if (entry.status == ContinuityQueueStatus.AWAITING_ASSEMBLY) showAssembly = true
+                                    else showContinuity = true
+                                }
                             },
                         )
                         }
