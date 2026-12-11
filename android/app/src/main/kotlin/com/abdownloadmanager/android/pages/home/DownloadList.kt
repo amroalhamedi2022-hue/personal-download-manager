@@ -109,7 +109,7 @@ internal fun DownloadList(
                         Text(entry.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Box(Modifier.size(44.dp)
                             .clickable { onHideTransfer(entry) }
-                            .semantics { contentDescription = "Hide transfer from Home" },
+                            .semantics { contentDescription = "Delete transfer" },
                             contentAlignment = Alignment.Center) {
                             MyIcon(MyIcons.close, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
