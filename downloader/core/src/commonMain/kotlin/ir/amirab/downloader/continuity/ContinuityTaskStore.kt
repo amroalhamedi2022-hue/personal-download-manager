@@ -411,6 +411,43 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         }
     }
 
+    /** Temporary transfer snapshot. Original ranges are referenced directly and
+     * immutable private chunks are hard-linked when supported, not recopied.
+     * The stream checks the digest as it sends; the receiver owns its own bytes. */
+    @Synchronized
+    fun forkForTransfer(id: String, newId: String): ContinuityTaskState {
+        val state = requireNotNull(load(id))
+        require(newId != id && load(newId) == null)
+        val available = availableLocalReceipts(id, state)
+        val remapped = available.associateWith { it.copy(deviceId = deviceId) }
+        val local = state.localParts.filter { part ->
+            part.receipt in remapped && fileFor(id, part.fileId).let { it.isFile && it.length() == part.receipt.range.length }
+        }
+        val linked = local.map { it.copy(receipt = remapped.getValue(it.receipt)) }
+        val original = state.originalSource?.let { source ->
+            val receipts = source.receipts.filter { it in remapped && local.none { p -> p.receipt.range == it.range } }
+                .map { remapped.getValue(it) }
+            if (receipts.isEmpty()) null else source.copy(receipts = receipts)
+        }
+        val passport = state.passport.copy(manifest = state.passport.manifest.copy(
+            downloadId = newId, generation = 1, receipts = remapped.values.toList()))
+        val snapshot = ContinuityTaskState(passport, localParts = linked, originalSource = original)
+        persist(snapshot)
+        try {
+            for (part in local) {
+                val target = fileFor(newId, part.fileId).toPath()
+                val from = fileFor(id, part.fileId).toPath()
+                try { Files.createLink(target, from) }
+                catch (_: IOException) { Files.copy(from, target) }
+                catch (_: UnsupportedOperationException) { Files.copy(from, target) }
+            }
+            return snapshot
+        } catch (e: Exception) {
+            runCatching { deleteLocalTask(newId) }
+            throw e
+        }
+    }
+
     @Synchronized
     fun exportPassport(id: String): ByteArray =
         requireNotNull(load(id)).let { state ->
