@@ -70,7 +70,7 @@ data class ContinuityJointPlan(
         if (receipt in base.manifest.receipts) return true
         return assignments.any { a ->
             val r = receipt.range
-            a.deviceId == receipt.deviceId && r.start >= a.range.start &&
+            (a.deviceId == receipt.deviceId || (receipt.manualResume && devices.any { it.id == receipt.deviceId })) && r.start >= a.range.start &&
                 r.endExclusive <= a.range.endExclusive &&
                 (r.start - a.range.start) % CHUNK == 0L &&
                 r.length == minOf(CHUNK, a.range.endExclusive - r.start)
@@ -97,7 +97,7 @@ data class ContinuityJointPlan(
                     } else hi = mid - 1
                 }
                 val a = ordered.getOrNull(match)
-                a != null && a.deviceId == receipt.deviceId &&
+                a != null && (a.deviceId == receipt.deviceId || (receipt.manualResume && devices.any { it.id == receipt.deviceId })) &&
                     range.endExclusive <= a.range.endExclusive &&
                     (range.start - a.range.start) % CHUNK == 0L &&
                     range.length == minOf(CHUNK, a.range.endExclusive - range.start)
@@ -105,10 +105,10 @@ data class ContinuityJointPlan(
         }
     }
 
-    fun nextRange(deviceId: String, coverage: ContinuityCoverage): ContinuityRange? {
+    fun nextRange(deviceId: String, coverage: ContinuityCoverage, allMissing: Boolean = false): ContinuityRange? {
         require(deviceId in devices.map { it.id })
         val claimed = coverage.covered.toHashSet()
-        for (a in assignments.filter { it.deviceId == deviceId }) {
+        for (a in assignments.filter { allMissing || it.deviceId == deviceId }) {
             var start = a.range.start
             while (start < a.range.endExclusive) {
                 val range = ContinuityRange(start, start + minOf(CHUNK, a.range.endExclusive - start))
