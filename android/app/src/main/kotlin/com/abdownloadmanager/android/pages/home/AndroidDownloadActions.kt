@@ -38,6 +38,8 @@ class AndroidDownloadActions(
     requestDelete: (List<Long>) -> Unit,
     onRequestShareFiles: (ids: List<CompletedDownloadItemState>) -> Unit,
     onResumeDownload: suspend (Long) -> Unit,
+    onRestartDownloads: (List<Long>) -> Unit,
+    onEditDownload: (Long) -> Unit,
 ) : AbstractDownloadActions(
     scope = scope,
     downloadSystem = downloadSystem,
@@ -68,7 +70,7 @@ class AndroidDownloadActions(
         title = Res.string.update_download_url.asStringSource(),
         icon = MyIcons.edit,
         checkEnable = editDownloadAction.isEnabled,
-        onActionPerformed = { editDownloadAction() },
+        onActionPerformed = { mainItem.value?.let(onEditDownload) },
     )
     private val resumeDownloadAction = simpleAction(
         title = Res.string.resume.asStringSource(),
@@ -80,6 +82,12 @@ class AndroidDownloadActions(
                     .filter { it.canBeResumed() }.forEach { onResumeDownload(it.id) }
             }
         },
+    )
+    private val restartDownloadAction = simpleAction(
+        title = Res.string.restart_download.asStringSource(),
+        icon = MyIcons.refresh,
+        checkEnable = selections.mapStateFlow { it.isNotEmpty() },
+        onActionPerformed = { onRestartDownloads(selections.value.map { it.id }) },
     )
     private val mainOptions = buildMenu {
         +resumeDownloadAction
@@ -93,7 +101,7 @@ class AndroidDownloadActions(
         +openWithAction
         +shareAction
         separator()
-        +reDownloadAction
+        +restartDownloadAction
         separator()
         +moveToQueueItems
         +moveToCategoryAction
