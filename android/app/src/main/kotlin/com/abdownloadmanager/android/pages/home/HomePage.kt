@@ -228,7 +228,7 @@ fun HomePage(component: HomeComponent) {
                         if (effect.resume) {
                             coroutineScope.launch {
                                 val state = withContext(Dispatchers.IO) {
-                                    AndroidContinuity.existingStore(context)?.load(effect.transferId)
+                                    runCatching { AndroidContinuity.existingStore(context)?.load(effect.transferId) }.getOrNull()
                                 }
                                 val original = state?.originalSource
                                 val remoteOrShared = state?.jointPlan != null ||
@@ -237,7 +237,12 @@ fun HomePage(component: HomeComponent) {
                                 if (remoteOrShared) {
                                     HomeTransferRunner.start(context, effect.transferId)
                                 } else {
+                                    withContext(Dispatchers.IO) {
+                                        // Drop only a stale unshared capture; the ordinary partial stays intact.
+                                        runCatching { AndroidContinuity.existingStore(context)?.retireUnsharedOriginal(effect.transferId) }
+                                    }
                                     component.resumeOrdinaryDownload(effect.id)
+                                    AndroidContinuity.notifyChanged()
                                 }
                             }
                         } else {
@@ -459,8 +464,38 @@ fun HomePage(component: HomeComponent) {
                             downloadErrorReasons = component.failedDownloads.collectAsState().value,
                             continuityEntries = visibleTransfers,
                             onHideTransfer = { entry ->
-                                hiddenTransfers = hiddenTransfers + entry.id
-                                transferPreferences.edit().putStringSet("hidden", hiddenTransfers).apply()
+                                showConfirmPrompt = ConfirmPromptState(
+                                    title = "Delete transfer?".asStringSource(),
+                                    description = "Deletes this local transfer and its saved parts. Original and exported files stay.".asStringSource(),
+                                    onConfirm = {
+                                        coroutineScope.launch {
+                                            try {
+                                                HomeTransferRunner.pauseAndJoin(entry.id)
+                                                withContext(Dispatchers.IO) {
+                                                    val store = AndroidContinuity.store(context)
+                                                    val task = store.load(entry.id)
+                                                    val originalId = entry.id.takeIf {
+                                                        task?.originalSource != null && it.startsWith(store.deviceId + ":")
+                                                    }?.substringAfterLast(':')?.toLongOrNull()
+                                                    if (originalId != null) {
+                                                        org.koin.core.context.GlobalContext.get().get<ir.amirab.downloader.DownloadManager>()
+                                                            .releaseContinuityProtection(originalId, entry.id)
+                                                    }
+                                                    store.deleteLocalTask(entry.id)
+                                                    com.abdownloadmanager.android.pages.continuity.ContinuitySourceVault(context).delete(entry.id)
+                                                }
+                                                hiddenTransfers = hiddenTransfers - entry.id
+                                                transferPreferences.edit().putStringSet("hidden", hiddenTransfers).apply()
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                android.widget.Toast.makeText(context, "Could not delete transfer", android.widget.Toast.LENGTH_SHORT).show()
+                                            } finally {
+                                                AndroidContinuity.notifyChanged()
+                                            }
+                                        }
+                                    }
+                                )
                             },
                             transferActive = transferActive,
                             transferMessages = transferMessages,
