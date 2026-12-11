@@ -1,0 +1,87 @@
+name: HyperGet Android 13 camera and handoff
+on:
+  push:
+    branches: [qa/hyperget-camera-handoff]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  camera-handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned JetBrains JDK
+        run: |
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android 13 emulator and compile SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'system-images;android-33;google_apis;x86_64' emulator
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Build the Android test candidate and verify core resume
+        env:
+          HYPERGET_CI_KOTLIN_MIRROR: '1'
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp scripts/ci/hyperget-central-fallback.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+          bash gradlew --no-daemon :downloader:core:desktopTest --tests '*ContinuityLanTest' :android:app:assembleDebug
+      - name: Scan sender QR and finish at the correct offset on a second device
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/hyperget-avds"
+          mkdir -p "$ANDROID_AVD_HOME" qa-evidence
+          export HG_TEST_APK=$(find android/app/build/outputs/apk/debug -type f -name '*.apk' -print -quit)
+          export HG_QR_JAR=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.google.zxing/core" -name '*.jar' -print -quit)
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
+          export HG_TEST_PACKAGE=$("$aapt" dump badging "$HG_TEST_APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          python - <<'PY'
+          import struct, zlib
+          def chunk(tag, data):
+              return struct.pack('!I', len(data))+tag+data+struct.pack('!I',zlib.crc32(tag+data))
+          width, height = 640, 480
+          bits = (b'\x00'+b'\xff\xff\xff'*width)*height
+          with open('qr-camera-fixture.png','wb') as image:
+              image.write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!IIBBBBB',width,height,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(bits))+chunk(b'IEND',b''))
+          PY
+          for device in phone tablet; do
+            printf 'no\n' | avdmanager create avd --force -n "$device" -k 'system-images;android-33;google_apis;x86_64'
+          done
+          emulator -avd phone -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan -camera-back "imagefile:$PWD/qr-camera-fixture.png" -camera-front none -memory 2048 -cores 2 > qa-evidence/phone.log 2>&1 &
+          phone=$!
+          emulator -avd tablet -port 5556 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -memory 2048 -cores 2 > qa-evidence/tablet.log 2>&1 &
+          tablet=$!
+          trap 'kill "$phone" "$tablet" 2>/dev/null || true' EXIT
+          for port in 5554 5556; do
+            for i in {1..100}; do
+              booted=$(timeout 5 adb -s "emulator-$port" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              [[ "$booted" == 1 ]] && break
+              sleep 2
+            done
+            [[ "$booted" == 1 ]]
+            adb -s "emulator-$port" shell pm list features | grep -E "camera|wifi" > "qa-evidence/features-$port.txt"
+          done
+          python -u scripts/continuity-e2e/qa_ui.py
+          python -u scripts/continuity-e2e/qa_handoff.py | tee qa-evidence/handoff.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hyperget-camera-handoff-evidence
+          path: |
+            qa-evidence/*.log
+            qa-evidence/*.txt
+            qa-evidence/handoff-result.json
+            qa-evidence/02-device-transfer.png
+            qa-evidence/04-receiver-ready.png
+            qa-evidence/05-receiver-complete.png
