@@ -21,6 +21,8 @@ jobs:
           echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Install Android 13 emulator and compile SDK
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -93,3 +95,4 @@ jobs:
             qa-evidence/02-device-transfer.png
             qa-evidence/04-receiver-ready.png
             qa-evidence/05-receiver-complete.png
+            qa-evidence/emulator-5554-ui-not-ready.png

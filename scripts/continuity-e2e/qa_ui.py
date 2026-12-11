@@ -19,10 +19,22 @@ class Phone:
         return subprocess.check_output(['adb', '-s', self.serial, *args], stderr=subprocess.STDOUT, timeout=timeout)
 
     def ui(self):
-        self.adb('shell', 'uiautomator', 'dump', '/sdcard/hyperget-qa.xml', timeout=22)
-        xml = self.adb('shell', 'cat', '/sdcard/hyperget-qa.xml')
-        (evidence / f'{self.serial}-ui.xml').write_bytes(xml)
-        return ET.fromstring(xml)
+        path = '/data/local/tmp/hyperget-qa-view.xml'
+        for _ in range(5):
+            try:
+                output = self.adb('shell',
+                    f'rm -f {path}; uiautomator dump --compressed {path} && cat {path}', timeout=20)
+                start = output.find(b'<?xml')
+                if start >= 0:
+                    xml = output[start:]
+                    tree = ET.fromstring(xml)
+                    (evidence / f'{self.serial}-ui.xml').write_bytes(xml)
+                    return tree
+            except (subprocess.SubprocessError, ET.ParseError):
+                pass
+            time.sleep(1)
+        self.shot(f'{self.serial}-ui-not-ready')
+        raise RuntimeError(f'{self.serial}: accessibility did not produce a view hierarchy')
 
     def wait(self, labels, seconds=45, contains=False):
         if isinstance(labels, str):
@@ -79,7 +91,10 @@ def startup():
         print(device.serial, device.adb('shell', 'getprop', 'ro.build.version.sdk').decode().strip(), flush=True)
         device.adb('shell', 'input', 'keyevent', '82')
         device.adb('shell', 'wm', 'size', size)
-        device.adb('shell', 'wm', 'density', '200')
+        density = '160' if device.serial.endswith('5556') else '200'
+        device.adb('shell', 'wm', 'density', density)
+        for key in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+            device.adb('shell', 'settings', 'put', 'global', key, '0')
         print(device.adb('install', '-r', '-g', os.environ['HG_TEST_APK'], timeout=100).decode().strip())
         device.adb('shell', 'appops', 'set', '--uid', pkg, 'MANAGE_EXTERNAL_STORAGE', 'allow')
         device.adb('shell', 'settings', 'put', 'system', 'screen_off_timeout', '1200000')
