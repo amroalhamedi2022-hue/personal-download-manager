@@ -1,9 +1,11 @@
 name: HyperGet Continuity Android compile
 on:
   push:
-    branches: ['feature/hyperget-continuity']
+    branches: ['feature/hyperget-continuity', 'qa/hyperget-camera-handoff']
     paths:
       - 'android/app/src/main/**'
+      - 'android/app/src/test/**'
+      - 'shared/app/src/commonMain/**'
       - 'downloader/core/src/**'
       - '.github/workflows/hyperget-continuity-android.yml'
   workflow_dispatch:
@@ -72,21 +74,21 @@ jobs:
           fi
           "$manager" --sdk_root="$sdk_root" "platforms;$platform"
           test -s "$sdk_root/platforms/$platform/android.jar"
-      - name: Compile Android Kotlin without packaging APK
+      - name: Compile and unit-test Android Kotlin without packaging APK
         run: |
           chmod +x gradlew
           set -o pipefail
           log="$RUNNER_TEMP/continuity-android-compile.log"
           # A complete restored Gradle cache can compile without contacting
           # Maven Central. Missing cache entries are not treated as success.
-          if ./gradlew --offline --no-daemon :android:app:compileDebugKotlin 2>&1 | tee "$log"; then
+          if ./gradlew --offline --no-daemon :android:app:compileDebugKotlin :android:app:testDebugUnitTest 2>&1 | tee "$log"; then
             exit 0
           fi
           if grep -Eq '^e: file:|Compilation error' "$log"; then
             exit 1
           fi
           for attempt in 1 2 3; do
-            if ./gradlew --no-daemon :android:app:compileDebugKotlin 2>&1 | tee "$log"; then
+            if ./gradlew --no-daemon :android:app:compileDebugKotlin :android:app:testDebugUnitTest 2>&1 | tee "$log"; then
               exit 0
             fi
             # Retry only documented dependency-service throttling. Compiler
