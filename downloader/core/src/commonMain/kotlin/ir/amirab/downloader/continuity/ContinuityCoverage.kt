@@ -22,6 +22,7 @@ data class ContinuityReceipt(
     val range: ContinuityRange,
     val sha256: String,
     val deviceId: String,
+    val manualResume: Boolean = false,
 ) {
     init {
         require(sha256.length == 64 && sha256.all { it in '0'..'9' || it in 'a'..'f' }) {
