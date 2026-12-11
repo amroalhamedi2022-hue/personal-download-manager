@@ -39,6 +39,31 @@ class ContinuityTaskStoreTest {
     }
 
     @Test
+    fun independentRecoveryUsesOnlyLocalVerifiedBytesAndPreservesSharedPlan() {
+        val root = Files.createTempDirectory("continuity-independent").toFile()
+        try {
+            val data = ByteArray(100) { it.toByte() }
+            val original = root.resolve("original.part").apply { writeBytes(data) }
+            val receipt = ContinuityReceipt(ContinuityRange(0, 42), hash(data.copyOfRange(0, 42)), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId = "tablet:1",
+                fileName = "video.mp4", fileSize = 100, generation = 1, receipts = listOf(receipt)),
+                continuityResourceFingerprint("https://example.com/video"), "\"v1\"")
+            val store = ContinuityTaskStore(root.resolve("private"), "tablet")
+            store.registerOriginal(passport, original)
+            store.handoffTo("tablet:1", "phone")
+            val fork = store.forkIndependent("tablet:1")
+            val id = fork.passport.manifest.downloadId
+            assertNotEquals("tablet:1", id)
+            assertNull(fork.jointPlan)
+            assertTrue(fork.freezes.isEmpty())
+            assertEquals(42L, store.verifiedLocalBytes(id))
+            assertEquals(42L, fork.passport.validate().downloadedBytes)
+            assertEquals("phone", store.load("tablet:1")!!.jointPlan!!.devices.first().id)
+            assertContentEquals(data, original.readBytes())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun retireUnsharedOriginalPreservesBytesAndRejectsAllocatedTask() {
         val root = Files.createTempDirectory("continuity-retire").toFile()
         try {
