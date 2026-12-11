@@ -29,7 +29,7 @@ class ContinuityRangeFetcher(client: OkHttpClient, private val source: Continuit
     internal fun repair(passport: ContinuityPassport, currentUrl: String,
                         receipt: ContinuityReceipt, destination: File): ContinuityReceipt {
         require(receipt in passport.manifest.receipts)
-        return fetchChecked(passport, currentUrl, receipt.range, receipt.deviceId, destination, receipt.sha256)
+        return fetchChecked(passport, currentUrl, receipt.range, receipt.deviceId, destination, receipt.sha256).copy(manualResume = receipt.manualResume)
     }
 
     private fun fetchChecked(passport: ContinuityPassport, currentUrl: String,
