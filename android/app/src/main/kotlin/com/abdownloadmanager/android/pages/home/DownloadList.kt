@@ -61,6 +61,8 @@ internal fun DownloadList(
     contentPadding: PaddingValues,
     downloadErrorReasons: Map<Long, DownloadErrorReason>,
     continuityEntries: List<ContinuityQueueEntry> = emptyList(),
+    transferActive: Set<String> = emptySet(),
+    transferMessages: Map<String, String> = emptyMap(),
     onHideTransfer: (ContinuityQueueEntry) -> Unit = {},
     onContinuityItem: (ContinuityQueueEntry, Boolean) -> Unit = { _, _ -> },
 ) {
@@ -91,10 +93,11 @@ internal fun DownloadList(
             }
             items(continuityEntries,key = { "continuity:" + it.id }) { entry ->
                 val ratio = (entry.downloadedBytes.toDouble()/entry.totalBytes).toFloat().coerceIn(0f,1f)
-                val status = when(entry.status) {
+                val active = entry.id in transferActive
+                val status = transferMessages[entry.id] ?: if (active) "Downloading" else when(entry.status) {
                     ContinuityQueueStatus.READY -> "Ready to resume"
                     ContinuityQueueStatus.PAUSED -> "Paused"
-                    ContinuityQueueStatus.WAITING_FOR_PEER -> "Waiting for other device"
+                    ContinuityQueueStatus.WAITING_FOR_PEER -> "Ready to resume"
                     ContinuityQueueStatus.AWAITING_ASSEMBLY -> "Ready to assemble"
                     ContinuityQueueStatus.SAVED_PREVIOUSLY -> "Saved"
                 }
@@ -114,9 +117,8 @@ internal fun DownloadList(
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text("${continuitySize(entry.downloadedBytes)} / ${continuitySize(entry.totalBytes)} · $status",
                             modifier=Modifier.weight(1f),maxLines=1, overflow = TextOverflow.Ellipsis)
-                        if(entry.status==ContinuityQueueStatus.READY || entry.status==ContinuityQueueStatus.PAUSED ||
-                            entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) {
-                            Text(if(entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) "Assemble" else "Resume",
+                        if(entry.status != ContinuityQueueStatus.SAVED_PREVIOUSLY) {
+                            Text(if(active) "Pause" else if(entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) "Assemble" else "Resume",
                                 Modifier.hyperGetGlass(10.dp,surface=GlassSurface.Control)
                                     .clickable { onContinuityItem(entry,true) }.padding(horizontal = 9.dp, vertical = 4.dp))
                         }
