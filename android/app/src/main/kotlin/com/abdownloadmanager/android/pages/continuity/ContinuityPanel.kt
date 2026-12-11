@@ -659,19 +659,24 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
 
     suspend fun sendMapQr(id: String, mode: TransferScreen, originalId: Long? = null) {
         val s = requireNotNull(store)
-        if (mode == TransferScreen.COPY) {
+        if (mode == TransferScreen.COPY || mode == TransferScreen.HANDOFF) {
             val copyId = UUID.randomUUID().toString()
             val wasCaptured = withContext(Dispatchers.IO) { s.load(id) != null }
+            var sent = false
             try {
                 showTransferQr(copyId, TransferQrPayload.Kind.MOVE) { active ->
                     active.serveMap(s, copyId, includeParts = true) {
                         kotlinx.coroutines.runBlocking {
                             if (originalId != null) captureOriginal(originalId, id)
                             val source = sourceFor(id) ?: throw ContinuityFetchException("Update the download link first")
-                            withContext(Dispatchers.IO) { s.forkIndependent(id, copyId) }
+                            withContext(Dispatchers.IO) { s.forkForTransfer(id, copyId) }
                             source
                         }
                     }
+                    sent = true
+                }
+                if (sent && mode == TransferScreen.HANDOFF && originalId == null) {
+                    withContext(Dispatchers.IO) { s.setLocalPaused(id, true) }
                 }
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
@@ -682,7 +687,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             sourceVault.delete(id)
                         }
                     } finally {
-                        if (originalId != null && !wasCaptured)
+                        if (originalId != null)
                             GlobalContext.get().get<DownloadManager>().releaseContinuityProtection(originalId, id)
                     }
                 }
@@ -1038,7 +1043,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             val id = "${s.deviceId}:${request.first}"
                             val mode = when (request.third) { "copy" -> TransferScreen.COPY; "handoff" -> TransferScreen.HANDOFF; else -> TransferScreen.JOINT }
                             sendMapQr(id, mode, originalId = request.first)
-                            if (withContext(Dispatchers.IO) { s.load(id) } != null) {
+                            if (mode == TransferScreen.COPY || mode == TransferScreen.HANDOFF) {
+                                sourceRequest = null; screen = TransferScreen.MENU; showTaskList = true
+                            } else if (withContext(Dispatchers.IO) { s.load(id) } != null) {
                                 selected = id
                                 url = sourceFor(id)?.url.orEmpty()
                                 sourceRequest = null
@@ -1443,7 +1450,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     ContinuityAction("Recheck parts", navigationEnabled) {
                         runOperation {
                             localVerified = withContext(Dispatchers.IO) { requireNotNull(store).verifiedLocalBytes(m.downloadId) }
-                            notice = "Valid local bytes: " + continuitySize(localVerified ?: 0L) + " / " + continuitySize(m.fileSize)
+                            notice = "Valid local bytes: " + (localVerified ?: 0L) + " / " + m.fileSize + " bytes"
                         }
                     }
                     ContinuityAction("Check file SHA-256", navigationEnabled) { checkFinalFile.launch(arrayOf("*/*")) }
@@ -1524,14 +1531,14 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
                 if (screen == TransferScreen.RESUME && !coverage.allBytesClaimed && !busy) {
                     ContinuityAction("Copy download", navigationEnabled) { screen = TransferScreen.COPY; showTaskList = false }
-                    if (canHandoff) ContinuityAction("Move download", navigationEnabled) {
+                    ContinuityAction("Move download", navigationEnabled) {
                         screen = TransferScreen.HANDOFF; showTaskList = false
                     }
                     if (plan == null) ContinuityAction("Download together", navigationEnabled) {
                         screen = TransferScreen.JOINT; showTaskList = false
                     }
                 }
-                if (screen in setOf(TransferScreen.COPY, TransferScreen.HANDOFF, TransferScreen.JOINT) && !coverage.allBytesClaimed && qrPayload == null) {
+                if ((screen == TransferScreen.COPY || (screen in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT) && !coverage.allBytesClaimed)) && qrPayload == null) {
                     ContinuityAction("Show QR", navigationEnabled) {
                         val mode = screen
                         runOperation { sendMapQr(m.downloadId, mode) }
@@ -2169,7 +2176,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 selected = transferId
                                 localVerified = null
                                 showTaskList = false
-                                if (mode == TransferScreen.JOINT || mode == TransferScreen.HANDOFF) screen = TransferScreen.RESUME
+                                if (mode == TransferScreen.JOINT || mode == TransferScreen.HANDOFF || mode == TransferScreen.COPY) screen = TransferScreen.RESUME
                                 refresh()
                             }
                         }
