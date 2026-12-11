@@ -837,12 +837,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     TransferTile(TransferScreen.HANDOFF, navigationEnabled, Modifier.weight(1f)) { navigate(TransferScreen.HANDOFF) }
                     TransferTile(TransferScreen.JOINT, navigationEnabled, Modifier.weight(1f)) { navigate(TransferScreen.JOINT) }
                 }
-                ContinuityAction("Send saved parts", navigationEnabled) { navigate(TransferScreen.SEND_PARTS) }
-                ContinuityAction("Send download details", navigationEnabled) { navigate(TransferScreen.SEND_MAP) }
+                ContinuityAction("More options", navigationEnabled) { navigate(TransferScreen.ADVANCED) }
             }
             if (screen == TransferScreen.MENU || receiveScreen) {
                 ContinuityAction(if (fileFolder == null) "Choose save folder" else "Change save folder", navigationEnabled) { chooseFileFolder.launch(null) }
-                ContinuityAction("Import files", navigationEnabled && (android.os.Build.VERSION.SDK_INT >= 29 || fileFolder != null)) {
+                ContinuityAction("Import regular files", navigationEnabled && (android.os.Build.VERSION.SDK_INT >= 29 || fileFolder != null)) {
                     chooseImportFiles.launch(arrayOf("*/*"))
                 }
             }
@@ -984,9 +983,12 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             }
                             selected = imported.passport.manifest.downloadId
                             localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
-                            pendingExternal = null; externalArchiveReady = false; screen = TransferScreen.ASSEMBLE; showTaskList = false
+                            pendingExternal = null; externalArchiveReady = false
+                            screen = if (imported.passport.validate().allBytesClaimed) TransferScreen.ASSEMBLE else TransferScreen.RESUME
+                            url = sourceFor(requireNotNull(selected))?.url.orEmpty()
+                            showTaskList = false
                             refresh()
-                            notice = "Archive parts verified and imported. Open Assembly to save the completed file."
+                            notice = if (imported.passport.validate().allBytesClaimed) "Parts imported. Ready to assemble." else "Parts imported. Resume or receive the remaining parts."
                         }
                     }
                 }
@@ -1051,7 +1053,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             }
             if (showAdvanced || screen == TransferScreen.RECEIVE)
-                ContinuityAction("Import download details from file", navigationEnabled && store != null) { open.launch(arrayOf("*/*")) }
+                ContinuityAction("Import download details (.hget)", navigationEnabled && store != null) { open.launch(arrayOf("*/*")) }
             if (protectedImport != null) {
                 Text("Enter private code")
                 BasicTextField(unlockCode, { unlockCode = it }, enabled = !busy,
@@ -1158,7 +1160,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
             }
-            if (screen == TransferScreen.RECEIVE || showAdvanced || screen == TransferScreen.ASSEMBLE) ContinuityAction("Import saved parts from file", !busy && store != null) {
+            if (screen == TransferScreen.RECEIVE || showAdvanced || screen == TransferScreen.ASSEMBLE) ContinuityAction("Import saved parts (.hgparts)", !busy && store != null) {
                 bundleOpen.launch(arrayOf("*/*"))
             }
             if (peerVault != null && showAdvanced) {
@@ -1276,7 +1278,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     task.passport.validate().allBytesClaimed -> " · awaiting assembly"
                     task.freezes.any { it.deviceId == store?.deviceId } -> " · waiting for peer"
                     task.localPaused -> " · paused"
-                    else -> " · ready / incomplete"
+                    else -> " · incomplete"
                 }
                 val progress = continuitySize(task.passport.validate().downloadedBytes) + " / " + continuitySize(m.fileSize)
                 val duplicate = visibleTasks.count { it.passport.manifest.fileName == m.fileName } > 1
@@ -2109,8 +2111,8 @@ private enum class TransferScreen(val title: String, val label: String) {
     FILES("Send files", "Send files"),
     CONTEXT("Transfer download", ""), SEND_MAP("Send download details", "Send download details"),
     SEND_PARTS("Send saved parts", "Send saved parts"),
-    ASSEMBLE("Assemble file", "Assemble"), RESUME("Transferred downloads", "Downloads"),
-    HANDOFF("Move a download", "Move download"), JOINT("Download together", "Download together"),
+    ASSEMBLE("Assemble file", "Assemble"), RESUME("Transferred downloads", "Transferred downloads"),
+    HANDOFF("Move a download", "Move a download"), JOINT("Download together", "Download together"),
     ADVANCED("Advanced options", "Advanced options"), INCOMING("Received file", "")
 }
 
