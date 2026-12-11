@@ -225,10 +225,27 @@ fun HomePage(component: HomeComponent) {
                         )
                     }
                     is HomeComponent.Effects.ResumeProtectedDownload -> {
-                        selectedContinuityTask = effect.transferId
-                        continuitySource = null
-                        protectedResume = effect.id to effect.name
-                        showContinuity = true
+                        if (effect.resume) {
+                            coroutineScope.launch {
+                                val state = withContext(Dispatchers.IO) {
+                                    AndroidContinuity.existingStore(context)?.load(effect.transferId)
+                                }
+                                val original = state?.originalSource
+                                val remoteOrShared = state?.jointPlan != null ||
+                                    (state != null && original != null &&
+                                        state.passport.manifest.receipts.any { it !in original.receipts })
+                                if (remoteOrShared) {
+                                    HomeTransferRunner.start(context, effect.transferId)
+                                } else {
+                                    component.resumeOrdinaryDownload(effect.id)
+                                }
+                            }
+                        } else {
+                            selectedContinuityTask = effect.transferId
+                            continuitySource = null
+                            protectedResume = effect.id to effect.name
+                            showContinuity = true
+                        }
                     }
                     is HomeComponent.Effects.ShareFiles -> {
                         AndroidIntentUtils.shareFiles(context, effect.files)
@@ -242,6 +259,7 @@ fun HomePage(component: HomeComponent) {
     val drawerOpen by component.isMainMenuShowing.collectAsState()
     var continuitySummary by remember { mutableStateOf<ir.amirab.downloader.continuity.ContinuityQueueSummary?>(null) }
     var importedContinuity by remember { mutableStateOf<List<ir.amirab.downloader.continuity.ContinuityQueueEntry>>(emptyList()) }
+    var originalTransferIds by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var resumeContinuityOnOpen by remember { mutableStateOf(false) }
     val continuityRevision by com.abdownloadmanager.android.pages.continuity.AndroidContinuity.revision.collectAsState()
     val transferPreferences = remember(context) { context.getSharedPreferences("continuity_home", 0) }
@@ -258,14 +276,27 @@ fun HomePage(component: HomeComponent) {
                         ?: return@runCatching null
                     val inventory = store.inventory()
                     val summary = ir.amirab.downloader.continuity.ContinuityQueueSummary.from(inventory.tasks,store.deviceId,inventory.unreadableTasks)
-                    val importedIds = inventory.tasks.filter { it.originalSource == null }.map { it.passport.manifest.downloadId }.toHashSet()
-                    summary to summary.entries.filter { it.id in importedIds }
+                    val importedIds = inventory.tasks.filter {
+                        it.originalSource == null || it.jointPlan != null ||
+                            it.passport.manifest.receipts.any { receipt -> receipt !in it.originalSource!!.receipts }
+                    }.map { it.passport.manifest.downloadId }.toHashSet()
+                    val originalIds = inventory.tasks.filter { it.originalSource != null }.mapNotNull { state ->
+                        val id = state.passport.manifest.downloadId
+                        id.takeIf { it.startsWith(store.deviceId + ":") }?.substringAfterLast(':')
+                            ?.toLongOrNull()?.let { id to it }
+                    }.toMap()
+                    Triple(summary, summary.entries.filter { it.id in importedIds }, originalIds)
                 }.getOrNull()
             }
             continuitySummary = result?.first
             importedContinuity = result?.second.orEmpty()
+            originalTransferIds = result?.third.orEmpty()
         }
     }
+    val visibleTransfers = importedContinuity.filter {
+        it.id !in hiddenTransfers && it.status != ContinuityQueueStatus.SAVED_PREVIOUSLY
+    }
+    val representedOriginals = visibleTransfers.mapNotNull { originalTransferIds[it.id] }.toSet()
     var showManagement by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var menuBounds by remember { mutableStateOf(Rect.Zero) }
@@ -401,7 +432,7 @@ fun HomePage(component: HomeComponent) {
                     ) {
                         LiquidProgressClock(downloadList.any { it.statusOrFinished() == DownloadJobStatus.Downloading }) {
                         DownloadList(
-                            downloadList = downloadList,
+                            downloadList = downloadList.filterNot { it.id in representedOriginals },
                             selectionList = selectionList,
                             onItemSelectionChange = { id, checked ->
                                 component.onItemSelectionChange(id, checked)
@@ -426,10 +457,7 @@ fun HomePage(component: HomeComponent) {
                                 .weight(1f),
                             contentPadding = params.paddingValues,
                             downloadErrorReasons = component.failedDownloads.collectAsState().value,
-                            continuityEntries = importedContinuity.filter {
-                                it.id !in hiddenTransfers &&
-                                    it.status != ir.amirab.downloader.continuity.ContinuityQueueStatus.SAVED_PREVIOUSLY
-                            },
+                            continuityEntries = visibleTransfers,
                             onHideTransfer = { entry ->
                                 hiddenTransfers = hiddenTransfers + entry.id
                                 transferPreferences.edit().putStringSet("hidden", hiddenTransfers).apply()
