@@ -154,6 +154,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     var qrPayload by remember { mutableStateOf<String?>(null) }
     var useFiveGhz by remember { mutableStateOf(false) }
     var cameraOpen by remember { mutableStateOf(false) }
+    var fileFolder by remember { mutableStateOf<android.net.Uri?>(null) }
     var pendingCameraTransfer by remember { mutableStateOf<TransferQrPayload.Transfer?>(null) }
     val supportsFiveGhz = remember(context) { supportsDirectTransfer(context) }
     var incomingCode by remember { mutableStateOf("") }
@@ -209,8 +210,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         tasks = inventory.tasks
         unreadableTasks = inventory.unreadableTasks
         AndroidContinuity.notifyChanged()
-        if (selected == null) selected = (if (assemblyOnly) tasks.firstOrNull { it.passport.validate().allBytesClaimed }
-            ?: tasks.firstOrNull() else tasks.firstOrNull())?.passport?.manifest?.downloadId
+        if (selected == null) selected = (if (screen == TransferScreen.ASSEMBLE) tasks.firstOrNull { it.passport.validate().allBytesClaimed }
+            else tasks.firstOrNull())?.passport?.manifest?.downloadId
     }
     fun runOperation(allowLive: Boolean = false, block: suspend () -> Unit) {
         if (busy || remoteListening || (liveRunning && !allowLive)) return
@@ -507,7 +508,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
             }
             selected = imported.passport.manifest.downloadId
-            screen = TransferScreen.ASSEMBLE; showTaskList = false
+            screen = if (imported.passport.validate().allBytesClaimed) TransferScreen.ASSEMBLE else TransferScreen.RESUME
+            url = sourceFor(requireNotNull(selected))?.url.orEmpty()
+            showTaskList = false
             refresh()
             localVerified = withContext(Dispatchers.IO) { s.verifiedLocalBytes(imported.passport.manifest.downloadId) }
             notice = "Verified archive parts imported."
@@ -667,6 +670,26 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
     fun receiveQr(transfer: TransferQrPayload.Transfer) {
         if (!navigationEnabled) return
         cameraOpen = false
+        if (transfer.kind == TransferQrPayload.Kind.FILES) {
+            if (android.os.Build.VERSION.SDK_INT < 29 && fileFolder == null) {
+                notice = "Choose a save folder, then scan again."
+                return
+            }
+            val folder = fileFolder
+            runOperation {
+                notice = "Receiving files…"
+                suspend fun receiveFiles(socket: () -> java.net.Socket): Int = withContext(Dispatchers.IO) {
+                    ContinuityLan.receiveFiles(transfer.id, transfer.invitation, socket) { input ->
+                        OrdinaryFileTransfer.read(context, input, folder)
+                    }
+                }
+                val count = if (transfer.direct == null) receiveFiles { java.net.Socket() }
+                    else joinDirectTransfer(context, requireNotNull(transfer.direct), ::receiveFiles)
+                screen = TransferScreen.MENU
+                notice = "$count file(s) saved" + if (folder == null) " in Downloads/HyperGet." else " in your chosen folder."
+            }
+            return
+        }
         if (store == null) {
             pendingCameraTransfer = transfer
             return
@@ -676,6 +699,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val (id, invitation, kind, direct) = transfer
             suspend fun receive(socket: () -> java.net.Socket): ContinuityTaskState = withContext(Dispatchers.IO) {
                 when (kind) {
+                    TransferQrPayload.Kind.FILES -> error("File transfer is handled separately")
                     TransferQrPayload.Kind.PARTS -> {
                         if (s.load(id) == null) ContinuityLan.receive(s, id, invitation, socketFactory = socket)
                         else ContinuityLan.receiveMissing(s, id, invitation, socketFactory = socket)
@@ -707,7 +731,29 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 TransferQrPayload.Kind.MOVE -> "Download received with its saved parts."
                 TransferQrPayload.Kind.MAP -> "Download details received."
                 TransferQrPayload.Kind.PARTS -> "File parts received and verified."
+                TransferQrPayload.Kind.FILES -> error("File transfer is handled separately")
             }
+        }
+    }
+    val chooseFileFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) { fileFolder = uri; notice = "Save folder selected." }
+    }
+    val chooseSendFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) runOperation {
+            val files = withContext(Dispatchers.IO) { OrdinaryFileTransfer.sources(context, uris) }
+            val id = UUID.randomUUID().toString()
+            showTransferQr(id, TransferQrPayload.Kind.FILES) { active ->
+                active.serveFiles(id) { output -> OrdinaryFileTransfer.write(context, files, output) }
+            }
+        }
+    }
+    val chooseImportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) runOperation {
+            val folder = fileFolder
+            val count = withContext(Dispatchers.IO) {
+                OrdinaryFileTransfer.importLocal(context, OrdinaryFileTransfer.sources(context, uris), folder)
+            }
+            notice = "$count file(s) imported" + if (folder == null) " to Downloads/HyperGet." else " to your chosen folder."
         }
     }
     LaunchedEffect(store, pendingCameraTransfer) {
@@ -785,9 +831,23 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
             } else {
             if (screen == TransferScreen.MENU) TransferMenu(navigationEnabled, ::navigate)
-            if (screen == TransferScreen.SEND) {
-                ContinuityAction("Move a download", navigationEnabled) { navigate(TransferScreen.HANDOFF) }
-                ContinuityAction("Download together", navigationEnabled) { navigate(TransferScreen.JOINT) }
+            if (screen == TransferScreen.SEND && qrPayload == null) {
+                TransferTile(TransferScreen.FILES, navigationEnabled, Modifier.fillMaxWidth()) { chooseSendFiles.launch(arrayOf("*/*")) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TransferTile(TransferScreen.HANDOFF, navigationEnabled, Modifier.weight(1f)) { navigate(TransferScreen.HANDOFF) }
+                    TransferTile(TransferScreen.JOINT, navigationEnabled, Modifier.weight(1f)) { navigate(TransferScreen.JOINT) }
+                }
+                ContinuityAction("Send saved parts", navigationEnabled) { navigate(TransferScreen.SEND_PARTS) }
+                ContinuityAction("Send download details", navigationEnabled) { navigate(TransferScreen.SEND_MAP) }
+            }
+            if (screen == TransferScreen.MENU || receiveScreen) {
+                ContinuityAction(if (fileFolder == null) "Choose save folder" else "Change save folder", navigationEnabled) { chooseFileFolder.launch(null) }
+                ContinuityAction("Import files", navigationEnabled && (android.os.Build.VERSION.SDK_INT >= 29 || fileFolder != null)) {
+                    chooseImportFiles.launch(arrayOf("*/*"))
+                }
+            }
+            if (showAdvanced) {
+                ContinuityAction("Assemble file", navigationEnabled) { navigate(TransferScreen.ASSEMBLE) }
                 ContinuityAction("Send saved parts", navigationEnabled) { navigate(TransferScreen.SEND_PARTS) }
                 ContinuityAction("Send download details", navigationEnabled) { navigate(TransferScreen.SEND_MAP) }
             }
@@ -990,7 +1050,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 Text("Automatic assembly and deletion remain off. All source parts are kept until you explicitly release them.")
             }
             }
-            if (showAdvanced || (screen == TransferScreen.RECEIVE && !cameraOpen))
+            if (showAdvanced || screen == TransferScreen.RECEIVE)
                 ContinuityAction("Import download details from file", navigationEnabled && store != null) { open.launch(arrayOf("*/*")) }
             if (protectedImport != null) {
                 Text("Enter private code")
@@ -1098,7 +1158,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     }
                 }
             }
-            if ((screen == TransferScreen.RECEIVE && !cameraOpen) || (showAdvanced && uiAssembly)) ContinuityAction("Import saved parts from file", !busy && store != null) {
+            if (screen == TransferScreen.RECEIVE || showAdvanced || screen == TransferScreen.ASSEMBLE) ContinuityAction("Import saved parts from file", !busy && store != null) {
                 bundleOpen.launch(arrayOf("*/*"))
             }
             if (peerVault != null && showAdvanced) {
@@ -1171,7 +1231,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             }
             if (sourceRequest == null && (showAdvanced || screen in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS, TransferScreen.ASSEMBLE, TransferScreen.RESUME, TransferScreen.HANDOFF, TransferScreen.JOINT))) {
             if (!showTaskList && tasks.size > 1) ContinuityAction("Choose another file", navigationEnabled) { showTaskList = true }
-            if (showTaskList && tasks.isNotEmpty()) Text("Choose a download", fontSize = 19.sp)
+            if (showTaskList && tasks.isNotEmpty() && screen != TransferScreen.ASSEMBLE) Text("Transferred downloads", fontSize = 19.sp)
             if (tasks.isEmpty() && store != null && screen !in setOf(TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS)) Text(if (uiAssembly)
                 "Receive its map or parts first." else "No transferred downloads yet.", fontSize = 16.sp)
             val queue = remember(tasks, store?.deviceId, unreadableTasks) {
@@ -1198,9 +1258,17 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 }
             }
             val taskMap = remember(tasks) { tasks.associateBy { it.passport.manifest.downloadId } }
-            val visibleTasks = (if (uiAssembly) matching.sortedByDescending {
-                it.status == ContinuityQueueStatus.AWAITING_ASSEMBLY
-            } else matching).mapNotNull { taskMap[it.id] }
+            val visibleTasks = (if (screen == TransferScreen.ASSEMBLE) matching.filter {
+                taskMap[it.id]?.passport?.validate()?.allBytesClaimed == true
+            } else matching).mapNotNull { taskMap[it.id] }.filter { task ->
+                screen !in setOf(TransferScreen.HANDOFF, TransferScreen.JOINT, TransferScreen.SEND_MAP, TransferScreen.SEND_PARTS) ||
+                    existing.none { (id, _) -> task.passport.manifest.downloadId == (store?.deviceId + ":" + id) }
+            }
+            if (screen == TransferScreen.ASSEMBLE && showTaskList) {
+                Text(if (visibleTasks.isEmpty()) "No downloads ready to assemble." else "Choose a completed download", fontSize = 19.sp)
+                ContinuityAction("Resume incomplete downloads", navigationEnabled) { navigate(TransferScreen.RESUME) }
+                ContinuityAction("Receive more parts", navigationEnabled) { navigate(TransferScreen.RECEIVE) }
+            }
             for (task in visibleTasks.filter { showTaskList }) {
                 val m = task.passport.manifest
                 val state = when {
@@ -1210,7 +1278,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     task.localPaused -> " · paused"
                     else -> " · ready / incomplete"
                 }
-                ContinuityAction(m.fileName + state, navigationEnabled) {
+                val progress = continuitySize(task.passport.validate().downloadedBytes) + " / " + continuitySize(m.fileSize)
+                val duplicate = visibleTasks.count { it.passport.manifest.fileName == m.fileName } > 1
+                val suffix = if (duplicate) " · " + m.downloadId.takeLast(8) else ""
+                ContinuityAction(m.fileName + "\n" + progress + state + suffix, navigationEnabled) {
                     selected = m.downloadId; url = ""; showTaskList = false; showLinkEditor = false; localVerified = null; assemblyProgress = null; confirmDiscardCheckpoint = false; confirmRelease = false; showJointSetup = false; rebalanceDevices = ""; remoteStatus = null; remoteNotice = ""; armRemoteStart = false; confirmHandoff = false; handoffTarget = ""; liveInput = ""; liveNotice = ""
                 }
             }
@@ -1226,6 +1297,10 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     coverage.allBytesClaimed -> "Ready to assemble"
                     else -> "Download incomplete"
                 })
+                if (screen == TransferScreen.ASSEMBLE && !coverage.allBytesClaimed) {
+                    ContinuityAction("Resume download", navigationEnabled) { screen = TransferScreen.RESUME; showTaskList = false }
+                    ContinuityAction("Receive more parts", navigationEnabled) { navigate(TransferScreen.RECEIVE) }
+                }
                 if (m.downloadId in hiddenFromHome) {
                     ContinuityAction("Show on Home", navigationEnabled) { onShowOnHome(m.downloadId) }
                 }
@@ -2031,6 +2106,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
 
 private enum class TransferScreen(val title: String, val label: String) {
     MENU("Device transfer", ""), SEND("Send", "Send"), RECEIVE("Receive", "Receive"),
+    FILES("Send files", "Send files"),
     CONTEXT("Transfer download", ""), SEND_MAP("Send download details", "Send download details"),
     SEND_PARTS("Send saved parts", "Send saved parts"),
     ASSEMBLE("Assemble file", "Assemble"), RESUME("Transferred downloads", "Downloads"),
@@ -2042,14 +2118,14 @@ private enum class TransferScreen(val title: String, val label: String) {
 private fun TransferMenu(enabled: Boolean, navigate: (TransferScreen) -> Unit) {
     for ((left, right) in listOf(
         TransferScreen.SEND to TransferScreen.RECEIVE,
-        TransferScreen.RESUME to TransferScreen.ASSEMBLE,
+        TransferScreen.RESUME to TransferScreen.ADVANCED,
     )) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TransferTile(left, enabled, Modifier.weight(1f)) { navigate(left) }
             TransferTile(right, enabled, Modifier.weight(1f)) { navigate(right) }
         }
     }
-    ContinuityAction("Advanced options", enabled) { navigate(TransferScreen.ADVANCED) }
+
 }
 
 @Composable
@@ -2073,7 +2149,7 @@ private fun TransferTile(screen: TransferScreen, enabled: Boolean, modifier: Mod
                 line(x,end,x-7,tail); line(x,end,x+7,tail)
             }
             when (screen) {
-                TransferScreen.SEND, TransferScreen.RECEIVE, TransferScreen.SEND_MAP -> {
+                TransferScreen.SEND, TransferScreen.RECEIVE, TransferScreen.SEND_MAP, TransferScreen.FILES -> {
                     rect(4f,5f,24f,37f); line(10f,14f,22f,14f); line(10f,21f,20f,21f); line(10f,28f,18f,28f)
                     arrow(screen != TransferScreen.RECEIVE,38f)
                 }
@@ -2098,12 +2174,12 @@ private fun TransferTile(screen: TransferScreen, enabled: Boolean, modifier: Mod
 }
 
 internal object TransferQrPayload {
-    enum class Kind(val wire: String) { MAP("map"), MOVE("move"), PARTS("parts") }
+    enum class Kind(val wire: String) { MAP("map"), MOVE("move"), PARTS("parts"), FILES("files") }
 
     data class Transfer(val id: String, val invitation: String, val kind: Kind, val direct: DirectTransferNetwork?)
 
     fun encode(id: String, invitation: String, kind: Kind, direct: DirectTransferNetwork? = null): String {
-        val version = if (direct == null && kind != Kind.MOVE) "HGQR1" else "HGQR2"
+        val version = if (direct == null && kind !in setOf(Kind.MOVE, Kind.FILES)) "HGQR1" else "HGQR2"
         val fields = listOf(version, kind.wire, id, invitation)
         return if (direct == null) fields.joinToString("\n") else
             (fields + listOf(direct.ssid, direct.passphrase)).joinToString("\n")
@@ -2116,7 +2192,7 @@ internal object TransferQrPayload {
         val version = fields[0]
         require(version == "HGQR1" || version == "HGQR2")
         val kind = Kind.entries.firstOrNull { it.wire == fields[1] } ?: error("Unknown transfer type")
-        require(version == "HGQR2" || (fields.size == 4 && kind != Kind.MOVE))
+        require(version == "HGQR2" || (fields.size == 4 && kind !in setOf(Kind.MOVE, Kind.FILES)))
         val id = fields[2]
         require(id.isNotBlank() && id.length <= 128 && id.encodeToByteArray().size <= 512 && id.none { it.isISOControl() })
         val invitation = fields[3]
