@@ -10,8 +10,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.abdownloadmanager.android.ui.GlassSurface
-import com.abdownloadmanager.android.ui.hyperGetGlass
 import com.abdownloadmanager.resources.Res
 import com.abdownloadmanager.shared.ui.widget.Text
 import com.abdownloadmanager.shared.util.LocalSizeUnit

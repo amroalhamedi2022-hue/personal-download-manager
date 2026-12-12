@@ -37,3 +37,51 @@ for kind, size in (("tablet", "1000x1600"), ("phone", "480x960")):
     report = device.adb("shell", "dumpsys", "meminfo", pkg)
     (evidence / (kind + "-memory.txt")).write_bytes(report)
     print(kind, [line for line in report.decode().splitlines() if "TOTAL" in line])
+
+# Run a real, local, range-enabled download. Hold the server open during
+# the screenshots so the final file cannot be confused with an active item.
+import http.server
+import threading
+import qa_handoff as fixture
+
+fixture.name = "Alpine-Trails.mp4"
+device.adb("shell", "wm", "size", "1000x1600")
+time.sleep(2)
+with http.server.ThreadingHTTPServer(("0.0.0.0", 8788), fixture.Origin) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        device.adb("shell", "am", "start", "-W", "-n",
+                   pkg + "/com.abdownloadmanager.android.pages.add.AddDownloadActivity",
+                   "-a", "android.intent.action.VIEW", "-d", "http://10.0.2.2:8788/" + fixture.name)
+        device.tap("Download")
+        assert fixture.checkpoint.wait(60), "No range data received"
+        time.sleep(1)
+        device.shot("active-dialog")
+        device.go_home()
+        time.sleep(1)
+        device.shot("active-tablet")
+        device.adb("shell", "am", "force-stop", pkg)
+        device.go_home()
+        device.wait("Menu")
+        device.wait("Resume")
+        device.shot("restored-tablet")
+        before = len(fixture.served)
+        fixture.transfer_phase.set()
+        device.tap("Resume")
+        for _ in range(40):
+            paths = device.adb("shell", "find", "/sdcard/Download", "-name", fixture.name, "-type", "f").decode().splitlines()
+            if any(device.sha(path) == fixture.expected for path in paths if path.startswith("/sdcard/Download/")):
+                break
+            time.sleep(2)
+        else:
+            raise AssertionError("Restored file SHA-256 did not match")
+        offsets = {r["start"] + r["bytes"] for r in fixture.served[:before] if r["bytes"] >= 262144}
+        resumed = {r["start"] for r in fixture.served[before:]}
+        assert offsets & resumed, "No request continued from a retained range boundary"
+        print("Verified SHA-256", fixture.expected)
+        time.sleep(2)
+        device.shot("resumed-tablet")
+        print("Nonzero ranges after restarting the app", [r["start"] for r in fixture.served[before:]])
+    finally:
+        fixture.wait_before_finish.set()
+        server.shutdown()

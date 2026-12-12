@@ -60,17 +60,22 @@ internal object HomeTransferRunner {
                 val vault = ContinuitySourceVault(app)
                 val source = vault.load(id) ?: throw ContinuityFetchException("Update the download link")
                 source.validate(state.passport)
-                store.setLocalPaused(id, false, manualResume = true)
+                var committed = store.setLocalPaused(id, false, manualResume = true)
+                var lastUpdate = android.os.SystemClock.elapsedRealtime()
                 val fetcher = ContinuityRangeFetcher(client, source)
                 AndroidContinuity.notifyChanged()
                 while (!stop.get()) {
-                    val before = requireNotNull(store.load(id))
-                    val next = store.fetchNext(id, source.url, fetcher, manualResume = true)
-                    AndroidContinuity.notifyChanged()
-                    if (next.localPaused || next.passport.validate().allBytesClaimed || next == before) break
+                    val before = committed
+                    committed = store.fetchNext(id, source.url, fetcher, manualResume = true)
+                    if (committed.localPaused || committed.passport.validate().allBytesClaimed || committed == before) break
+                    // Coalesce UI inventory scans, never the durable chunk commits.
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastUpdate >= 600L) {
+                        AndroidContinuity.notifyChanged()
+                        lastUpdate = now
+                    }
                 }
-                val final = requireNotNull(store.load(id))
-                if (stop.get() && !final.passport.validate().allBytesClaimed) store.setLocalPaused(id, true)
+                if (stop.get() && !committed.passport.validate().allBytesClaimed) store.setLocalPaused(id, true)
                 message(id, null)
             } catch (e: CancellationException) {
                 throw e

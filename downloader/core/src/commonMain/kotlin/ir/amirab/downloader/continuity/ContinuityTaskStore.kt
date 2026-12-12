@@ -48,8 +48,9 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             .digest(id.encodeToByteArray()).continuityHex())
     }
     private fun stateFile(id: String) = folder(id).resolve("state.json")
+    private val validFileId = Regex("[a-f0-9-]{36}")
     private fun fileFor(id: String, fileId: String): File {
-        require(fileId.matches(Regex("[a-f0-9-]{36}")))
+        require(fileId.matches(validFileId))
         return folder(id).resolve("$fileId.chunk")
     }
     private fun validate(state: ContinuityTaskState): ContinuityTaskState {
@@ -692,6 +693,22 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
             digestMatches(r) { openOriginal(state, r) }
         }
         return (copied + originals).distinctBy { it.range }
+    }
+
+    data class LocalCheck(val verified: Long, val damaged: Long, val onPeers: Long)
+
+    /** Offline verification. An imported receipt without a local file is not
+     * corruption. Do not infer current availability on a disconnected peer. */
+    @Synchronized
+    fun checkLocalParts(id: String): LocalCheck {
+        val state = requireNotNull(load(id))
+        val known = state.passport.validate().downloadedBytes
+        val local = HashSet<ContinuityRange>()
+        state.localParts.forEach { local.add(it.receipt.range) }
+        state.originalSource?.receipts?.forEach { local.add(it.range) }
+        val expected = local.sumOf { it.length }
+        val verified = verifiedLocalReceipts(id, state).sumOf { it.range.length }
+        return LocalCheck(verified, expected - verified, known - expected)
     }
 
     @Synchronized

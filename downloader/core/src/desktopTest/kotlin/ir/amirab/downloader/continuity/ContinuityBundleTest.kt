@@ -31,9 +31,11 @@ class ContinuityBundleTest {
             phone.registerOriginal(complete.copy(manifest = complete.manifest.copy(generation = 1, receipts = listOf(rb))),
                 root.resolve("phone.part").apply { writeBytes(ByteArray(42) + b) })
             phone.importPassport(ContinuityPassportCodec.encode(complete))
+            assertEquals(ContinuityTaskStore.LocalCheck(58, 0, 42), phone.checkLocalParts("file"))
             val archive = ByteArrayOutputStream().also { ContinuityBundle.write(tablet, "file", it) }.toByteArray()
             ContinuityBundle.read(phone, ByteArrayInputStream(archive), "file")
             assertEquals(100L, phone.verifiedLocalBytes("file"))
+            assertEquals(ContinuityTaskStore.LocalCheck(100, 0, 0), phone.checkLocalParts("file"))
             val final = root.resolve("final.bin")
             assertTrue(phone.assemble("file", final).matchesExpectedHash)
             assertContentEquals(bytes, final.readBytes())
@@ -42,6 +44,7 @@ class ContinuityBundleTest {
             assertEquals(100L, phone.verifiedLocalBytes("file"))
             original.writeBytes(ByteArray(100))
             assertEquals(0L, tablet.verifiedLocalBytes("file"))
+            assertEquals(ContinuityTaskStore.LocalCheck(0, 42, 0), tablet.checkLocalParts("file"))
         } finally { root.deleteRecursively() }
     }
 }

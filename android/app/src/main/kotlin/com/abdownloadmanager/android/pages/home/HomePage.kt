@@ -214,9 +214,9 @@ fun HomePage(component: HomeComponent) {
         if (representedOriginals.isEmpty() || status == null) downloadList
         else downloadList.filterNot { it.id in representedOriginals }
     }
-    val animateVisible by remember(visibleDownloads, lazyListState, showContinuity, showAssembly) {
+    val animateVisible by remember(visibleDownloads, lazyListState, visibleTransfers.size, drawerOpen) {
         androidx.compose.runtime.derivedStateOf {
-            !showContinuity && !showAssembly && lazyListState.layoutInfo.visibleItemsInfo.any { row ->
+            !showContinuity && !showAssembly && !drawerOpen && lazyListState.layoutInfo.visibleItemsInfo.any { row ->
                 val index = row.index - 1 - visibleTransfers.size
                 val item = visibleDownloads.getOrNull(index)
                 item?.id == row.key && item?.statusOrFinished() == DownloadJobStatus.Downloading
@@ -346,6 +346,7 @@ fun HomePage(component: HomeComponent) {
             ), label = "drawer")
         val openFraction = (dragFraction ?: fraction).coerceIn(0f, 1f)
         val dockInset = if (tabletDock) drawerWidth * openFraction else 0.dp
+        val wideContent = maxWidth - dockInset >= 600.dp
         // Track gestures on the stationary home surface. The menu button and the
         // drawer both move during a drag, which would shift local pointer coordinates.
         val drawerGestures = Modifier.pointerInput(drawerPx, sign, drawerOpen) {
@@ -478,7 +479,7 @@ fun HomePage(component: HomeComponent) {
                                 selectedContinuityTask = null
                                 showContinuity = true
                             },
-                            tablet = maxWidth - dockInset >= 600.dp,
+                            tablet = wideContent,
                             filterTitle = when (val filter = component.filterMode.value) {
                                 is HomeComponent.FilterMode.Status -> filter.category?.name ?: filter.downloadStatus.name.rememberString()
                                 is HomeComponent.FilterMode.Queue -> filter.queue.name
@@ -608,7 +609,7 @@ fun HomePage(component: HomeComponent) {
                         .width(drawerWidth)
                         .heightIn(max = drawerHeight)
                         .fillMaxHeight()
-                        .hyperGetGlass(48.dp, surface = GlassSurface.Drawer)
+                        .hyperGetGlass(34.dp, surface = GlassSurface.Drawer)
                         .statusBarsPadding()
                         .padding(horizontal = 16.dp)
                         .verticalScroll(rememberScrollState())
@@ -630,7 +631,8 @@ fun HomePage(component: HomeComponent) {
                         fontSize = myTextSizes.sm, color = myColors.onSurface.copy(alpha = .70f),
                         letterSpacing = .14.em)
                     Spacer(Modifier.height(if (tabletDock) 36.dp else 20.dp))
-                    DrawerItem(MyIcons.folder, myStringResource(Res.string.hyperget_drawer_home), selected = true) {
+                    DrawerItem(MyIcons.folder, myStringResource(Res.string.hyperget_drawer_home),
+                        selected = status == DefinedStatusCategories.All) {
                         closeDrawer()
                         component.showDownloads(DefinedStatusCategories.All)
                     }
@@ -642,7 +644,8 @@ fun HomePage(component: HomeComponent) {
                         closeDrawer()
                         component.setIsCategoryFilterShowing(true)
                     }
-                    DrawerItem(MyIcons.check, myStringResource(Res.string.hyperget_completed)) {
+                    DrawerItem(MyIcons.check, myStringResource(Res.string.hyperget_completed),
+                        selected = status == DefinedStatusCategories.Finished) {
                         closeDrawer()
                         component.showDownloads(DefinedStatusCategories.Finished)
                     }

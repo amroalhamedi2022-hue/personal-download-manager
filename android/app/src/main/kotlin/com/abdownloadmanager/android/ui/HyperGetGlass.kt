@@ -37,7 +37,7 @@ internal fun Modifier.hyperGetGlass(
     val light = colors.isLight
     val palette = hyperGetGlassPalettes[colors.id]
     val (base, lens, rim) = when (colors.id) {
-        "hyperget_dark" -> Triple(Color(0xFF0D1A2E), Color(0xFF2164BB), Color(0xFF53BFFE))
+        "hyperget_dark" -> Triple(Color(0xFF101F29), Color(0xFF196F70), Color(0xFF8CF2BB))
         "hyperget_light" -> Triple(Color(0xFFE0F4FF), Color(0xFF56B2F2), Color(0xFF14C8F2))
         "dark" -> Triple(Color(0xFF1B293C), Color(0xFF446486), Color(0xFF93B3D7))
         "light" -> Triple(Color(0xFFF0F6FC), Color(0xFFABC3DF), Color(0xFF7FA6CA))
@@ -150,18 +150,14 @@ internal fun Modifier.hyperGetGlass(
         val px = 1.dp.toPx()
         onDrawBehind {
             drawRect(baseCoat)
-            run {
-                drawRect(topGlow)
-                drawRect(lowerGlow)
-                if (surface != GlassSurface.Control && surface != GlassSurface.Row) {
-                    drawRect(waveWash, alpha = .20f)
-                    drawPath(wave, waveWash, alpha = .64f)
-                    drawPath(waveEdge, brush = waveReflection, alpha = .16f, style = Stroke(px * 6))
-                    drawPath(waveEdge, brush = waveReflection, style = Stroke(px * .9f))
-                    clipPath(wave) {
-                        drawPath(waveEdge, brush = waveWash, alpha = .38f, style = Stroke(px * 5))
-                    }
-                }
+            drawRect(topGlow)
+            drawRect(lowerGlow)
+            drawRect(waveWash, alpha = .20f)
+            drawPath(wave, waveWash, alpha = .64f)
+            drawPath(waveEdge, brush = waveReflection, alpha = .16f, style = Stroke(px * 6))
+            drawPath(waveEdge, brush = waveReflection, style = Stroke(px * .9f))
+            clipPath(wave) {
+                drawPath(waveEdge, brush = waveWash, alpha = .38f, style = Stroke(px * 5))
             }
             if (surface == GlassSurface.Drawer) {
                 withTransform({
