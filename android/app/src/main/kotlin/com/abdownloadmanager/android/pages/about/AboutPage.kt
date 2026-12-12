@@ -149,7 +149,7 @@ private fun AppIconAndVersion(
     ) {
         val shape = RoundedCornerShape(16.dp)
         Image(
-            androidx.compose.ui.res.painterResource(com.abdownloadmanager.android.R.drawable.ic_launcher_foreground),
+            androidx.compose.ui.res.painterResource(com.abdownloadmanager.android.R.drawable.ic_brand_launcher),
             null,
             Modifier
                 .shadow(12.dp, shape, spotColor = myColors.primary)
