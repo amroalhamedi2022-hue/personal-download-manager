@@ -36,7 +36,7 @@ class ContinuityRangeFetcher(client: OkHttpClient, private val source: Continuit
                              range: ContinuityRange, deviceId: String, destination: File,
                              expectedDigest: String?): ContinuityReceipt {
         val coverage = passport.validate()
-        require(source?.url == currentUrl && source.replacement?.matches(passport,currentUrl) == true || passport.acceptsLocation(currentUrl)) { "Unverified replacement URL" }
+        require(source?.url == currentUrl && source?.replacement?.matches(passport,currentUrl) == true || passport.acceptsLocation(currentUrl)) { "Unverified replacement URL" }
         val replacement = source?.replacement
         val expectedTag = if (replacement != null) replacement.responseETag else passport.strongETag
         require(deviceId.isNotBlank() && deviceId.length <= 128)
