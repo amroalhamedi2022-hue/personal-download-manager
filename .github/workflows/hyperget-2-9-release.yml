@@ -1,0 +1,121 @@
+name: HyperGet 2.9 release validation and build
+on:
+  push:
+    branches: [feature/hyperget-clarity]
+    paths:
+      - '.github/workflows/hyperget-2-9-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hyperget-2-9-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned JDK
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK and signing tools
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)"
+          fi
+          test -x "$manager"
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'build-tools;36.1.0'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "$sdk/build-tools/36.1.0" >> "$GITHUB_PATH"
+      - name: Run core and Android tests before release packaging
+        env:
+          HYPERGET_CI_KOTLIN_MIRROR: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp scripts/ci/hyperget-central-fallback.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+          bash gradlew --no-daemon :downloader:core:desktopTest --tests 'ir.amirab.downloader.continuity.*' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSignedLinkRecoveryTest' --tests '*DownloadLifecycleSafetyTest' :android:app:testDebugUnitTest
+          bash gradlew --no-daemon :android:app:assembleRelease
+      - name: Validate package, version and packaged approved icon
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          apk="$(find android/app/build/outputs/apk/release -type f -name '*.apk' -print -quit)"
+          test -s "$apk"
+          aapt dump badging "$apk" > "$RUNNER_TEMP/release/badging.txt"
+          grep -q "^package: name='app.personaldownloadmanager' versionCode='1053184' versionName='2.9'" "$RUNNER_TEMP/release/badging.txt"
+          python - "$apk" <<'PY'
+          import base64, hashlib, pathlib, sys, zipfile
+          source = pathlib.Path('android/app/src/main/res/drawable-nodpi/ic_brand_launcher.webp').read_bytes()
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.testzip() is None
+              assets = [n for n in z.namelist() if n.startswith('res/') and n.endswith('.webp')]
+              assert any(z.read(n) == source for n in assets), 'Approved icon missing from APK'
+          print('Approved icon SHA-256:', hashlib.sha256(source).hexdigest())
+          PY
+          cp "$ANDROID_HOME/build-tools/36.1.0/lib/apksigner.jar" "$RUNNER_TEMP/release/"
+          zipalign -p -f 4 "$apk" "$RUNNER_TEMP/release/HyperGet-2.9-unsigned.apk"
+      - name: Sign only with original release identity, if configured
+        id: sign
+        env:
+          KEY_B64: ${{ secrets.HYPERGET_KEYSTORE_BASE64 || secrets.ABDM_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ABDM_KEYSTORE_FILE_PASSWORD || secrets.HYPERGET_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ABDM_KEYSTORE_KEY_PASSWORD || secrets.HYPERGET_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ABDM_KEYSTORE_KEY_ALIAS || secrets.HYPERGET_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          echo 'signed=false' >> "$GITHUB_OUTPUT"
+          if [[ -z "$KEY_B64" || -z "$STORE_PASSWORD" || -z "$KEY_PASSWORD" || -z "$KEY_ALIAS" ]]; then
+            echo "::warning::Original signing credentials are not available; unsigned candidate only."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/hyperget-release.jks"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s' "$KEY_B64" | base64 --decode > "$key"
+          apksigner sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/release/HyperGet-2.9.apk" "$RUNNER_TEMP/release/HyperGet-2.9-unsigned.apk"
+          apksigner verify --verbose --print-certs "$RUNNER_TEMP/release/HyperGet-2.9.apk" | tee "$RUNNER_TEMP/release/signing-report.txt"
+          grep -qi 'certificate SHA-256 digest: c0aa11b1745aae5a2667dbf660f894a5c55ec15d584696c1a0a481b71d4338a2' "$RUNNER_TEMP/release/signing-report.txt"
+          zipalign -c -p 4 "$RUNNER_TEMP/release/HyperGet-2.9.apk"
+          rm -f "$RUNNER_TEMP/release/"*.idsig
+          (cd "$RUNNER_TEMP/release"; sha256sum HyperGet-2.9.apk > SHA256SUMS)
+          echo 'signed=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: HyperGet-2.9-signed
+          path: |
+            ${{ runner.temp }}/release/HyperGet-2.9.apk
+            ${{ runner.temp }}/release/signing-report.txt
+            ${{ runner.temp }}/release/SHA256SUMS
+            ${{ runner.temp }}/release/badging.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.signed != 'true' && success()
+        with:
+          name: HyperGet-2.9-private-unsigned-candidate
+          path: |
+            ${{ runner.temp }}/release/HyperGet-2.9-unsigned.apk
+            ${{ runner.temp }}/release/apksigner.jar
+            ${{ runner.temp }}/release/badging.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HyperGet-2.9-test-reports
+          path: |
+            downloader/core/build/test-results/
+            android/app/build/test-results/
+          if-no-files-found: warn
