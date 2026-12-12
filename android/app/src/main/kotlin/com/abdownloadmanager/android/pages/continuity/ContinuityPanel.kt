@@ -279,7 +279,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         }
     }
 
-    suspend fun persistUpdatedSource(id: String, link: String) {
+    suspend fun persistUpdatedSource(id: String, link: String, skipComparison: Boolean = false) {
         val s = requireNotNull(store)
         val cleanLink = link.trim()
         withContext(Dispatchers.IO) {
@@ -289,11 +289,11 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             } catch (_: java.security.GeneralSecurityException) {
                 null
             }
-            val source = previous?.copy(url = cleanLink) ?: ContinuitySourceContext(cleanLink)
-            ContinuitySourceProbe.verifyReplacement(
+            val source = previous?.withReplacementUrl(cleanLink) ?: ContinuitySourceContext(cleanLink)
+            val accepted = ContinuitySourceProbe.prepareReplacement(
                 OkHttpClient.Builder().callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build(),
-                state.passport, source)
-            sourceVault.save(id, source)
+                state.passport, source, skipComparison) { s.replacementSamples(id) }
+            sourceVault.save(id, accepted)
         }
         HomeTransferRunner.clearError(id)
         AndroidContinuity.notifyChanged()
@@ -312,11 +312,9 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         } catch (_: java.security.GeneralSecurityException) {
             null
         }
-        val source = savedSource?.copy(url = cleanLink) ?: ContinuitySourceContext(cleanLink)
         if (savedSource?.url != cleanLink) persistUpdatedSource(id, cleanLink)
-        if (!state.passport.acceptsLocation(cleanLink)) throw ContinuityFetchException("This link does not match the original file. Existing parts kept.")
+        val source = requireNotNull(sourceFor(id))
         source.validate(state.passport)
-        withContext(Dispatchers.IO) { sourceVault.save(id,source) }
         if (clearPause) withContext(Dispatchers.IO) { s.setLocalPaused(id, false, manualResume = manualResume) }
         val fetcher = ContinuityRangeFetcher(OkHttpClient.Builder()
             .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build(),source)
@@ -1500,6 +1498,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                     if (url.isBlank() || showLinkEditor) {
                         Text("Source link")
                         ContinuityInput(url, { url = it }, !busy && m.downloadId !in homeActive)
+                        var confirmUnchecked by remember(m.downloadId, url) { mutableStateOf(false) }
                         ContinuityAction("Save link", navigationEnabled && url.isNotBlank() && m.downloadId !in homeActive) {
                             val newLink = url
                             runOperation {
@@ -1512,6 +1511,23 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                     notice = "Link saved. Resume from Home."
                                 } finally { HomeTransferRunner.releasePanel(m.downloadId) }
                             }
+                        }
+                        ContinuityAction("Change without comparison", navigationEnabled && url.isNotBlank() && m.downloadId !in homeActive) { confirmUnchecked = true }
+                        if (confirmUnchecked) {
+                            Text("File identity is not confirmed. A different source may corrupt the final file.")
+                            ContinuityAction("Change anyway", navigationEnabled) {
+                                val newLink = url
+                                confirmUnchecked = false
+                                runOperation {
+                                    if (!HomeTransferRunner.acquirePanel(m.downloadId)) throw ContinuityFetchException("Pause this download first.")
+                                    try {
+                                        persistUpdatedSource(m.downloadId, newLink, skipComparison = true)
+                                        url = newLink.trim(); showLinkEditor = false
+                                        notice = "Link saved. Resume from Home."
+                                    } finally { HomeTransferRunner.releasePanel(m.downloadId) }
+                                }
+                            }
+                            ContinuityAction("Cancel", navigationEnabled) { confirmUnchecked = false }
                         }
                     }
                     val runningHere = m.downloadId in homeActive
