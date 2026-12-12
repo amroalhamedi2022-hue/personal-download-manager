@@ -334,6 +334,8 @@ private fun MainActionButtons(
     editDownloadUiChecker: TAEditDownloadInputs,
 ) {
     Column(Modifier.fillMaxWidth()) {
+        val verifying by component.verifying.collectAsState()
+        val verificationError by component.verificationError.collectAsState()
         val safeLink = if (editDownloadUiChecker is HttpEditDownloadInputs) {
             // Read all dependencies as Compose state before evaluating the synchronous guard.
             val current = editDownloadUiChecker.currentDownloadItem.collectAsState().value
@@ -352,17 +354,33 @@ private fun MainActionButtons(
             reason?.let { Text(it,color = myColors.warning,modifier = Modifier.padding(bottom=8.dp)) }
             reason == null
         } else true
-        if (!safeLink && editDownloadUiChecker is HttpEditDownloadInputs) {
-            Text(myStringResource(Res.string.hyperget_resume_link_not_verified), color = myColors.warning,
-                modifier = Modifier.padding(bottom = 8.dp))
+        val canVerify = if (editDownloadUiChecker is HttpEditDownloadInputs) {
+            val current by editDownloadUiChecker.currentDownloadItem.collectAsState()
+            val edited by editDownloadUiChecker.editedDownloadItem.collectAsState()
+            val checked by editDownloadUiChecker.checkedCredentials.collectAsState()
+            val response by editDownloadUiChecker.responseInfo.collectAsState()
+            val loading by editDownloadUiChecker.isLinkLoading.collectAsState()
+            remember(current, edited, checked, response, loading) { editDownloadUiChecker.canVerifyReplacement() }
+        } else false
+        if (verifying) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+                LoadingIndicator(Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Comparing saved bytes with the new link…")
+            }
+        } else if (!safeLink && editDownloadUiChecker is HttpEditDownloadInputs) {
+            Text(if (canVerify) "File size matches. Verify saved bytes to use this link. This reads the downloaded portions again."
+                else "Checking requires a working direct link with the same size and byte-range support.",
+                color = myColors.warning, modifier = Modifier.padding(bottom = 8.dp))
         }
+        verificationError?.let { Text(it, color = myColors.warning, modifier = Modifier.padding(bottom = 8.dp)) }
         Row {
         val canEditResult by editDownloadUiChecker.canEditDownloadResult.collectAsState()
 
         val canEdit = run {
             val canBeEdited = editDownloadUiChecker.canEdit.collectAsState().value
             val componentAllowsEdit = component.acceptEdit.collectAsState().value
-            canBeEdited && componentAllowsEdit && safeLink
+            canBeEdited && componentAllowsEdit && (safeLink || canVerify) && !verifying
         }
         val warnings = (canEditResult as? CanEditDownloadResult.CanEdit)?.warnings.orEmpty()
         Spacer(Modifier.width(8.dp))
@@ -392,11 +410,13 @@ private fun MainActionButtons(
                 )
             }
             PrimaryMainActionButton(
-                text = myStringResource(Res.string.change),
+                text = if (!safeLink && canVerify) "Verify & change" else myStringResource(Res.string.change),
                 modifier = Modifier.fillMaxWidth(),
                 enabled = canEdit,
                 onClick = {
-                    if (warnings.isNotEmpty()) {
+                    if (!safeLink && canVerify) {
+                        component.onVerifyReplacement()
+                    } else if (warnings.isNotEmpty()) {
                         showWarningPrompt = true
                     } else {
                         component.onRequestEdit()
