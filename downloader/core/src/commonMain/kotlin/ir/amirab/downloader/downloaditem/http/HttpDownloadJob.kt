@@ -182,6 +182,7 @@ class HttpDownloadJob(
         downloadItem.contentLength = IDownloadItem.LENGTH_UNKNOWN
         downloadItem.serverETag = null
         downloadItem.requireStrongETagOnResume = false
+        downloadItem.requireRangeOnResume = false
         downloadItem.usesStagedFile = null
         downloadItem.status = DownloadStatus.Added
         downloadItem.startTime = null
@@ -417,6 +418,7 @@ class HttpDownloadJob(
             newItem.serverETag = newTag
             newItem.contentLength = previousItem.contentLength
             newItem.requireStrongETagOnResume = isStrongHttpETag(newTag)
+            newItem.requireRangeOnResume = true
             verifiedReplacement = true
         }
         newItem.verifyReplacementOnEdit = false
@@ -837,7 +839,7 @@ class HttpDownloadJob(
         val response = client.test(downloadItem).expectSuccess()
 
         val hasRetainedBytesFromPreviousLink =
-            downloadItem.requireStrongETagOnResume && getDownloadedSize() > 0
+            (downloadItem.requireStrongETagOnResume || downloadItem.requireRangeOnResume) && getDownloadedSize() > 0
         if (!response.resumeSupport && (supportsConcurrent == true || hasRetainedBytesFromPreviousLink)) {
             // A rotated URL must still support resuming a staged file, even
             // when its single restored part cannot tell us that ranges worked before.
