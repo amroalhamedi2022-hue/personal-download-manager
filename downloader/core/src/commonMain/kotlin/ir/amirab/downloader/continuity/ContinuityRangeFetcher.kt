@@ -36,7 +36,9 @@ class ContinuityRangeFetcher(client: OkHttpClient, private val source: Continuit
                              range: ContinuityRange, deviceId: String, destination: File,
                              expectedDigest: String?): ContinuityReceipt {
         val coverage = passport.validate()
-        require(passport.acceptsLocation(currentUrl)) { "Unverified replacement URL" }
+        require(source?.url == currentUrl && source.replacement?.matches(passport,currentUrl) == true || passport.acceptsLocation(currentUrl)) { "Unverified replacement URL" }
+        val replacement = source?.replacement
+        val expectedTag = if (replacement != null) replacement.responseETag else passport.strongETag
         require(deviceId.isNotBlank() && deviceId.length <= 128)
         require(range.length <= 16L * 1024 * 1024)
         if (expectedDigest == null) {
@@ -53,9 +55,10 @@ class ContinuityRangeFetcher(client: OkHttpClient, private val source: Continuit
         val last = range.endExclusive - 1
         val requestBuilder = Request.Builder().url(currentUrl)
         source?.let { it.validate(passport); it.applyTo(requestBuilder,currentUrl) }
+        if (ir.amirab.downloader.downloaditem.http.isStrongHttpETag(expectedTag))
+            requestBuilder.header("If-Range", requireNotNull(expectedTag))
         val request = requestBuilder
             .header("Range", "bytes=${range.start}-$last")
-            .header("If-Range", passport.strongETag)
             .header("Accept-Encoding", "identity").build()
         val temp = Files.createTempFile(parent, ".hg-chunk-", ".tmp")
         try {
@@ -70,7 +73,7 @@ class ContinuityRangeFetcher(client: OkHttpClient, private val source: Continuit
                     else -> "Source returned HTTP ${response.code}."
                 })
                 if (response.headers.values("Content-Range") != listOf("bytes ${range.start}-$last/${passport.manifest.fileSize}") ||
-                    response.headers.values("ETag") != listOf(passport.strongETag) ||
+                    response.headers.values("ETag") != listOfNotNull(expectedTag) ||
                     response.header("Content-Encoding")?.equals("identity", ignoreCase = true) == false
                 ) throw ContinuityFetchException("File identity or range changed. Existing parts are safe.")
                 val body = response.body ?: throw IOException("Missing response body")
