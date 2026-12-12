@@ -97,7 +97,7 @@ class HttpSignedLinkRecoveryTest {
         Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint, WrongOffset, ChangedPartTotal, IfRangeMismatch, Unsatisfied, CorruptRetained
     }
 
-    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true, verifyReplacement: Boolean = false, fullCheck: Boolean = false, skipCheck: Boolean = false) = runBlocking {
+    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true, verifyReplacement: Boolean = false, skipCheck: Boolean = false) = runBlocking {
         val payload = ByteArray(128 * 1024) { ((it % 251) + 1).toByte() }
         val transferred = payload.size / 2
         val expectedTag = "\"fixture-v1\""
@@ -221,13 +221,10 @@ class HttpSignedLinkRecoveryTest {
                 return@runBlocking
             }
             if (verifyReplacement) {
-                val progress = CopyOnWriteArrayList<Pair<Long, Long>>()
                 val updater: (ir.amirab.downloader.downloaditem.IDownloadItem) -> Unit = {
                     it.link = if (reply == Reply.Unrelated) "$url?file=unrelated&token=new" else "$url?token=new"
                     (it as HttpDownloadItem).verifyReplacementOnEdit = true
-                    it.fullReplacementCheck = fullCheck
                     it.acceptUnverifiedReplacement = skipCheck
-                    it.replacementVerificationProgress = { done, total -> progress.add(done to total) }
                 }
                 if (!skipCheck) {
                     assertFailsWith<IOException> { manager.updateDownloadItem(item.id, null, updater) }
@@ -238,7 +235,6 @@ class HttpSignedLinkRecoveryTest {
                 }
                 manager.updateDownloadItem(item.id, null, updater)
                 val updated = data.getById(item.id) as HttpDownloadItem
-                assertTrue(progress.isEmpty())
                 assertTrue(bodies.isEmpty())
                 assertTrue(updated.requireRangeOnResume)
                 assertFalse(updated.verifyReplacementOnEdit)
