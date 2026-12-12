@@ -337,66 +337,17 @@ class HttpDownloadJob(
         }
     }
 
-    /** Default: at most 32 KiB of retained bytes. Full comparison is opt-in.
-     * Confirmed override still requires a real range response and exact size. */
+    /** Validate the new endpoint, not the saved data. Never fetch old ranges
+     * for comparison. Identity uncertainty requires explicit owner consent. */
     private suspend fun verifyRetainedReplacement(candidate: HttpDownloadItem): String? = withContext(Dispatchers.IO) {
         val response = client.test(candidate).expectSuccess()
         if (!response.resumeSupport || response.isWebPage || response.totalLength != downloadItem.contentLength)
             throw IOException("New source does not return the same file size and byte ranges. Existing data kept.")
-        val tag = response.etag
-        if (candidate.acceptUnverifiedReplacement) return@withContext tag
-        val probe = candidate.copy(serverETag = tag)
-        val local = if (destination.appendExtensionToIncompleteDownloads) destination.incompleteFile else destination.outputFile
-        val available = parts.filter { it.current > it.from }.map { it.from until it.current }
-        val retained = if (candidate.fullReplacementCheck) available else httpReplacementSamples(available)
-        if (!local.isFile || retained.isEmpty()) throw IOException("Saved partial is unavailable.")
-        val total = retained.sumOf { it.last - it.first + 1 }
-        var compared = 0L
-        var lastProgress = 0L
-        candidate.replacementVerificationProgress?.invoke(0L, total)
-        val localBuffer = ByteArray(64 * 1024)
-        val remoteBuffer = ByteArray(64 * 1024)
-        java.io.RandomAccessFile(local, "r").use { file ->
-            for (range in retained) {
-                ensureActive()
-                if (range.first < 0 || range.last >= file.length() || range.last >= downloadItem.contentLength)
-                    throw IOException("Saved byte range is invalid.")
-                file.seek(range.first)
-                client.connect(probe, range.first, range.last).use { connection ->
-                    val info = connection.responseInfo
-                    if (info.statusCode != 206 || info.contentRange?.range != range ||
-                        info.contentRange?.fullSize != downloadItem.contentLength ||
-                        info.etag != tag || info.responseHeaders["content-encoding"]?.equals("identity", true) == false)
-                        throw IOException("New source returned different byte ranges or changed during verification.")
-                    val buffer = okio.Buffer()
-                    var remaining = range.last - range.first + 1
-                    while (remaining > 0) {
-                        ensureActive()
-                        val n = minOf(remaining, localBuffer.size.toLong()).toInt()
-                        file.readFully(localBuffer, 0, n)
-                        var read = 0
-                        while (read < n) {
-                            val count = connection.source.read(buffer, (n - read).toLong())
-                            if (count <= 0) throw IOException("New source returned an incomplete range.")
-                            val copied = buffer.read(remoteBuffer, read, count.toInt())
-                            if (copied != count.toInt()) throw IOException("Incomplete verification read.")
-                            read += copied
-                        }
-                        for (i in 0 until n) if (localBuffer[i] != remoteBuffer[i])
-                            throw IOException("New link contains different bytes. Existing download kept.")
-                        remaining -= n
-                        compared += n
-                        if (compared - lastProgress >= (if (candidate.fullReplacementCheck) 1024 * 1024L else 4096L) || compared == total) {
-                            lastProgress = compared
-                            candidate.replacementVerificationProgress?.invoke(compared, total)
-                        }
-                    }
-                    if (connection.source.read(buffer, 1L) != -1L)
-                        throw IOException("New source returned extra bytes.")
-                }
-            }
-        }
-        tag
+        val sameIdentity = canConfirmHttpResumeLink(downloadItem.link, candidate.link,
+            downloadItem.serverETag, downloadItem.contentLength, response.etag, response.totalLength, response.resumeSupport)
+        if (!sameIdentity && !candidate.acceptUnverifiedReplacement)
+            throw IOException("File identity is not confirmed. Existing download kept.")
+        response.etag
     }
 
     override suspend fun changeConfig(
