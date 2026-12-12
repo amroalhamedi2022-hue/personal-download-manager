@@ -89,11 +89,20 @@ class HttpSignedLinkRecoveryTest {
     @Test
     fun ordinaryResumeRejectsChangedPartTotal() = checkRotation(Reply.ChangedPartTotal, rotate = false)
 
+    @Test
+    fun explicitByteVerificationResumesWithoutETag() = checkRotation(Reply.MissingTag, verifyReplacement = true)
+
+    @Test
+    fun explicitByteVerificationResumesDifferentResourcePath() = checkRotation(Reply.Unrelated, verifyReplacement = true)
+
+    @Test
+    fun explicitByteVerificationRejectsDifferentRetainedBytes() = checkRotation(Reply.CorruptRetained, verifyReplacement = true)
+
     private enum class Reply {
-        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint, WrongOffset, ChangedPartTotal, IfRangeMismatch, Unsatisfied
+        Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint, WrongOffset, ChangedPartTotal, IfRangeMismatch, Unsatisfied, CorruptRetained
     }
 
-    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true) = runBlocking {
+    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true, verifyReplacement: Boolean = false) = runBlocking {
         val payload = ByteArray(128 * 1024) { ((it % 251) + 1).toByte() }
         val transferred = payload.size / 2
         val expectedTag = "\"fixture-v1\""
@@ -103,14 +112,18 @@ class HttpSignedLinkRecoveryTest {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/fixture.bin") { exchange ->
             try {
-                if (exchange.requestURI.rawQuery != "token=new") {
+                if (exchange.requestURI.rawQuery != "token=new" && exchange.requestURI.rawQuery != "file=unrelated&token=new") {
                     exchange.sendResponseHeaders(403, -1)
                     return@createContext
                 }
                 val head = exchange.requestMethod == "HEAD"
                 val probe = exchange.requestHeaders.getFirst("Range") ==
                     HttpDownloaderClient.createRangeHeader(0, 255).second
-                val returned = if (reply == Reply.ChangedLength) payload + byteArrayOf(1) else payload
+                val returned = when (reply) {
+                    Reply.ChangedLength -> payload + byteArrayOf(1)
+                    Reply.CorruptRetained -> payload.copyOf().apply { this[1234] = (this[1234].toInt() xor 1).toByte() }
+                    else -> payload
+                }
                 val dataRequest = !head && !probe
                 if (dataRequest) validators.add(exchange.requestHeaders.getFirst("If-Range") ?: "<missing>")
                 if (dataRequest && reply == Reply.Unsatisfied) {
@@ -202,7 +215,7 @@ class HttpSignedLinkRecoveryTest {
         )
         try {
             manager.boot()
-            if (reply == Reply.Unrelated) {
+            if (reply == Reply.Unrelated && !verifyReplacement) {
                 assertFailsWith<FileChangedException.UnverifiedReplacement> {
                     manager.updateDownloadItem(item.id, null) { it.link = "$url?file=unrelated&token=new" }
                 }
@@ -210,6 +223,34 @@ class HttpSignedLinkRecoveryTest {
                 assertContentEquals(stagedBytes, partial.readBytes())
                 assertEquals(transferred.toLong(), (parts.getParts(item.id) as RangedParts).list.single().current)
                 assertTrue(bodies.isEmpty())
+                return@runBlocking
+            }
+            if (verifyReplacement) {
+                val updater: (ir.amirab.downloader.downloaditem.IDownloadItem) -> Unit = {
+                    it.link = if (reply == Reply.Unrelated) "$url?file=unrelated&token=new" else "$url?token=new"
+                    (it as HttpDownloadItem).verifyReplacementOnEdit = true
+                }
+                if (reply == Reply.CorruptRetained) {
+                    assertFailsWith<IOException> { manager.updateDownloadItem(item.id, null, updater) }
+                    assertEquals("$url?token=expired", data.getById(item.id)?.link)
+                    assertContentEquals(stagedBytes, partial.readBytes())
+                    assertEquals(transferred.toLong(), (parts.getParts(item.id) as RangedParts).list.single().current)
+                    return@runBlocking
+                }
+                manager.updateDownloadItem(item.id, null, updater)
+                val updated = data.getById(item.id) as HttpDownloadItem
+                assertTrue(updated.requireRangeOnResume)
+                assertFalse(updated.verifyReplacementOnEdit)
+                assertEquals(reply != Reply.MissingTag, updated.requireStrongETagOnResume)
+                assertContentEquals(stagedBytes, partial.readBytes())
+                manager.resume(item.id)
+                val completed = withTimeout(10_000) {
+                    while (data.getById(item.id)?.status !in setOf(DownloadStatus.Completed, DownloadStatus.Error)) delay(20)
+                    data.getById(item.id)?.status
+                }
+                assertEquals(DownloadStatus.Completed, completed)
+                assertEquals(listOf(0L, transferred.toLong()), bodies)
+                assertContentEquals(payload, published.readBytes())
                 return@runBlocking
             }
             if (rotate) manager.updateDownloadItem(item.id, null) { it.link = "$url?token=new" }
