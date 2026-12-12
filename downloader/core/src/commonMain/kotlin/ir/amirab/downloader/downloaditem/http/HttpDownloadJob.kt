@@ -384,9 +384,7 @@ class HttpDownloadJob(
             verifiedReplacement = true
         }
         newItem.verifyReplacementOnEdit = false
-        newItem.fullReplacementCheck = false
         newItem.acceptUnverifiedReplacement = false
-        newItem.replacementVerificationProgress = null
         if (resourceLocationChanged && !verifiedReplacement && previousItem.status != DownloadStatus.Completed &&
             (wasActive || getDownloadedSize() > 0)
         ) {
