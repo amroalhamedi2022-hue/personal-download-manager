@@ -46,7 +46,10 @@ class BrowserActivity : ABDMActivity() {
                     }
                 }
             }
-            BrowserPage(component)
+            BrowserPage(component, onOpenDownloads = {
+                startActivity(Intent(this, com.abdownloadmanager.android.ui.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            })
         }
     }
 
