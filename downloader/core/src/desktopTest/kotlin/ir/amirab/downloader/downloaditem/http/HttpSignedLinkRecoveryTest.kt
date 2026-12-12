@@ -89,27 +89,10 @@ class HttpSignedLinkRecoveryTest {
     @Test
     fun ordinaryResumeRejectsChangedPartTotal() = checkRotation(Reply.ChangedPartTotal, rotate = false)
 
-    @Test
-    fun explicitByteVerificationResumesWithoutETag() = checkRotation(Reply.MissingTag, verifyReplacement = true)
+    @Test fun unconfirmedIdentityRequiresConsent() = checkRotation(Reply.MissingTag, verifyReplacement = true)
+    @Test fun confirmedMissingTagResumesWithoutFetchingOldBytes() = checkRotation(Reply.MissingTag, verifyReplacement = true, skipCheck = true)
+    @Test fun confirmedNewSelectorResumesWithoutFetchingOldBytes() = checkRotation(Reply.Unrelated, verifyReplacement = true, skipCheck = true)
 
-    @Test
-    fun explicitByteVerificationResumesDifferentResourcePath() = checkRotation(Reply.Unrelated, verifyReplacement = true)
-
-    @Test
-    fun explicitByteVerificationRejectsDifferentRetainedBytes() = checkRotation(Reply.CorruptRetained, verifyReplacement = true)
-
-    @Test fun fullComparisonIsOptional() = checkRotation(Reply.MissingTag, verifyReplacement = true, fullCheck = true)
-    @Test fun explicitOverrideDoesNotDownloadSavedBytes() = checkRotation(Reply.MissingTag, verifyReplacement = true, skipCheck = true)
-    @Test fun samplesRespectSparseAndLargeOffsets() {
-        val ranges = listOf(0L..99999L, 5_000_000_000L..5_000_100_000L)
-        val samples = httpReplacementSamples(ranges)
-        assertTrue(samples.size <= 8)
-        assertTrue(samples.sumOf { it.last - it.first + 1 } <= 32768)
-        assertTrue(samples.all { sample -> ranges.any { sample.first >= it.first && sample.last <= it.last } })
-        assertEquals(0L,samples.first().first)
-        assertEquals(ranges.last().last,samples.last().last)
-        assertTrue(httpReplacementSamples(emptyList()).isEmpty())
-    }
     private enum class Reply {
         Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint, WrongOffset, ChangedPartTotal, IfRangeMismatch, Unsatisfied, CorruptRetained
     }
@@ -246,7 +229,7 @@ class HttpSignedLinkRecoveryTest {
                     it.acceptUnverifiedReplacement = skipCheck
                     it.replacementVerificationProgress = { done, total -> progress.add(done to total) }
                 }
-                if (reply == Reply.CorruptRetained) {
+                if (!skipCheck) {
                     assertFailsWith<IOException> { manager.updateDownloadItem(item.id, null, updater) }
                     assertEquals("$url?token=expired", data.getById(item.id)?.link)
                     assertContentEquals(stagedBytes, partial.readBytes())
@@ -255,13 +238,8 @@ class HttpSignedLinkRecoveryTest {
                 }
                 manager.updateDownloadItem(item.id, null, updater)
                 val updated = data.getById(item.id) as HttpDownloadItem
-                val samples = if (skipCheck) emptyList() else if (fullCheck) listOf(0L until transferred.toLong()) else httpReplacementSamples(listOf(0L until transferred.toLong()))
-                val compared = samples.sumOf { it.last - it.first + 1 }
-                if (skipCheck) assertTrue(progress.isEmpty()) else {
-                    assertEquals(0L to compared, progress.first())
-                    assertEquals(compared to compared, progress.last())
-                }
-                if (!fullCheck) assertTrue(compared <= 32768)
+                assertTrue(progress.isEmpty())
+                assertTrue(bodies.isEmpty())
                 assertTrue(updated.requireRangeOnResume)
                 assertFalse(updated.verifyReplacementOnEdit)
                 assertEquals(reply != Reply.MissingTag, updated.requireStrongETagOnResume)
@@ -272,7 +250,7 @@ class HttpSignedLinkRecoveryTest {
                     data.getById(item.id)?.status
                 }
                 assertEquals(DownloadStatus.Completed, completed)
-                assertEquals(samples.map { it.first } + transferred.toLong(), bodies)
+                assertEquals(listOf(transferred.toLong()), bodies)
                 assertContentEquals(payload, published.readBytes())
                 return@runBlocking
             }
