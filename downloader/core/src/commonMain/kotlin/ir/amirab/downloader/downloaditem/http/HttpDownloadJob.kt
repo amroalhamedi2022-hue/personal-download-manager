@@ -336,6 +336,57 @@ class HttpDownloadJob(
         }
     }
 
+    /** Compare every retained interval against the candidate, without touching its
+     * local bytes. The normal strong-validator path does not incur this cost. */
+    private suspend fun verifyRetainedReplacement(candidate: HttpDownloadItem): String? = withContext(Dispatchers.IO) {
+        val response = client.test(candidate).expectSuccess()
+        if (!response.resumeSupport || response.isWebPage || response.totalLength != downloadItem.contentLength)
+            throw IOException("New source does not return the same file size and byte ranges. Existing data kept.")
+        val tag = response.etag
+        val probe = candidate.copy(serverETag = tag)
+        val local = if (destination.appendExtensionToIncompleteDownloads) destination.incompleteFile else destination.outputFile
+        val retained = parts.filter { it.current > it.from }.map { it.from until it.current }
+        if (!local.isFile || retained.isEmpty()) throw IOException("Saved partial is unavailable.")
+        val localBuffer = ByteArray(64 * 1024)
+        val remoteBuffer = ByteArray(64 * 1024)
+        java.io.RandomAccessFile(local, "r").use { file ->
+            for (range in retained) {
+                ensureActive()
+                if (range.first < 0 || range.last >= file.length() || range.last >= downloadItem.contentLength)
+                    throw IOException("Saved byte range is invalid.")
+                file.seek(range.first)
+                client.connect(probe, range.first, range.last).use { connection ->
+                    val info = connection.responseInfo
+                    if (info.statusCode != 206 || info.contentRange?.range != range ||
+                        info.contentRange?.fullSize != downloadItem.contentLength ||
+                        info.etag != tag || info.responseHeaders["content-encoding"]?.equals("identity", true) == false)
+                        throw IOException("New source returned different byte ranges or changed during verification.")
+                    val buffer = okio.Buffer()
+                    var remaining = range.last - range.first + 1
+                    while (remaining > 0) {
+                        ensureActive()
+                        val n = minOf(remaining, localBuffer.size.toLong()).toInt()
+                        file.readFully(localBuffer, 0, n)
+                        var read = 0
+                        while (read < n) {
+                            val count = connection.source.read(buffer, (n - read).toLong())
+                            if (count <= 0) throw IOException("New source returned an incomplete range.")
+                            val copied = buffer.read(remoteBuffer, read, count.toInt())
+                            if (copied != count.toInt()) throw IOException("Incomplete verification read.")
+                            read += copied
+                        }
+                        for (i in 0 until n) if (localBuffer[i] != remoteBuffer[i])
+                            throw IOException("New link contains different bytes. Existing download kept.")
+                        remaining -= n
+                    }
+                    if (connection.source.read(buffer, 1L) != -1L)
+                        throw IOException("New source returned extra bytes.")
+                }
+            }
+        }
+        tag
+    }
+
     override suspend fun changeConfig(
         updater: (IDownloadItem) -> Unit,
         extraConfig: DownloadJobExtraConfig?
@@ -358,7 +409,18 @@ class HttpDownloadJob(
             activeDownloadScope?.isActive == true ||
             getPartDownloaderList().any { it.active }
 
-        if (resourceLocationChanged && previousItem.status != DownloadStatus.Completed &&
+        var verifiedReplacement = false
+        if (newItem.verifyReplacementOnEdit && previousItem.status != DownloadStatus.Completed &&
+            getDownloadedSize() > 0) {
+            if (wasActive) pause()
+            val newTag = verifyRetainedReplacement(newItem)
+            newItem.serverETag = newTag
+            newItem.contentLength = previousItem.contentLength
+            newItem.requireStrongETagOnResume = isStrongHttpETag(newTag)
+            verifiedReplacement = true
+        }
+        newItem.verifyReplacementOnEdit = false
+        if (resourceLocationChanged && !verifiedReplacement && previousItem.status != DownloadStatus.Completed &&
             (wasActive || getDownloadedSize() > 0)
         ) {
             throw FileChangedException.UnverifiedReplacement()
@@ -381,7 +443,9 @@ class HttpDownloadJob(
         }
 
         if (linkChanged) {
-            if (resourceLocationChanged) {
+            if (verifiedReplacement) {
+                if (wasActive && !shouldUpdateDestination) resume()
+            } else if (resourceLocationChanged) {
                 // A different file selector/path must not inherit stored partial bytes.
                 reset()
                 if (wasActive && !shouldUpdateDestination) resume()
