@@ -87,6 +87,7 @@ import ir.amirab.util.ifThen
 @Composable
 fun BrowserPage(
     browserComponent: BrowserComponent,
+    onOpenDownloads: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val viewRegistry = remember {
@@ -121,10 +122,10 @@ fun BrowserPage(
         header = {
             PageHeader(
                 leadingIcon = {
-                    MyIcon(
-                        MyIcons.earth,
-                        null,
-                        Modifier.size(mySpacings.iconSize)
+                    Image(
+                        painter = androidx.compose.ui.res.painterResource(com.abdownloadmanager.android.R.drawable.ic_brand_launcher),
+                        contentDescription = "Back to downloads",
+                        modifier = Modifier.size(44.dp).clip(myShapes.defaultRounded).clickable(onClick = onOpenDownloads).padding(4.dp)
                     )
                 },
                 headerTitle = {
@@ -133,6 +134,11 @@ fun BrowserPage(
                     )
                 },
                 headerActions = {
+                    TransparentIconActionButton(
+                        icon = MyIcons.back,
+                        contentDescription = "Back to downloads".asStringSource(),
+                        onClick = onOpenDownloads,
+                    )
                     tabWebViewHolder?.let { holder ->
                         TransparentIconActionButton(
                             icon = MyIcons.download,
