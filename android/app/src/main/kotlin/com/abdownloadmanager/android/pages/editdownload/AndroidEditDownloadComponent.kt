@@ -13,6 +13,8 @@ import com.arkivanov.decompose.ComponentContext
 import ir.amirab.downloader.downloaditem.DownloadJobExtraConfig
 import ir.amirab.downloader.downloaditem.IDownloadItem
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 class AndroidEditDownloadComponent(
     ctx: ComponentContext,
@@ -36,7 +38,39 @@ class AndroidEditDownloadComponent(
     downloadErrorDialogManager = downloadErrorDialogManager,
 ),
     ContainsEffects<AndroidEditDownloadComponent.Effects> by supportEffects() {
+    private val _verifying = MutableStateFlow(false)
+    val verifying = _verifying.asStateFlow()
+    private val _verificationError = MutableStateFlow<String?>(null)
+    val verificationError = _verificationError.asStateFlow()
+
+    fun onVerifyReplacement() {
+        val inputs = editDownloadInputsFlow.value as? HttpEditDownloadInputs ?: return
+        if (_verifying.value || !acceptEdit.value || !inputs.canEdit.value || !inputs.canVerifyReplacement()) return
+        val updater = inputs.verifiedReplacementUpdater()
+        val config = inputs.downloadJobConfig.value
+        _verifying.value = true
+        _verificationError.value = null
+        scope.launch {
+            try {
+                downloadSystem.editDownload(downloadId, updater, config)
+                onRequestClose()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _verificationError.value = when (e.message) {
+                    "New link contains different bytes. Existing download kept." -> "The saved bytes do not match this source. Your progress is unchanged."
+                    "Saved partial is unavailable." -> "Saved partial is unavailable."
+                    "New source does not return the same file size and byte ranges. Existing data kept." -> "The new source does not return the same size and valid ranges."
+                    else -> "Could not verify the new source. Existing progress is unchanged."
+                }
+            } finally {
+                _verifying.value = false
+            }
+        }
+    }
+
     override fun onRequestEdit() {
+        if (_verifying.value) return
         val inputs: TAEditDownloadInputs = editDownloadInputsFlow.value ?: return
         if (!inputs.canEdit.value) return
         if (inputs is HttpEditDownloadInputs && !inputs.isSafeRetainedLinkChange()) return
