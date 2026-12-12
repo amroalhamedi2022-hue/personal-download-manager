@@ -292,7 +292,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             val source = previous?.withReplacementUrl(cleanLink) ?: ContinuitySourceContext(cleanLink)
             val accepted = ContinuitySourceProbe.prepareReplacement(
                 OkHttpClient.Builder().callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build(),
-                state.passport, source, skipComparison) { s.replacementSamples(id) }
+                state.passport, source, skipComparison)
             sourceVault.save(id, accepted)
         }
         HomeTransferRunner.clearError(id)
@@ -1512,7 +1512,7 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                                 } finally { HomeTransferRunner.releasePanel(m.downloadId) }
                             }
                         }
-                        ContinuityAction("Change without comparison", navigationEnabled && url.isNotBlank() && m.downloadId !in homeActive) { confirmUnchecked = true }
+                        ContinuityAction("Change anyway", navigationEnabled && url.isNotBlank() && m.downloadId !in homeActive) { confirmUnchecked = true }
                         if (confirmUnchecked) {
                             Text("File identity is not confirmed. A different source may corrupt the final file.")
                             ContinuityAction("Change anyway", navigationEnabled) {
