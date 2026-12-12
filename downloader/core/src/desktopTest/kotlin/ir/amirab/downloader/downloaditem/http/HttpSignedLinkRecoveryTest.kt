@@ -98,11 +98,23 @@ class HttpSignedLinkRecoveryTest {
     @Test
     fun explicitByteVerificationRejectsDifferentRetainedBytes() = checkRotation(Reply.CorruptRetained, verifyReplacement = true)
 
+    @Test fun fullComparisonIsOptional() = checkRotation(Reply.MissingTag, verifyReplacement = true, fullCheck = true)
+    @Test fun explicitOverrideDoesNotDownloadSavedBytes() = checkRotation(Reply.MissingTag, verifyReplacement = true, skipCheck = true)
+    @Test fun samplesRespectSparseAndLargeOffsets() {
+        val ranges = listOf(0L..99999L, 5_000_000_000L..5_000_100_000L)
+        val samples = httpReplacementSamples(ranges)
+        assertTrue(samples.size <= 8)
+        assertTrue(samples.sumOf { it.last - it.first + 1 } <= 32768)
+        assertTrue(samples.all { sample -> ranges.any { sample.first >= it.first && sample.last <= it.last } })
+        assertEquals(0L,samples.first().first)
+        assertEquals(ranges.last().last,samples.last().last)
+        assertTrue(httpReplacementSamples(emptyList()).isEmpty())
+    }
     private enum class Reply {
         Match, MissingTag, ChangedLength, ChangedPartTag, NoRange, Unrelated, MissingLocalStage, FailedCheckpoint, WrongOffset, ChangedPartTotal, IfRangeMismatch, Unsatisfied, CorruptRetained
     }
 
-    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true, verifyReplacement: Boolean = false) = runBlocking {
+    private fun checkRotation(reply: Reply, stagePartial: Boolean = true, preferStaging: Boolean = true, rotate: Boolean = true, verifyReplacement: Boolean = false, fullCheck: Boolean = false, skipCheck: Boolean = false) = runBlocking {
         val payload = ByteArray(128 * 1024) { ((it % 251) + 1).toByte() }
         val transferred = payload.size / 2
         val expectedTag = "\"fixture-v1\""
@@ -230,6 +242,8 @@ class HttpSignedLinkRecoveryTest {
                 val updater: (ir.amirab.downloader.downloaditem.IDownloadItem) -> Unit = {
                     it.link = if (reply == Reply.Unrelated) "$url?file=unrelated&token=new" else "$url?token=new"
                     (it as HttpDownloadItem).verifyReplacementOnEdit = true
+                    it.fullReplacementCheck = fullCheck
+                    it.acceptUnverifiedReplacement = skipCheck
                     it.replacementVerificationProgress = { done, total -> progress.add(done to total) }
                 }
                 if (reply == Reply.CorruptRetained) {
@@ -241,8 +255,13 @@ class HttpSignedLinkRecoveryTest {
                 }
                 manager.updateDownloadItem(item.id, null, updater)
                 val updated = data.getById(item.id) as HttpDownloadItem
-                assertEquals(0L to transferred.toLong(), progress.first())
-                assertEquals(transferred.toLong() to transferred.toLong(), progress.last())
+                val samples = if (skipCheck) emptyList() else if (fullCheck) listOf(0L until transferred.toLong()) else httpReplacementSamples(listOf(0L until transferred.toLong()))
+                val compared = samples.sumOf { it.last - it.first + 1 }
+                if (skipCheck) assertTrue(progress.isEmpty()) else {
+                    assertEquals(0L to compared, progress.first())
+                    assertEquals(compared to compared, progress.last())
+                }
+                if (!fullCheck) assertTrue(compared <= 32768)
                 assertTrue(updated.requireRangeOnResume)
                 assertFalse(updated.verifyReplacementOnEdit)
                 assertEquals(reply != Reply.MissingTag, updated.requireStrongETagOnResume)
@@ -253,7 +272,7 @@ class HttpSignedLinkRecoveryTest {
                     data.getById(item.id)?.status
                 }
                 assertEquals(DownloadStatus.Completed, completed)
-                assertEquals(listOf(0L, transferred.toLong()), bodies)
+                assertEquals(samples.map { it.first } + transferred.toLong(), bodies)
                 assertContentEquals(payload, published.readBytes())
                 return@runBlocking
             }
