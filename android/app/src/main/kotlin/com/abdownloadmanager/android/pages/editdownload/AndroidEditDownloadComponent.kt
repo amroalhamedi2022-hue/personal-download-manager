@@ -40,13 +40,18 @@ class AndroidEditDownloadComponent(
     ContainsEffects<AndroidEditDownloadComponent.Effects> by supportEffects() {
     private val _verifying = MutableStateFlow(false)
     val verifying = _verifying.asStateFlow()
+    private val _verificationProgress = MutableStateFlow<Int?>(null)
+    val verificationProgress = _verificationProgress.asStateFlow()
     private val _verificationError = MutableStateFlow<String?>(null)
     val verificationError = _verificationError.asStateFlow()
 
     fun onVerifyReplacement() {
         val inputs = editDownloadInputsFlow.value as? HttpEditDownloadInputs ?: return
         if (_verifying.value || !acceptEdit.value || !inputs.canEdit.value || !inputs.canVerifyReplacement()) return
-        val updater = inputs.verifiedReplacementUpdater()
+        _verificationProgress.value = null
+        val updater = inputs.verifiedReplacementUpdater { done, total ->
+            _verificationProgress.value = if (total > 0) (done.toDouble() / total * 100).toInt().coerceIn(0, 100) else null
+        }
         val config = inputs.downloadJobConfig.value
         _verifying.value = true
         _verificationError.value = null
