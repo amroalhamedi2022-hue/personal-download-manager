@@ -43,6 +43,58 @@ object ContinuitySourceProbe {
             }
     }
 
+    /** One metadata byte plus up to 32 KiB sampled from retained local data.
+     * Keep the original passport and receipts unchanged. */
+    fun prepareReplacement(client: OkHttpClient, passport: ContinuityPassport,
+                           source: ContinuitySourceContext, skipComparison: Boolean = false,
+                           samples: () -> List<Pair<LongRange, ByteArray>>): ContinuitySourceContext {
+        passport.validate()
+        continuityResourceFingerprint(source.url)
+        val scope = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        fun read(range: LongRange, expectedTag: String?, checkTag: Boolean): Pair<String?,ByteArray> {
+            val builder = Request.Builder().url(source.url)
+            source.applyTo(builder, source.url)
+            builder.header("Range", "bytes=${range.first}-${range.last}").header("Accept-Encoding","identity")
+            if (checkTag && ir.amirab.downloader.downloaditem.http.isStrongHttpETag(expectedTag))
+                builder.header("If-Range", requireNotNull(expectedTag))
+            return scope.newCall(builder.build()).execute().use { response ->
+                if (response.code != 206) throw ContinuityFetchException("New link returned HTTP ${response.code}. A direct range-capable source is required.")
+                val tags = response.headers.values("ETag")
+                val tag = tags.singleOrNull()
+                if (tags.size > 1 || (tag?.length ?: 0) > 1024 ||
+                    response.headers.values("Content-Range") != listOf("bytes ${range.first}-${range.last}/${passport.manifest.fileSize}") ||
+                    response.headers.values("Content-Encoding").any { !it.equals("identity", true) } ||
+                    (checkTag && tag != expectedTag))
+                    throw ContinuityFetchException("New source returned a different size, range or validator.")
+                val bytes = ByteArray((range.last - range.first + 1).toInt())
+                val body = response.body ?: throw ContinuityFetchException("Missing response data.")
+                if (body.contentLength() >= 0 && body.contentLength() != bytes.size.toLong())
+                    throw ContinuityFetchException("Incorrect response length.")
+                java.io.DataInputStream(body.byteStream()).use { input ->
+                    input.readFully(bytes)
+                    if (input.read() != -1) throw ContinuityFetchException("Incorrect response length.")
+                }
+                tag to bytes
+            }
+        }
+        val (tag, _) = read(0L..0L, null, false)
+        if (passport.acceptsLocation(source.url) && tag == passport.strongETag)
+            return source.copy(replacement = null).also { it.validate(passport) }
+        val checks = if (skipComparison) emptyList() else samples()
+        if (!skipComparison && checks.isEmpty())
+            throw ContinuityFetchException("No saved bytes on this device to compare. Use Change anyway only if you trust the new link.")
+        require(checks.size <= 8 && checks.sumOf { it.second.size } <= 32768)
+        for ((range, local) in checks) {
+            require(range.first >= 0 && range.last < passport.manifest.fileSize &&
+                range.last - range.first + 1 == local.size.toLong())
+            if (!read(range, tag, true).second.contentEquals(local))
+                throw ContinuityFetchException("New source has different sample bytes. Saved parts kept.")
+        }
+        return source.copy(replacement = ContinuityReplacementBinding(source.url,
+            passport.resourceFingerprint, passport.strongETag, passport.manifest.fileSize,
+            tag, checks.sumOf { it.second.size }.toLong())).also { it.validate(passport) }
+    }
+
     fun create(client: OkHttpClient, url: String, fileName: String,
                expectedSha256: String? = null): ContinuityPassport {
         val fingerprint = continuityResourceFingerprint(url)
