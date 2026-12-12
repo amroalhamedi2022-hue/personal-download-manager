@@ -348,6 +348,10 @@ class HttpDownloadJob(
         val local = if (destination.appendExtensionToIncompleteDownloads) destination.incompleteFile else destination.outputFile
         val retained = parts.filter { it.current > it.from }.map { it.from until it.current }
         if (!local.isFile || retained.isEmpty()) throw IOException("Saved partial is unavailable.")
+        val total = retained.sumOf { it.last - it.first + 1 }
+        var compared = 0L
+        var lastProgress = 0L
+        candidate.replacementVerificationProgress?.invoke(0L, total)
         val localBuffer = ByteArray(64 * 1024)
         val remoteBuffer = ByteArray(64 * 1024)
         java.io.RandomAccessFile(local, "r").use { file ->
@@ -379,6 +383,11 @@ class HttpDownloadJob(
                         for (i in 0 until n) if (localBuffer[i] != remoteBuffer[i])
                             throw IOException("New link contains different bytes. Existing download kept.")
                         remaining -= n
+                        compared += n
+                        if (compared - lastProgress >= 1024 * 1024L || compared == total) {
+                            lastProgress = compared
+                            candidate.replacementVerificationProgress?.invoke(compared, total)
+                        }
                     }
                     if (connection.source.read(buffer, 1L) != -1L)
                         throw IOException("New source returned extra bytes.")
@@ -422,6 +431,7 @@ class HttpDownloadJob(
             verifiedReplacement = true
         }
         newItem.verifyReplacementOnEdit = false
+        newItem.replacementVerificationProgress = null
         if (resourceLocationChanged && !verifiedReplacement && previousItem.status != DownloadStatus.Completed &&
             (wasActive || getDownloadedSize() > 0)
         ) {
