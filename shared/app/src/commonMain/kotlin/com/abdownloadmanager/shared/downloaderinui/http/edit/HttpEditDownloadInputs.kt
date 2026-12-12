@@ -188,6 +188,24 @@ class HttpEditDownloadInputs(
             response.etag, response.totalLength, response.resumeSupport)
     }
 
+    fun canVerifyReplacement(): Boolean {
+        val original = currentDownloadItem.value
+        val edited = editedDownloadItem.value
+        if (original.status == DownloadStatus.Completed || original.contentLength <= 0 ||
+            linkChecker.isLoading.value || checkedCredentials.value != HttpDownloadCredentials.from(edited)) return false
+        val response = linkChecker.responseInfo.value ?: return false
+        return response.isSuccessFul && !response.isWebPage && response.resumeSupport &&
+            response.totalLength == original.contentLength
+    }
+
+    fun verifiedReplacementUpdater(): (ir.amirab.downloader.downloaditem.IDownloadItem) -> Unit {
+        val snapshot = editedDownloadItem.value.copy()
+        return { item ->
+            (item as HttpDownloadItem).applyOurChanges(snapshot)
+            item.verifyReplacementOnEdit = true
+        }
+    }
+
     val length = linkChecker.downloadSize
     override val downloadJobConfig: MutableStateFlow<DownloadJobExtraConfig?> = MutableStateFlow(null)
 
