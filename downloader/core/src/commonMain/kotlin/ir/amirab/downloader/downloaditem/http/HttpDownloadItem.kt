@@ -45,6 +45,7 @@ data class HttpDownloadItem(
     var continuityProtectionId: String? = null,
     // Explicit one-shot edit request; never serialize this permission.
     @kotlinx.serialization.Transient var verifyReplacementOnEdit: Boolean = false,
+    var requireRangeOnResume: Boolean = false,
 ) : IDownloadItem, IHttpDownloadCredentials {
     override fun copy(
         id: Option<Long>,
@@ -190,6 +191,7 @@ fun HttpDownloadItem.applyFrom(other: HttpDownloadItem) {
 
     fileChecksum = other.fileChecksum
     requireStrongETagOnResume = other.requireStrongETagOnResume
+    requireRangeOnResume = other.requireRangeOnResume
     usesStagedFile = other.usesStagedFile
     continuityProtectionId = other.continuityProtectionId
 }
