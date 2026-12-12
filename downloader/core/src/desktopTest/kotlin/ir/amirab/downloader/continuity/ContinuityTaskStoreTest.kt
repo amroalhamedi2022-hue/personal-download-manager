@@ -10,6 +10,28 @@ import java.security.MessageDigest
 import kotlin.test.*
 
 class ContinuityTaskStoreTest {
+    @Test
+    fun offlineRecheckDetectsChangedLocalBytesWithoutNetworkOrDeletingProgress() {
+        val root = Files.createTempDirectory("continuity-offline-recheck").toFile()
+        try {
+            val data = ByteArray(8192) { (it % 251).toByte() }
+            val first = ContinuityReceipt(ContinuityRange(0,4096), hash(data.copyOfRange(0,4096)), "tablet")
+            val second = ContinuityReceipt(ContinuityRange(4096,8192), hash(data.copyOfRange(4096,8192)), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId="offline",fileName="video.bin",
+                fileSize=8192,generation=1,receipts=listOf(first,second)),
+                continuityResourceFingerprint("https://example.invalid/file"), "\"v1\"")
+            val original = root.resolve("partial").apply { writeBytes(data) }
+            val store = ContinuityTaskStore(root.resolve("store"),"tablet")
+            store.registerOriginal(passport,original)
+            assertEquals(8192L,store.verifiedLocalBytes("offline"))
+            java.io.RandomAccessFile(original,"rw").use { it.seek(5000); it.write((data[5000].toInt() xor 1) and 255) }
+            assertEquals(4096L,store.verifiedLocalBytes("offline"))
+            assertEquals(8192L,store.availableLocalBytes("offline"))
+            assertEquals(8192L,store.load("offline")!!.passport.validate().downloadedBytes)
+            assertEquals(8192L,original.length())
+        } finally { root.deleteRecursively() }
+    }
+
     private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).continuityHex()
 
     @Test
