@@ -43,6 +43,8 @@ data class HttpDownloadItem(
     var usesStagedFile: Boolean? = null,
     // A continuity handoff retains this original partial; ordinary jobs default unlocked.
     var continuityProtectionId: String? = null,
+    // Explicit one-shot edit request; never serialize this permission.
+    @kotlinx.serialization.Transient var verifyReplacementOnEdit: Boolean = false,
 ) : IDownloadItem, IHttpDownloadCredentials {
     override fun copy(
         id: Option<Long>,
