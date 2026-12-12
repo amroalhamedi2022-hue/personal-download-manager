@@ -198,11 +198,12 @@ class HttpEditDownloadInputs(
             response.totalLength == original.contentLength
     }
 
-    fun verifiedReplacementUpdater(): (ir.amirab.downloader.downloaditem.IDownloadItem) -> Unit {
+    fun verifiedReplacementUpdater(progress: (Long, Long) -> Unit): (ir.amirab.downloader.downloaditem.IDownloadItem) -> Unit {
         val snapshot = editedDownloadItem.value.copy()
         return { item ->
             (item as HttpDownloadItem).applyOurChanges(snapshot)
             item.verifyReplacementOnEdit = true
+            item.replacementVerificationProgress = progress
         }
     }
 
