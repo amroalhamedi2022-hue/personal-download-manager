@@ -335,6 +335,7 @@ private fun MainActionButtons(
 ) {
     Column(Modifier.fillMaxWidth()) {
         val verifying by component.verifying.collectAsState()
+        val progress by component.verificationProgress.collectAsState()
         val verificationError by component.verificationError.collectAsState()
         val safeLink = if (editDownloadUiChecker is HttpEditDownloadInputs) {
             // Read all dependencies as Compose state before evaluating the synchronous guard.
@@ -366,7 +367,7 @@ private fun MainActionButtons(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
                 LoadingIndicator(Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Comparing saved bytes with the new link…")
+                Text(progress?.let { "Comparing saved bytes… $it%" } ?: "Checking new source…")
             }
         } else if (!safeLink && editDownloadUiChecker is HttpEditDownloadInputs) {
             Text(if (canVerify) "File size matches. Verify saved bytes to use this link. This reads the downloaded portions again."
