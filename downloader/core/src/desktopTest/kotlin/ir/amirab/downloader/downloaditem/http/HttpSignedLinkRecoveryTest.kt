@@ -226,9 +226,11 @@ class HttpSignedLinkRecoveryTest {
                 return@runBlocking
             }
             if (verifyReplacement) {
+                val progress = CopyOnWriteArrayList<Pair<Long, Long>>()
                 val updater: (ir.amirab.downloader.downloaditem.IDownloadItem) -> Unit = {
                     it.link = if (reply == Reply.Unrelated) "$url?file=unrelated&token=new" else "$url?token=new"
                     (it as HttpDownloadItem).verifyReplacementOnEdit = true
+                    it.replacementVerificationProgress = { done, total -> progress.add(done to total) }
                 }
                 if (reply == Reply.CorruptRetained) {
                     assertFailsWith<IOException> { manager.updateDownloadItem(item.id, null, updater) }
@@ -239,6 +241,8 @@ class HttpSignedLinkRecoveryTest {
                 }
                 manager.updateDownloadItem(item.id, null, updater)
                 val updated = data.getById(item.id) as HttpDownloadItem
+                assertEquals(0L to transferred.toLong(), progress.first())
+                assertEquals(transferred.toLong() to transferred.toLong(), progress.last())
                 assertTrue(updated.requireRangeOnResume)
                 assertFalse(updated.verifyReplacementOnEdit)
                 assertEquals(reply != Reply.MissingTag, updated.requireStrongETagOnResume)
