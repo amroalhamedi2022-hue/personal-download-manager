@@ -335,7 +335,6 @@ private fun MainActionButtons(
 ) {
     Column(Modifier.fillMaxWidth()) {
         val verifying by component.verifying.collectAsState()
-        val progress by component.verificationProgress.collectAsState()
         val verificationError by component.verificationError.collectAsState()
         val safeLink = if (editDownloadUiChecker is HttpEditDownloadInputs) {
             // Read all dependencies as Compose state before evaluating the synchronous guard.
