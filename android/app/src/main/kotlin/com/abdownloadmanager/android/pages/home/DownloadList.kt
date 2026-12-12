@@ -1,6 +1,13 @@
 package com.abdownloadmanager.android.pages.home
 
 import androidx.activity.compose.BackHandler
+import com.abdownloadmanager.shared.pages.home.category.DownloadStatusCategoryFilter
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import com.abdownloadmanager.shared.util.ui.theme.myTextSizes
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +58,10 @@ internal fun DownloadList(
     onItemClicked: (IDownloadItemState) -> Unit,
     onQuickAction: (IDownloadItemState) -> Unit,
     overview: DownloadOverview,
+    current: DownloadStatusCategoryFilter?,
+    onStatus: (DownloadStatusCategoryFilter) -> Unit,
+    onTransfer: () -> Unit,
+    onAdd: () -> Unit,
     tablet: Boolean,
     filterTitle: String,
     onFilterClick: () -> Unit,
@@ -67,20 +78,12 @@ internal fun DownloadList(
     onContinuityItem: (ContinuityQueueEntry, Boolean) -> Unit = { _, _ -> },
 ) {
 
-    fun newSelection(ids: List<Long>, isSelected: Boolean) {
-        onNewSelection(ids.filter { isSelected })
-    }
-
-    fun changeAllSelection(isSelected: Boolean) {
-        newSelection(downloadList.map { it.id }, isSelected)
-    }
-
     val selectedIds = remember(selectionList) { selectionList.toHashSet() }
     val isInSelectMode = selectedIds.isNotEmpty()
     BackHandler(
         isInSelectMode
     ) {
-        changeAllSelection(false)
+        onNewSelection(emptyList())
     }
     Box(modifier = modifier) {
         LazyColumn(
@@ -89,44 +92,13 @@ internal fun DownloadList(
             contentPadding = contentPadding
         ) {
             item(key = "hyperget-overview") {
-                DownloadOverviewHeader(overview, tablet, filterTitle, onFilterClick)
+                DownloadOverviewHeader(overview, tablet, filterTitle, onFilterClick, current, onStatus, onTransfer)
             }
             items(continuityEntries,key = { "continuity:" + it.id }) { entry ->
-                val ratio = (entry.downloadedBytes.toDouble()/entry.totalBytes).toFloat().coerceIn(0f,1f)
-                val active = entry.id in transferActive
-                val status = transferMessages[entry.id] ?: if (active) "Downloading" else when(entry.status) {
-                    ContinuityQueueStatus.READY -> "Ready to resume"
-                    ContinuityQueueStatus.PAUSED -> "Paused"
-                    ContinuityQueueStatus.WAITING_FOR_PEER -> "Ready to resume"
-                    ContinuityQueueStatus.AWAITING_ASSEMBLY -> "Ready to assemble"
-                    ContinuityQueueStatus.SAVED_PREVIOUSLY -> "Saved"
-                }
-                Column(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=2.dp)
-                    .hyperGetGlass(16.dp,surface=GlassSurface.Row)
-                    .clickable { onContinuityItem(entry,false) }.padding(horizontal = 10.dp, vertical = 2.dp),
-                    verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(entry.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.size(44.dp)
-                            .clickable { onHideTransfer(entry) }
-                            .semantics { contentDescription = "Delete transfer" },
-                            contentAlignment = Alignment.Center) {
-                            MyIcon(MyIcons.close, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        Text("${continuitySize(entry.downloadedBytes)} / ${continuitySize(entry.totalBytes)} · $status",
-                            modifier=Modifier.weight(1f),maxLines=1, overflow = TextOverflow.Ellipsis)
-                        if(entry.status != ContinuityQueueStatus.SAVED_PREVIOUSLY) {
-                            Text(if(active) "Pause" else if(entry.status==ContinuityQueueStatus.AWAITING_ASSEMBLY) "Assemble" else "Resume",
-                                Modifier.hyperGetGlass(10.dp,surface=GlassSurface.Control)
-                                    .clickable { onContinuityItem(entry,true) }.padding(horizontal = 9.dp, vertical = 4.dp))
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)).background(myColors.surface)) {
-                        Box(Modifier.fillMaxWidth(ratio).height(5.dp).clip(RoundedCornerShape(4.dp)).background(myColors.primary))
-                    }
-                }
+                TransferRow(entry, tablet, entry.id in transferActive, transferMessages[entry.id],
+                    onOpen = { onContinuityItem(entry, false) },
+                    onAction = { onContinuityItem(entry, true) },
+                    onDelete = { onHideTransfer(entry) })
             }
             items(
                 items = downloadList,
@@ -162,22 +134,84 @@ internal fun DownloadList(
                     )
                 }
             }
-        }
-        if (downloadList.isEmpty() && continuityEntries.isEmpty()) {
-            Box(
-                Modifier
-                    .padding(contentPadding)
-                    .fillMaxSize()
-            ) {
-                WithContentAlpha(0.75f) {
-                    Text(
-                        myStringResource(Res.string.list_is_empty),
-                        Modifier.align(Alignment.Center).padding(top = 100.dp),
-                        maxLines = 1,
-                    )
+            if (downloadList.isEmpty() && continuityEntries.isEmpty()) item(key = "empty") {
+                Column(Modifier.fillMaxWidth().padding(vertical = if (tablet) 76.dp else 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    MyIcon(MyIcons.folder, null, Modifier.size(54.dp), tint = myColors.onSurface.copy(alpha = .48f))
+                    Text(myStringResource(Res.string.list_is_empty), color = myColors.onSurface.copy(alpha = .8f))
+                    if (overview.unfinished + overview.completed == 0) {
+                        Row(Modifier.clip(RoundedCornerShape(26.dp)).background(homeAccent().copy(alpha = .14f))
+                            .clickable(onClick = onAdd).heightIn(min = 50.dp).padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            MyIcon(MyIcons.add, null, Modifier.size(20.dp), tint = homeAccent())
+                            Text(myStringResource(Res.string.add_download), Modifier.padding(start = 9.dp),
+                                fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
     }
+}
 
+@Composable
+private fun TransferRow(entry: ContinuityQueueEntry, tablet: Boolean, active: Boolean, message: String?,
+                        onOpen: () -> Unit, onAction: () -> Unit, onDelete: () -> Unit) {
+    val total = entry.totalBytes.coerceAtLeast(1L)
+    val ratio = (entry.downloadedBytes.toDouble() / total).coerceIn(0.0, 1.0)
+    val here = entry.contributedHere.coerceIn(0, entry.downloadedBytes)
+    val peer = entry.downloadedBytes - here
+    val hereColor = if (myColors.isLight) Color(0xFF087E69) else Color(0xFF46DEB2)
+    val peerColor = if (myColors.isLight) Color(0xFF3159BD) else Color(0xFF82ADFF)
+    val waiting = entry.status == ContinuityQueueStatus.WAITING_FOR_PEER
+    val assemble = entry.status == ContinuityQueueStatus.AWAITING_ASSEMBLY
+    val status = message ?: when {
+        active -> myStringResource(Res.string.downloading)
+        assemble -> "Ready to assemble"
+        waiting -> if (entry.frozenHere) "Waiting for a new plan" else "Waiting for peer"
+        entry.status == ContinuityQueueStatus.PAUSED -> myStringResource(Res.string.paused)
+        else -> "Ready to resume"
+    }
+    val action = when {
+        active -> myStringResource(Res.string.pause)
+        message != null || waiting -> "Details"
+        assemble -> "Assemble"
+        else -> myStringResource(Res.string.resume)
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (tablet) 20.dp else 12.dp, vertical = 4.dp)
+        .hyperGetGlass(20.dp, surface = GlassSurface.Row).clickable(onClick = onOpen)
+        .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MyIcon(MyIcons.share, myStringResource(Res.string.hyperget_device_transfer), Modifier.size(22.dp))
+            Text(entry.name, Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1,
+                fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+            Text("${(ratio * 100).toInt()}%", fontWeight = FontWeight.SemiBold)
+            Box(Modifier.size(48.dp).clickable(onClick = onDelete).semantics { contentDescription = "Delete transfer" },
+                contentAlignment = Alignment.Center) { MyIcon(MyIcons.close, null, Modifier.size(18.dp)) }
+        }
+        Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp))
+            .background(myColors.onSurface.copy(alpha = .10f)).semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(ratio.toFloat(), 0f..1f)
+            }) {
+            if (peer > 0) Box(Modifier.weight(peer.toFloat()).fillMaxHeight().background(peerColor))
+            if (here > 0) Box(Modifier.weight(here.toFloat()).fillMaxHeight().background(hereColor))
+            if (total > entry.downloadedBytes) Spacer(Modifier.weight((total - entry.downloadedBytes).toFloat()))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                Text(continuitySize(entry.downloadedBytes) + " / " + continuitySize(total), fontSize = myTextSizes.sm)
+                Text(status, fontSize = myTextSizes.sm, color = myColors.onSurface.copy(alpha = .78f),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.clip(RoundedCornerShape(16.dp)).background(myColors.onSurface.copy(alpha = .09f))
+                .clickable(onClick = onAction).heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center) { Text(action, fontWeight = FontWeight.Medium) }
+        }
+        if (peer > 0L) Row(Modifier.padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(myStringResource(Res.string.hyperget_peers) + " " + continuitySize(peer),
+                Modifier.weight(1f), color = peerColor, fontSize = myTextSizes.sm)
+            Text(myStringResource(Res.string.hyperget_here) + " " + continuitySize(here),
+                Modifier.weight(1f), color = hereColor, fontSize = myTextSizes.sm)
+        }
+    }
 }

@@ -60,7 +60,23 @@ class ContinuityCoverage private constructor(
 
     /** A peer availability view, not verification of its current disk. */
     fun availableBytes(deviceIds: Set<String>): Long =
-        claims.filter { it.deviceId in deviceIds }.map { it.range }.distinct().sumOf { it.length }
+        bytesContributed { it in deviceIds }
+
+    // Claims are sorted by range. Prefer the local contributor on ties and
+    // never count multiple receipts for the same interval twice.
+    fun contributedBy(deviceId: String): Long = bytesContributed { it == deviceId }
+
+    private inline fun bytesContributed(accept: (String) -> Boolean): Long {
+        var last: ContinuityRange? = null
+        var total = 0L
+        for (claim in claims) {
+            if (claim.range != last && accept(claim.deviceId)) {
+                total += claim.range.length
+                last = claim.range
+            }
+        }
+        return total
+    }
 
     companion object {
         const val MAX_RECEIPTS = 65_536

@@ -20,7 +20,6 @@ import com.abdownloadmanager.shared.pages.home.category.DefinedStatusCategories
 import com.abdownloadmanager.shared.ui.widget.rememberMyComponentRectPositionProvider
 import ir.amirab.util.compose.IconSource
 import com.abdownloadmanager.android.ui.hyperGetGlass
-import com.abdownloadmanager.android.ui.hyperGetBackdrop
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.layout.Spacer
@@ -145,9 +144,7 @@ fun HomePage(component: HomeComponent) {
     val downloadList by component.sortedDownloadList.collectAsState()
     val unfinished by component.activeDownloadList.collectAsState()
     val completed by component.completedList.collectAsState()
-    val overview = remember(unfinished, completed) {
-        overview((unfinished + completed).distinctBy { it.id })
-    }
+    val history = remember(completed) { CompletedHistory(completed) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val direction = LocalLayoutDirection.current
@@ -158,6 +155,74 @@ fun HomePage(component: HomeComponent) {
     var protectedResume by remember { mutableStateOf<Pair<Long, String>?>(null) }
     val transferActive by HomeTransferRunner.active.collectAsState()
     val transferMessages by HomeTransferRunner.messages.collectAsState()
+    val isOverlayVisible by component.isOverlayVisible.collectAsState()
+    val drawerOpen by component.isMainMenuShowing.collectAsState()
+    var continuitySummary by remember { mutableStateOf<ir.amirab.downloader.continuity.ContinuityQueueSummary?>(null) }
+    var importedContinuity by remember { mutableStateOf<List<ir.amirab.downloader.continuity.ContinuityQueueEntry>>(emptyList()) }
+    var originalTransferIds by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var resumeContinuityOnOpen by remember { mutableStateOf(false) }
+    val continuityRevision by com.abdownloadmanager.android.pages.continuity.AndroidContinuity.revision.collectAsState()
+    val transferPreferences = remember(context) { context.getSharedPreferences("continuity_home", 0) }
+    var hiddenTransfers by remember(transferPreferences) {
+        mutableStateOf(transferPreferences.getStringSet("hidden", emptySet()).orEmpty().toSet())
+    }
+    // No store creation, background service, polling or hashing on an unused feature.
+    // Refresh only when entering Home or closing a Continuity dialog.
+    LaunchedEffect(showContinuity, showAssembly, continuityRevision) {
+        if (!showContinuity && !showAssembly) {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val store = com.abdownloadmanager.android.pages.continuity.AndroidContinuity.existingStore(context)
+                        ?: return@runCatching null
+                    val inventory = store.inventory()
+                    val summary = ir.amirab.downloader.continuity.ContinuityQueueSummary.from(inventory.tasks,store.deviceId,inventory.unreadableTasks)
+                    val importedIds = inventory.tasks.filter {
+                        val original = it.originalSource
+                        original == null || it.jointPlan != null ||
+                            !original.receipts.toHashSet().containsAll(it.passport.manifest.receipts)
+                    }.map { it.passport.manifest.downloadId }.toHashSet()
+                    val originalIds = inventory.tasks.filter { it.originalSource != null }.mapNotNull { state ->
+                        val id = state.passport.manifest.downloadId
+                        id.takeIf { it.startsWith(store.deviceId + ":") }?.substringAfterLast(':')
+                            ?.toLongOrNull()?.let { id to it }
+                    }.toMap()
+                    Triple(summary, summary.entries.filter { it.id in importedIds }, originalIds)
+                }.getOrNull()
+            }
+            continuitySummary = result?.first
+            importedContinuity = result?.second.orEmpty()
+            originalTransferIds = result?.third.orEmpty()
+        }
+    }
+    val homeTransfers = remember(importedContinuity, hiddenTransfers) {
+        importedContinuity.filter { it.id !in hiddenTransfers && it.status != ContinuityQueueStatus.SAVED_PREVIOUSLY }
+    }
+    val representedOriginals = remember(homeTransfers, originalTransferIds) {
+        homeTransfers.mapNotNull { originalTransferIds[it.id] }.toSet()
+    }
+    val overview = remember(history, unfinished, representedOriginals, homeTransfers, transferActive) {
+        history.summarize(unfinished, representedOriginals, homeTransfers, transferActive)
+    }
+    val filter = component.filterMode.value as? HomeComponent.FilterMode.Status
+    val status = filter?.takeIf { it.category == null }?.downloadStatus
+    val query = component.filterState.textToSearch.trim()
+    val visibleTransfers = remember(homeTransfers, status, query) {
+        if (status == null || status == DefinedStatusCategories.Finished) emptyList()
+        else homeTransfers.filter { it.name.contains(query, ignoreCase = true) }
+    }
+    val visibleDownloads = remember(downloadList, representedOriginals, status) {
+        if (representedOriginals.isEmpty() || status == null) downloadList
+        else downloadList.filterNot { it.id in representedOriginals }
+    }
+    val animateVisible by remember(visibleDownloads, lazyListState, showContinuity, showAssembly) {
+        androidx.compose.runtime.derivedStateOf {
+            !showContinuity && !showAssembly && lazyListState.layoutInfo.visibleItemsInfo.any { row ->
+                val index = row.index - 1 - visibleTransfers.size
+                val item = visibleDownloads.getOrNull(index)
+                item?.id == row.key && item?.statusOrFinished() == DownloadJobStatus.Downloading
+            }
+        }
+    }
     HandleEffects(component) { effect ->
         when (effect) {
             is BaseHomeComponent.Effects.Common -> {
@@ -194,21 +259,21 @@ fun HomePage(component: HomeComponent) {
 
                     is BaseHomeComponent.Effects.Common.ScrollToDownloadItem -> {
                         val id = effect.downloadId
-                        val positionOrNull = downloadList
+                        val positionOrNull = visibleDownloads
                             .indexOfFirst { it.id == id }
                             .takeIf { it != -1 }
 
                         positionOrNull?.let { index ->
                             if (effect.skipIfVisible) {
                                 val isVisible = lazyListState.layoutInfo.visibleItemsInfo.any {
-                                    it.index == index + 1
+                                    it.key == id
                                 }
                                 if (isVisible) {
                                     return@let
                                 }
                             }
                             coroutineScope.launch {
-                                lazyListState.scrollToItem(index + 1)
+                                lazyListState.scrollToItem(index + 1 + visibleTransfers.size)
                             }
                         }
                     }
@@ -233,7 +298,7 @@ fun HomePage(component: HomeComponent) {
                                 val original = state?.originalSource
                                 val remoteOrShared = state?.jointPlan != null ||
                                     (state != null && original != null &&
-                                        state.passport.manifest.receipts.any { it !in original.receipts })
+                                        !original.receipts.toHashSet().containsAll(state.passport.manifest.receipts))
                                 if (remoteOrShared) {
                                     HomeTransferRunner.start(context, effect.transferId)
                                 } else {
@@ -260,48 +325,6 @@ fun HomePage(component: HomeComponent) {
             else -> {}
         }
     }
-    val isOverlayVisible by component.isOverlayVisible.collectAsState()
-    val drawerOpen by component.isMainMenuShowing.collectAsState()
-    var continuitySummary by remember { mutableStateOf<ir.amirab.downloader.continuity.ContinuityQueueSummary?>(null) }
-    var importedContinuity by remember { mutableStateOf<List<ir.amirab.downloader.continuity.ContinuityQueueEntry>>(emptyList()) }
-    var originalTransferIds by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    var resumeContinuityOnOpen by remember { mutableStateOf(false) }
-    val continuityRevision by com.abdownloadmanager.android.pages.continuity.AndroidContinuity.revision.collectAsState()
-    val transferPreferences = remember(context) { context.getSharedPreferences("continuity_home", 0) }
-    var hiddenTransfers by remember(transferPreferences) {
-        mutableStateOf(transferPreferences.getStringSet("hidden", emptySet()).orEmpty().toSet())
-    }
-    // No store creation, background service, polling or hashing on an unused feature.
-    // Refresh only when entering Home or closing a Continuity dialog.
-    LaunchedEffect(showContinuity, showAssembly, continuityRevision) {
-        if (!showContinuity && !showAssembly) {
-            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
-                    val store = com.abdownloadmanager.android.pages.continuity.AndroidContinuity.existingStore(context)
-                        ?: return@runCatching null
-                    val inventory = store.inventory()
-                    val summary = ir.amirab.downloader.continuity.ContinuityQueueSummary.from(inventory.tasks,store.deviceId,inventory.unreadableTasks)
-                    val importedIds = inventory.tasks.filter {
-                        it.originalSource == null || it.jointPlan != null ||
-                            it.passport.manifest.receipts.any { receipt -> receipt !in it.originalSource!!.receipts }
-                    }.map { it.passport.manifest.downloadId }.toHashSet()
-                    val originalIds = inventory.tasks.filter { it.originalSource != null }.mapNotNull { state ->
-                        val id = state.passport.manifest.downloadId
-                        id.takeIf { it.startsWith(store.deviceId + ":") }?.substringAfterLast(':')
-                            ?.toLongOrNull()?.let { id to it }
-                    }.toMap()
-                    Triple(summary, summary.entries.filter { it.id in importedIds }, originalIds)
-                }.getOrNull()
-            }
-            continuitySummary = result?.first
-            importedContinuity = result?.second.orEmpty()
-            originalTransferIds = result?.third.orEmpty()
-        }
-    }
-    val visibleTransfers = importedContinuity.filter {
-        it.id !in hiddenTransfers && it.status != ContinuityQueueStatus.SAVED_PREVIOUSLY
-    }
-    val representedOriginals = visibleTransfers.mapNotNull { originalTransferIds[it.id] }.toSet()
     var showManagement by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var menuBounds by remember { mutableStateOf(Rect.Zero) }
@@ -309,7 +332,7 @@ fun HomePage(component: HomeComponent) {
     BoxWithConstraints(
         Modifier.fillMaxSize()
     ) {
-        val tabletDock = maxWidth >= 700.dp
+        val tabletDock = maxWidth >= 600.dp
         val drawerWidth = if (tabletDock) (maxWidth * .315f).coerceIn(232.dp, 288.dp)
             else minOf(maxWidth * .78f, 288.dp)
         val drawerHeight = if (tabletDock) (maxHeight - bottomPaddingInDp - 10.dp).coerceAtLeast(0.dp) else maxHeight
@@ -360,7 +383,7 @@ fun HomePage(component: HomeComponent) {
                 }
             }
         }
-        Box(Modifier.fillMaxSize().hyperGetBackdrop().then(drawerGestures)) {
+        Box(Modifier.fillMaxSize().homeBackground().then(drawerGestures)) {
             PageUi(
                 modifier = Modifier.fillMaxSize(),
                 header = {
@@ -376,14 +399,14 @@ fun HomePage(component: HomeComponent) {
                             .background(myColors.background.copy(alpha = headerAlpha * .88f))
                             .statusBarsPadding()
                             .padding(horizontal = if (tabletDock) 12.dp else 4.dp)
-                            .padding(top = if (tabletDock) 32.dp else 6.dp, bottom = 12.dp),
+                            .padding(top = if (tabletDock) 12.dp else 6.dp, bottom = 8.dp),
                         leadingIcon = {
                             MyIcon(
                                 MyIcons.menu, myStringResource(Res.string.menu),
-                                Modifier.hyperGetGlass(15.dp, surface = GlassSurface.Control)
+                                Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(myColors.onSurface.copy(alpha = .075f))
                                     .onGloballyPositioned { menuBounds = it.boundsInRoot() }
                                     .clickable { component.setIsMainMenuShowing(!drawerOpen) }
-                                    .padding(if (tabletDock) 14.dp else 10.dp).size(24.dp),
+                                    .padding(if (tabletDock) 14.dp else 12.dp).size(24.dp),
                             )
                         },
                         headerTitle = {
@@ -393,8 +416,8 @@ fun HomePage(component: HomeComponent) {
                         },
                         headerActions = {
                             MyIcon(MyIcons.search, myStringResource(Res.string.search),
-                                Modifier.hyperGetGlass(14.dp, surface = GlassSurface.Control)
-                                    .clickable { component.setIsShowingSearch(true) }.padding(12.dp).size(22.dp))
+                                Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(myColors.onSurface.copy(alpha = .075f))
+                                    .clickable { component.setIsShowingSearch(true) }.padding(13.dp).size(22.dp))
                             Spacer(Modifier.width(10.dp))
                             Box {
                                 HomeOverflow { showManagement = true }
@@ -435,9 +458,9 @@ fun HomePage(component: HomeComponent) {
                             .fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        LiquidProgressClock(downloadList.any { it.statusOrFinished() == DownloadJobStatus.Downloading }) {
+                        LiquidProgressClock(animateVisible) {
                         DownloadList(
-                            downloadList = downloadList.filterNot { it.id in representedOriginals },
+                            downloadList = visibleDownloads,
                             selectionList = selectionList,
                             onItemSelectionChange = { id, checked ->
                                 component.onItemSelectionChange(id, checked)
@@ -445,7 +468,17 @@ fun HomePage(component: HomeComponent) {
                             onItemClicked = component::showDownloadDetails,
                             onQuickAction = component::onItemClicked,
                             overview = overview,
-                            tablet = tabletDock,
+                            current = status,
+                            onStatus = {
+                                component.showDownloads(it)
+                                coroutineScope.launch { lazyListState.scrollToItem(0) }
+                            },
+                            onAdd = { component.setIsAddMenuShowing(true) },
+                            onTransfer = {
+                                selectedContinuityTask = null
+                                showContinuity = true
+                            },
+                            tablet = maxWidth - dockInset >= 600.dp,
                             filterTitle = when (val filter = component.filterMode.value) {
                                 is HomeComponent.FilterMode.Status -> filter.category?.name ?: filter.downloadStatus.name.rememberString()
                                 is HomeComponent.FilterMode.Queue -> filter.queue.name
@@ -482,6 +515,7 @@ fun HomePage(component: HomeComponent) {
                                                             .releaseContinuityProtection(originalId, entry.id)
                                                     }
                                                     store.deleteLocalTask(entry.id)
+                                                    HomeTransferRunner.clearError(entry.id)
                                                     com.abdownloadmanager.android.pages.continuity.ContinuitySourceVault(context).delete(entry.id)
                                                 }
                                                 hiddenTransfers = hiddenTransfers - entry.id
@@ -502,7 +536,8 @@ fun HomePage(component: HomeComponent) {
                             onContinuityItem = { entry, resume ->
                                 if (resume && entry.id in transferActive) {
                                     HomeTransferRunner.pause(entry.id)
-                                } else if (resume && entry.status != ContinuityQueueStatus.AWAITING_ASSEMBLY) {
+                                } else if (resume && entry.status != ContinuityQueueStatus.AWAITING_ASSEMBLY &&
+                                    entry.status != ContinuityQueueStatus.WAITING_FOR_PEER && entry.id !in transferMessages) {
                                     HomeTransferRunner.start(context, entry.id)
                                 } else {
                                     selectedContinuityTask = entry.id
@@ -582,7 +617,7 @@ fun HomePage(component: HomeComponent) {
                     Row(Modifier.fillMaxWidth().padding(top = if (tabletDock) 28.dp else 12.dp),
                         horizontalArrangement = Arrangement.End) {
                         MyIcon(MyIcons.clear, myStringResource(Res.string.close),
-                            Modifier.clickable(onClick = closeDrawer).padding(12.dp).size(22.dp))
+                            Modifier.clickable(onClick = closeDrawer).padding(13.dp).size(22.dp))
                     }
                     androidx.compose.foundation.Image(
                         painter = androidx.compose.ui.res.painterResource(com.abdownloadmanager.android.R.drawable.ic_brand_launcher),
@@ -615,7 +650,7 @@ fun HomePage(component: HomeComponent) {
                         closeDrawer()
                         component.openSettings()
                     }
-                    DrawerItem(MyIcons.share, "Device transfer" +
+                    DrawerItem(MyIcons.share, myStringResource(Res.string.hyperget_device_transfer) +
                         (continuitySummary?.unfinished?.takeIf { it > 0 }?.let { " ($it)" } ?: "")) {
                         closeDrawer()
                         selectedContinuityTask = null

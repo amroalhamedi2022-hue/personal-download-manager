@@ -25,8 +25,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment.Companion.Unbounded
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -76,20 +74,20 @@ fun RenderDownloadItem(
     WithContentColor(myColors.onSurface) {
         Column(
             modifier.fillMaxWidth()
-                .padding(horizontal = if (tablet) 12.dp else 10.dp, vertical = 2.dp)
-                .hyperGetGlass(radius = if (tablet) 20.dp else 16.dp, selected = checked == true)
+                .padding(horizontal = if (tablet) 20.dp else 12.dp, vertical = 4.dp)
+                .hyperGetGlass(radius = if (tablet) 20.dp else 16.dp, selected = checked == true, surface = GlassSurface.Row)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = if (tablet) 12.dp else 10.dp, vertical = 5.dp),
+                .padding(horizontal = if (tablet) 16.dp else 12.dp, vertical = 9.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (checked != null) {
                     CheckBox(value = checked, onValueChange = { onLongClick() }, size = 18.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                RenderFileIcon(downloadItem, fileIconProvider, if (tablet) 36.dp else 32.dp)
+                RenderFileIcon(downloadItem, fileIconProvider, if (tablet) 42.dp else 36.dp)
                 Spacer(Modifier.width(if (tablet) 10.dp else 7.dp))
                 Text(downloadItem.name, fontSize = myTextSizes.base,
-                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f))
                 if (checked == null) {
                     val state = downloadItem as? ProcessingDownloadItemState
@@ -99,20 +97,30 @@ fun RenderDownloadItem(
                         MyIcon(
                             if (canPause) MyIcons.pause else MyIcons.resume,
                             myStringResource(if (canPause) Res.string.pause else Res.string.resume),
-                            Modifier.hyperGetGlass(13.dp, surface = GlassSurface.Control)
-                                .clickable(onClick = onQuickAction).size(44.dp).padding(12.dp),
+                            Modifier.size(48.dp).clip(CircleShape).background(homeAccent().copy(alpha = .12f))
+                                .clickable(onClick = onQuickAction).padding(14.dp),
+                            tint = homeAccent(),
                         )
                     }
                     Spacer(Modifier.width(8.dp))
                     HomeOverflow(onClick = onLongClick)
                 }
             }
+            if (downloadItem is CompletedDownloadItemState) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MyIcon(MyIcons.check, myStringResource(Res.string.hyperget_completed), Modifier.size(16.dp), tint = homeAccent())
+                    Spacer(Modifier.width(6.dp))
+                    RenderLeftSubText(downloadItem, Modifier.weight(1f))
+                    RenderAddedTime(downloadItem, Modifier.weight(1.6f))
+                }
+                return@Column
+            }
             val progress = downloadItem.downloadFraction()
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RenderProgressBar(
                     downloadItem,
-                    Modifier.weight(1f).height(if (tablet) 13.dp else 11.dp).semantics {
+                    Modifier.weight(1f).height(if (tablet) 10.dp else 8.dp).semantics {
                         progressBarRangeInfo = progress?.let { ProgressBarRangeInfo(it, 0f..1f) }
                             ?: ProgressBarRangeInfo.Indeterminate
                     },
@@ -134,7 +142,7 @@ internal fun HomeOverflow(onClick: () -> Unit) {
     val label = myStringResource(Res.string.hyperget_download_actions)
     val color = myColors.onSurface
     Box(
-        Modifier.size(44.dp).hyperGetGlass(12.dp, surface = GlassSurface.Control)
+        Modifier.size(48.dp).clip(CircleShape)
             .clickable(onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
@@ -189,7 +197,7 @@ fun RenderSubTexts(itemState: IDownloadItemState, errorReason: DownloadErrorReas
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Box(
-                    Modifier.hyperGetGlass(14.dp, surface = GlassSurface.Control)
+                    Modifier.background(myColors.onSurface.copy(alpha = .065f), CircleShape)
                         .padding(horizontal = 7.dp, vertical = 1.dp)
                 ) {
                     RenderCenterSubText(itemState, errorReason, Modifier)
@@ -345,10 +353,21 @@ private fun RenderFileIcon(
     fileIconProvider: FileIconProvider,
     badgeSize: Dp,
 ) {
+    val tone = remember(downloadItem.name) {
+        when (downloadItem.name.substringAfterLast('.', "").lowercase()) {
+            "mp4", "mkv", "webm", "mov" -> Color(0xFFB092FB)
+            "mp3", "flac", "aac", "m4a" -> Color(0xFFF490B8)
+            "pdf", "ppt", "pptx" -> Color(0xFFFF987B)
+            "zip", "7z", "rar", "tar" -> Color(0xFFFFC669)
+            "apk", "aab", "xapk" -> Color(0xFF72E7AA)
+            else -> Color(0xFF82BFFF)
+        }
+    }
     MyIcon(
         icon = fileIconProvider.rememberIcon(downloadItem.name),
         contentDescription = null,
-        modifier = Modifier.size(badgeSize).hyperGetGlass(15.dp, surface = GlassSurface.Control).padding(7.dp),
+        modifier = Modifier.size(badgeSize).background(tone.copy(alpha = .14f), RoundedCornerShape(13.dp)).padding(8.dp),
+        tint = if (myColors.isLight) androidx.compose.ui.graphics.lerp(tone, Color.Black, .52f) else tone,
     )
 }
 
@@ -363,39 +382,4 @@ private fun RenderProgressBar(
     ActiveLiquidProgress(progress, modifier, compact = false,
         active = status == DownloadJobStatus.Downloading,
         completed = status == DownloadJobStatus.Finished)
-}
-
-@Composable
-private fun JetFade(modifier: Modifier) {
-    val color = myColors.onContrast / 0.80f
-    Box(
-        modifier,
-        contentAlignment = Alignment.CenterEnd,
-    ) {
-        Box(
-            Modifier
-                .blur(2.dp, edgeTreatment = Unbounded)
-                .aspectRatio(1f)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(color, Color.Transparent)
-                    )
-                )
-        )
-        Box(
-            Modifier
-                .blur(1.dp, edgeTreatment = Unbounded)
-                .fillMaxHeight(0.6f)
-                .fillMaxWidth(0.4f)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            color,
-                        )
-                    )
-                )
-        )
-    }
 }

@@ -320,9 +320,8 @@ class HomeComponent(
             }
 
             is FilterMode.Queue -> {
-                filterMode.queue.queueItems.mapNotNull { id ->
-                    downloadList.find { it.id == id }
-                }
+                val byId = downloadList.associateBy { it.id }
+                filterMode.queue.queueItems.mapNotNull { byId[it] }
             }
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())

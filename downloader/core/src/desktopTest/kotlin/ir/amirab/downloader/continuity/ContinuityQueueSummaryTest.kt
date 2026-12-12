@@ -9,6 +9,26 @@ class ContinuityQueueSummaryTest {
         ContinuityPassport(ContinuityManifest(downloadId=id,fileName="$id.bin",fileSize=100,
             generation=1,receipts=receipts),"a".repeat(64),"\"v1\"")
 
+    @Test fun sharedProgressCountsLocalAndPeerOnlyOnceEvenWhenLocalSortsLast() {
+        val peer = ContinuityReceipt(ContinuityRange(0,42),"a".repeat(64),"phone")
+        val local = ContinuityReceipt(ContinuityRange(42,70),"b".repeat(64),"tablet")
+        val state = ContinuityTaskState(passport("shared", listOf(peer, local, local.copy(deviceId="phone"))))
+        val row = ContinuityQueueSummary.from(listOf(state), "tablet").entries.single()
+        assertEquals(70L, row.downloadedBytes)
+        assertEquals(28L, row.contributedHere)
+        assertEquals(42L, row.downloadedBytes - row.contributedHere)
+        assertEquals(30L, row.localRemaining)
+        assertEquals(70L, state.passport.validate().availableBytes(setOf("phone","tablet")))
+        assertEquals(0L, state.passport.validate().contributedBy("third"))
+    }
+
+    @Test fun progressBeyondFourGiBDoesNotOverflow() {
+        val large = 5L * 1024 * 1024 * 1024
+        val claim = ContinuityReceipt(ContinuityRange(42,large),"a".repeat(64),"phone")
+        val coverage = ContinuityCoverage.from(large, listOf(claim))
+        assertEquals(large - 42, coverage.contributedBy("phone"))
+    }
+
     @Test fun corruptRecordDoesNotHideHealthyTasksAndNoDataIsDeleted() {
         val root = Files.createTempDirectory("hg-inventory").toFile()
         try {

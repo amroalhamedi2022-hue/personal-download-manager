@@ -31,12 +31,12 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.sin
 
-// The Windows renderer supplies the blue-to-cyan palette and layered liquid treatment.
+// Shared clock for active liquid tracks.
 private const val LiquidCycleNanos = 12_000_000_000.0
 private val LocalLiquidAnimationPhase = compositionLocalOf<State<Float>> { mutableFloatStateOf(0f) }
 private val referenceLiquidColors = listOf(
-    Color(0xFF122AEF), Color(0xFF143CF5), Color(0xFF0766FC),
-    Color(0xFF0795FB), Color(0xFF00C5F5), Color(0xFF00DFEB),
+    Color(0xFF096C92), Color(0xFF0D9AB1), Color(0xFF15BBA7),
+    Color(0xFF47DFA4), Color(0xFF94F89F),
 )
 
 internal fun IDownloadItemState.downloadFraction(): Float? = when (this) {
@@ -57,8 +57,13 @@ internal fun LiquidProgressClock(active: Boolean, content: @Composable () -> Uni
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         val durationScale = coroutineContext[MotionDurationScale]
+        if (durationScale?.scaleFactor == 0f) return@LaunchedEffect
         var previous = withFrameNanos { it }
         while (true) {
+            // Pace only the decorative wave. Touch, scrolling, and progress
+            // interpolation still use the device display clock.
+            kotlinx.coroutines.delay(24L)
+            if (durationScale?.scaleFactor == 0f) break
             withFrameNanos { now ->
                 val scale = durationScale?.scaleFactor ?: 1f
                 if (scale > 0f) {

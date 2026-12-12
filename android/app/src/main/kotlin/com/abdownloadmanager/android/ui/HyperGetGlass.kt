@@ -1,6 +1,8 @@
 package com.abdownloadmanager.android.ui
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +52,22 @@ internal fun Modifier.hyperGetGlass(
     val shape = if (surface == GlassSurface.Drawer) {
         RoundedCornerShape(topEnd = radius, bottomEnd = radius)
     } else RoundedCornerShape(radius)
+    if (surface == GlassSurface.Row || surface == GlassSurface.Control) {
+        // Lists and small controls don't need the full panel's paths, reflection
+        // shaders or clipped glow passes. Only the outline and one fill.
+        val midnight = colors.id == "hyperget_dark"
+        val foundation = if (midnight) Color(0xFF121E28) else base
+        val highlight = if (midnight) Color(0xFF84F4BC) else rim
+        val intensity = when {
+            selected -> .20f
+            surface == GlassSurface.Control -> .09f
+            else -> .036f
+        }
+        val background = Brush.linearGradient(listOf(
+            lerp(foundation, highlight, intensity), foundation, lerp(foundation, lens, intensity * .55f)))
+        val line = if (selected) highlight.copy(alpha = .66f) else colors.onSurface.copy(alpha = .095f)
+        return clip(shape).background(background).border(1.dp, line, shape)
+    }
     return clip(shape).drawWithCache {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
@@ -57,12 +75,11 @@ internal fun Modifier.hyperGetGlass(
         val outline = shape.createOutline(size, layoutDirection, this)
         val mirrorDrawer = layoutDirection == LayoutDirection.Rtl
         val contrast = if (light) Color.White else if (palette != null) colors.background else Color(0xFF050D1B)
-        val quiet = surface == GlassSurface.Row && !selected
-        val separation = if (quiet) .17f else if (selected) .63f else .43f
+        val separation = if (selected) .63f else .43f
         val baseCoat = Brush.linearGradient(
             listOf(
                 lerp(base, lens, if (selected) .28f else .14f),
-                lerp(base, contrast, if (quiet) .14f else .30f),
+                lerp(base, contrast, .30f),
                 base,
             ), start = Offset.Zero, end = Offset(w, h),
         )
@@ -122,8 +139,8 @@ internal fun Modifier.hyperGetGlass(
             endX = w,
         )
         val edge = Brush.linearGradient(
-            listOf(rim.copy(alpha = if (quiet) .28f else .95f), lens.copy(alpha = separation),
-                rim.copy(alpha = if (quiet) .16f else .38f), rim.copy(alpha = if (quiet) .28f else .88f)),
+            listOf(rim.copy(alpha = .95f), lens.copy(alpha = separation),
+                rim.copy(alpha = .38f), rim.copy(alpha = .88f)),
             start = Offset.Zero, end = Offset(w, h),
         )
         val reflection = Brush.radialGradient(
@@ -133,7 +150,7 @@ internal fun Modifier.hyperGetGlass(
         val px = 1.dp.toPx()
         onDrawBehind {
             drawRect(baseCoat)
-            if (!quiet) {
+            run {
                 drawRect(topGlow)
                 drawRect(lowerGlow)
                 if (surface != GlassSurface.Control && surface != GlassSurface.Row) {
@@ -157,7 +174,7 @@ internal fun Modifier.hyperGetGlass(
                 }
             }
             drawOutline(outline, edge, style = Stroke(px * 2))
-            if (!quiet && surface != GlassSurface.Drawer && w > px * 4 && h > px * 4) {
+            if (surface != GlassSurface.Drawer && w > px * 4 && h > px * 4) {
                 drawRoundRect(reflection, topLeft = Offset(px, px), size = Size(w - px * 2, h - px * 2),
                     cornerRadius = CornerRadius((r - px).coerceAtLeast(0f)), style = Stroke(px * 2))
             }

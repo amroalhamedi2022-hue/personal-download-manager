@@ -1,6 +1,9 @@
 package com.abdownloadmanager.android.pages.home
 
 import androidx.activity.compose.BackHandler
+import com.abdownloadmanager.shared.util.ui.myColors
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import com.abdownloadmanager.android.ui.hyperGetGlass
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -44,7 +47,6 @@ import com.abdownloadmanager.shared.ui.widget.sort.Sort
 import com.abdownloadmanager.shared.util.div
 import com.abdownloadmanager.shared.util.ui.LocalContentColor
 import com.abdownloadmanager.shared.util.ui.icon.MyIcons
-import com.abdownloadmanager.shared.util.ui.myColors
 import com.abdownloadmanager.shared.util.ui.theme.myShapes
 import com.abdownloadmanager.shared.util.ui.widget.MyIcon
 import ir.amirab.downloader.db.QueueModel
@@ -76,7 +78,7 @@ fun BottomNavigation(
             Modifier
                 .weight(1f)
                 .height(IntrinsicSize.Max)
-                .hyperGetGlass(20.dp)
+                .hyperGetGlass(26.dp, surface = com.abdownloadmanager.android.ui.GlassSurface.Row)
         ) {
             AnimatedContent(
                 isShowingSearch,
@@ -294,8 +296,10 @@ private fun MainBottonNavigationItem(
         MyIcon(
             icon = icon,
             contentDescription = contentDescription.rememberString(),
-            modifier = Modifier
-                .hyperGetGlass(20.dp, selected = true)
+            tint = if (myColors.isLight) Color.White else myColors.background,
+            modifier = Modifier.clip(RoundedCornerShape(19.dp))
+                .background(Brush.linearGradient(listOf(homeAccent(), if (myColors.id == "hyperget_dark")
+                    Color(0xFF39DDBA) else homeAccent())))
                 .clickable(onClick = onClick)
                 .padding(BottomNavigationConstants.DEFAULT_ICON_PADDING.dp)
                 .size(BottomNavigationConstants.DEFAULT_ICON_SIZE.dp)

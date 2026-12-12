@@ -10,6 +10,10 @@ data class ContinuityQueueEntry(
     val status: ContinuityQueueStatus,
     val shared: Boolean,
     val localRemaining: Long,
+    // Origin of recorded bytes, not a claim about current on-disk availability.
+    val contributedHere: Long = 0L,
+    val frozenHere: Boolean = false,
+    val speed: Long = 0L,
 )
 
 data class ContinuityQueueSummary(val entries: List<ContinuityQueueEntry>, val unreadableTasks: Int) {
@@ -40,7 +44,7 @@ data class ContinuityQueueSummary(val entries: List<ContinuityQueueEntry>, val u
                     else -> ContinuityQueueStatus.READY
                 }
                 ContinuityQueueEntry(m.downloadId,m.fileName,coverage.downloadedBytes,m.fileSize,
-                    status,plan != null,remaining)
+                    status,plan != null,remaining,coverage.contributedBy(deviceId),frozen,state.measuredBytesPerSecond)
             }.sortedWith(compareBy<ContinuityQueueEntry> { it.status.ordinal }.thenBy { it.name.lowercase() }), unreadable)
         }
     }

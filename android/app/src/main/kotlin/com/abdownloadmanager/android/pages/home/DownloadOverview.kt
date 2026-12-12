@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.abdownloadmanager.android.ui.GlassSurface
 import com.abdownloadmanager.android.ui.hyperGetGlass
 import com.abdownloadmanager.resources.Res
@@ -21,52 +22,159 @@ import com.abdownloadmanager.shared.util.ui.icon.MyIcons
 import com.abdownloadmanager.shared.util.ui.widget.MyIcon
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.monitor.*
-import ir.amirab.util.compose.IconSource
 import ir.amirab.util.compose.resources.myStringResource
 import ir.amirab.util.compose.modifiers.autoMirror
 
-internal data class DownloadOverview(val active: Int, val completed: Int, val downloaded: Long)
-internal fun overview(items: List<IDownloadItemState>): DownloadOverview {
-    var active = 0
-    var completed = 0
-    var downloaded = 0L
-    for (item in items) {
-        val bytes = when (item) {
-            is CompletedDownloadItemState -> { completed++; item.contentLength }
-            is ProcessingDownloadItemState -> {
-                if (item.status == DownloadJobStatus.Downloading) active++
-                item.progress
-            }
-        }.coerceAtLeast(0)
-        downloaded += bytes.coerceAtMost(Long.MAX_VALUE - downloaded)
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import com.abdownloadmanager.shared.pages.home.category.DefinedStatusCategories
+import com.abdownloadmanager.shared.pages.home.category.DownloadStatusCategoryFilter
+import com.abdownloadmanager.shared.util.LocalSpeedUnit
+import com.abdownloadmanager.shared.util.convertPositiveSpeedToHumanReadable
+import ir.amirab.downloader.continuity.ContinuityQueueEntry
+
+internal data class DownloadOverview(
+    val active: Int, val unfinished: Int, val completed: Int,
+    val downloaded: Long, val speed: Long, val fraction: Float?,
+)
+
+private fun Long.addBytes(bytes: Long) = this + bytes.coerceIn(0L, Long.MAX_VALUE - this)
+
+// Completed history rarely changes. Index once and subtract restarted records
+// from the totals while the monitor is switching them between its two lists.
+internal class CompletedHistory(items: List<IDownloadItemState>) {
+    private val lengths = HashMap<Long, Long>(items.size)
+    private var bytes = 0L
+    init {
+        for (item in items) {
+            val length = item.contentLength.coerceAtLeast(0L)
+            if (lengths.putIfAbsent(item.id, length) == null) bytes = bytes.addBytes(length)
+        }
     }
-    return DownloadOverview(active, completed, downloaded)
+
+    fun summarize(pending: List<ProcessingDownloadItemState>, represented: Set<Long>,
+                  transfers: List<ContinuityQueueEntry>, running: Set<String>): DownloadOverview {
+        var done = lengths.size
+        var total = bytes
+        var count = transfers.size
+        var active = 0
+        var speed = 0L
+        var received = 0.0
+        var expected = 0.0
+        fun addActive(rate: Long, progress: Long, size: Long) {
+            active++
+            speed = speed.addBytes(rate)
+            if (size > 0L) {
+                received += progress.coerceIn(0L, size)
+                expected += size
+            }
+        }
+        for (item in pending) {
+            lengths[item.id]?.let { done--; total -= it }
+            if (item.id in represented) continue
+            count++
+            total = total.addBytes(item.progress)
+            if (item.status == DownloadJobStatus.Downloading)
+                addActive(item.speed, item.progress, item.contentLength)
+        }
+        for (entry in transfers) {
+            total = total.addBytes(entry.downloadedBytes)
+            if (entry.id in running) addActive(entry.speed, entry.downloadedBytes, entry.totalBytes)
+        }
+        return DownloadOverview(active, count, done, total, speed,
+            if (expected > 0) (received / expected).toFloat() else null)
+    }
 }
 
 @Composable
 internal fun DownloadOverviewHeader(
-    stats: DownloadOverview,
-    tablet: Boolean,
-    filterTitle: String,
-    onFilterClick: () -> Unit,
+    stats: DownloadOverview, tablet: Boolean, filterTitle: String, onFilterClick: () -> Unit,
+    current: DownloadStatusCategoryFilter?, onStatus: (DownloadStatusCategoryFilter) -> Unit,
+    onTransfer: () -> Unit,
 ) {
     val unit = LocalSizeUnit.current
-    val size = remember(stats.downloaded, unit) { convertPositiveSizeToHumanReadable(stats.downloaded, unit, true) }
+    val speedUnit = LocalSpeedUnit.current
+    val total = remember(stats.downloaded, unit) { convertPositiveSizeToHumanReadable(stats.downloaded, unit, true) }
+    val speed = remember(stats.speed, speedUnit) { convertPositiveSpeedToHumanReadable(stats.speed, speedUnit) }
+    val ink = myColors.onSurface
+    val accent = homeAccent()
     val margin = if (tablet) 20.dp else 12.dp
     Column(Modifier.fillMaxWidth().padding(horizontal = margin)) {
-        Spacer(Modifier.height(if (tablet) 34.dp else 12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (tablet) 13.dp else 8.dp)) {
-            OverviewTile(Modifier.weight(1f), MyIcons.download, stats.active.toString(),
-                myStringResource(Res.string.downloading), tablet)
-            OverviewTile(Modifier.weight(1f), MyIcons.check, stats.completed.toString(),
-                myStringResource(Res.string.hyperget_completed), tablet)
-            OverviewTile(Modifier.weight(1f), MyIcons.data, size.rememberString(),
-                myStringResource(Res.string.hyperget_total_downloaded), tablet)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().transferSurface().padding(if (tablet) 24.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(accent, CircleShape))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (stats.active > 0) "${stats.active} " + myStringResource(Res.string.downloading)
+                        else myStringResource(Res.string.hyperget_total_downloaded),
+                        color = ink.copy(alpha = .88f), fontSize = myTextSizes.base)
+                }
+                Text(if (stats.active > 0) speed else total.rememberString(),
+                    fontSize = if (tablet) 44.sp else 32.sp, letterSpacing = (-.8).sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (stats.active > 0) Text(total.rememberString() + " · " +
+                    myStringResource(Res.string.hyperget_total_downloaded),
+                    fontSize = myTextSizes.sm, color = ink.copy(alpha = .80f))
+                Spacer(Modifier.height(3.dp))
+                Row(Modifier.clip(RoundedCornerShape(24.dp)).background(ink.copy(alpha = .105f))
+                    .clickable(onClick = onTransfer).heightIn(min = 48.dp).padding(horizontal = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    MyIcon(MyIcons.share, null, Modifier.size(20.dp), tint = accent)
+                    Text(myStringResource(Res.string.hyperget_device_transfer), Modifier.padding(start = 9.dp),
+                        fontSize = myTextSizes.base, fontWeight = FontWeight.Medium)
+                }
+            }
+            val dial = if (tablet) 120.dp else 82.dp
+            Box(Modifier.size(dial).clip(CircleShape).background(ink.copy(alpha = .07f)),
+                contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize().padding(4.dp)) {
+                    val rim = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(ink.copy(alpha = .17f), style = rim)
+                    stats.fraction?.let { drawArc(accent, -90f, 360f * it, false, style = rim) }
+                }
+                Box(Modifier.size(dial * .71f).background(myColors.background.copy(alpha = .87f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    if (stats.fraction == null) MyIcon(MyIcons.download, null, Modifier.size(dial * .38f), tint = accent)
+                    else Text("${(stats.fraction * 100).toInt()}%", fontWeight = FontWeight.SemiBold,
+                        fontSize = if (tablet) myTextSizes.x2l else myTextSizes.base, color = accent)
+                }
+            }
         }
-        Spacer(Modifier.height(if (tablet) 22.dp else 12.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = .065f))
+            .padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            fun count(status: DownloadStatusCategoryFilter) = when (status) {
+                DefinedStatusCategories.Finished -> stats.completed
+                DefinedStatusCategories.Unfinished -> stats.unfinished
+                else -> stats.unfinished + stats.completed
+            }
+            for (status in listOf(DefinedStatusCategories.All, DefinedStatusCategories.Unfinished, DefinedStatusCategories.Finished)) {
+                val chosen = current == status
+                val label = if (status == DefinedStatusCategories.Finished)
+                    myStringResource(Res.string.hyperget_completed) else status.name.rememberString()
+                Box(Modifier.weight(if (status == DefinedStatusCategories.All) .76f else 1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .then(if (chosen) Modifier.background(accent.copy(alpha = .22f)) else Modifier)
+                    .semantics { selected = chosen }.clickable { onStatus(status) }
+                    .heightIn(min = 48.dp).padding(horizontal = 3.dp), contentAlignment = Alignment.Center) {
+                    Text(label + "  " + count(status), fontSize = if (tablet) myTextSizes.base else myTextSizes.sm,
+                        fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(myStringResource(Res.string.hyperget_downloads_heading),
-                fontSize = if (tablet) myTextSizes.x3l else myTextSizes.x2l,
+                fontSize = if (tablet) myTextSizes.x2l else myTextSizes.xl,
                 fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Row(Modifier.clickable(onClick = onFilterClick).heightIn(min = 48.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -76,23 +184,5 @@ internal fun DownloadOverviewHeader(
                 MyIcon(MyIcons.next, null, Modifier.size(15.dp).autoMirror())
             }
         }
-        Spacer(Modifier.height(if (tablet) 10.dp else 3.dp))
-    }
-}
-
-@Composable
-private fun OverviewTile(modifier: Modifier, icon: IconSource, value: String, label: String, tablet: Boolean) {
-    Column(
-        modifier.heightIn(min = if (tablet) 108.dp else 90.dp)
-            .hyperGetGlass(if (tablet) 22.dp else 16.dp, selected = icon == MyIcons.download, surface = GlassSurface.Control)
-            .padding(if (tablet) 15.dp else 10.dp),
-    ) {
-        MyIcon(icon, null, Modifier.size(if (tablet) 29.dp else 23.dp),
-            tint = if (icon == MyIcons.check) myColors.secondary else myColors.onSurface)
-        Spacer(Modifier.height(7.dp))
-        Text(value, fontSize = if (tablet) myTextSizes.x2l else myTextSizes.lg,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(label, color = myColors.onSurface.copy(alpha = .84f),
-            fontSize = if (tablet) myTextSizes.base else myTextSizes.sm, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

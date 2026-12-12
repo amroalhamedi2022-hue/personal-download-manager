@@ -1,0 +1,78 @@
+name: HyperGet Clarity • tests and portrait UI
+on:
+  push:
+    branches: [feature/hyperget-clarity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clarity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned JetBrains JDK
+        run: |
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 'https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-25.0.4-linux-x64-b508.27.tar.gz' -o "$RUNNER_TEMP/hyperget-jbr.tar.gz"
+          mkdir -p "$RUNNER_TEMP/hyperget-jbr"
+          tar -xzf "$RUNNER_TEMP/hyperget-jbr.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/hyperget-jbr"
+          echo "JAVA_HOME=$RUNNER_TEMP/hyperget-jbr" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/hyperget-jbr/bin" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Install Android 13 emulator and compile SDK
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)"
+          fi
+          test -x "$manager"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "$(dirname "$manager")" >> "$GITHUB_PATH"
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-37.0' 'system-images;android-33;google_apis;x86_64' emulator
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Build the Android test candidate and verify core resume
+        env:
+          HYPERGET_CI_KOTLIN_MIRROR: '1'
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp scripts/ci/hyperget-central-fallback.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+          bash gradlew --no-daemon :downloader:core:desktopTest --tests 'ir.amirab.downloader.continuity.*' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSignedLinkRecoveryTest' --tests '*DownloadLifecycleSafetyTest' :android:app:testDebugUnitTest :android:app:assembleDebug
+      - name: Check portrait tablet and phone on API 33
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/hyperget-avds"
+          mkdir -p "$ANDROID_AVD_HOME" qa-evidence
+          export HG_TEST_APK=$(find android/app/build/outputs/apk/debug -type f -name '*.apk' -print -quit)
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
+          export HG_TEST_PACKAGE=$("$aapt" dump badging "$HG_TEST_APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          printf 'no\n' | avdmanager create avd --force -n tablet -k 'system-images;android-33;google_apis;x86_64'
+          emulator -avd tablet -port 5556 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan -memory 3072 -cores 2 > qa-evidence/boot.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..100}; do
+            booted=$(timeout 5 adb -s emulator-5556 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            [[ "$booted" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$booted" == 1 ]]
+          python -u scripts/continuity-e2e/clarity.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HyperGet-Clarity-Android13
+          path: |
+            qa-evidence/*.png
+            qa-evidence/*.txt
+            qa-evidence/*.log
+            downloader/core/build/test-results/
+            android/app/build/test-results/
+          retention-days: 5
