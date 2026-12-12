@@ -44,6 +44,7 @@ internal object HomeTransferRunner {
         }
         job?.join()
     }
+    fun clearError(id: String) = message(id, null)
     @Synchronized private fun message(id: String, value: String?) {
         _messages.value = if (value == null) _messages.value - id else _messages.value + (id to value)
     }
