@@ -584,8 +584,11 @@ fun HomePage(component: HomeComponent) {
                         MyIcon(MyIcons.clear, myStringResource(Res.string.close),
                             Modifier.clickable(onClick = closeDrawer).padding(12.dp).size(22.dp))
                     }
-                    MyIcon(MyIcons.download, null,
-                        Modifier.padding(start = 14.dp).size(72.dp).hyperGetGlass(20.dp, selected = true).padding(17.dp))
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(com.abdownloadmanager.android.R.drawable.ic_brand_launcher),
+                        contentDescription = "HyperGet",
+                        modifier = Modifier.padding(start = 14.dp).size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                    )
                     Text("HyperGet", Modifier.padding(start = 14.dp, top = 10.dp),
                         fontSize = myTextSizes.x3l, fontWeight = FontWeight.SemiBold)
                     Text(myStringResource(Res.string.hyperget_drawer_subtitle), Modifier.padding(start = 14.dp, top = 6.dp),
