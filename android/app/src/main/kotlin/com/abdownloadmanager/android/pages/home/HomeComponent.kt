@@ -326,10 +326,10 @@ class HomeComponent(
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    fun onRequestSelectInside() {
+    fun onRequestSelectInside(visible: List<IDownloadItemState>) {
         SelectionUtil.toggleSelectInside(
             selectionList = selectionList.value,
-            fullSortedList = sortedDownloadList.value,
+            fullSortedList = visible,
             getId = {
                 it.id
             }
@@ -338,14 +338,9 @@ class HomeComponent(
         }
     }
 
-    fun onRequestInvertSelection() {
-        newSelection(
-            SelectionUtil.invertSelection(
-                selectionList = selectionList.value,
-                all = sortedDownloadList.value,
-                getId = { it.id }
-            )
-        )
+    fun onRequestInvertSelection(visible: List<IDownloadItemState>) {
+        val selected = selectionList.value.toHashSet()
+        newSelection(visible.mapNotNull { if (it.id in selected) null else it.id })
     }
 
     val allStatuseFilters = DefinedStatusCategories.values()
@@ -489,6 +484,11 @@ class HomeComponent(
     private val _bulkLinksVisible = MutableStateFlow(false)
     val bulkLinksVisible = _bulkLinksVisible.asStateFlow()
 
+    fun openBulkLinks() {
+        closePopups()
+        _bulkLinksVisible.value = true
+    }
+
     fun closeBulkLinks() {
         _bulkLinksVisible.value = false
     }
@@ -505,7 +505,7 @@ class HomeComponent(
 
     val addMenu = buildMenu {
         item(Res.string.hyperget_bulk_links.asStringSource(), MyIcons.link) {
-            _bulkLinksVisible.value = true
+            openBulkLinks()
         }
         +createDownloadFromClipboardAction(addDownloadDialogManager = addDownloadDialogManager)
         +createNewDownloadAction(enterNewURLDialogManager = enterNewURLDialogManager)

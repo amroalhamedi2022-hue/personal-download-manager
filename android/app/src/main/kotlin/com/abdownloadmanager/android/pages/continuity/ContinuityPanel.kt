@@ -2291,9 +2291,9 @@ private fun TransferMenu(enabled: Boolean, navigate: (TransferScreen) -> Unit) {
         TransferScreen.RESUME to TransferScreen.ASSEMBLE,
         TransferScreen.SEND_PARTS to TransferScreen.ADVANCED,
     )) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TransferTile(left, enabled, Modifier.weight(1f)) { navigate(left) }
-            TransferTile(right, enabled, Modifier.weight(1f)) { navigate(right) }
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TransferTile(left, enabled, Modifier.weight(1f).fillMaxHeight()) { navigate(left) }
+            TransferTile(right, enabled, Modifier.weight(1f).fillMaxHeight()) { navigate(right) }
         }
     }
 
@@ -2303,7 +2303,13 @@ private fun TransferMenu(enabled: Boolean, navigate: (TransferScreen) -> Unit) {
 private fun TransferTile(screen: TransferScreen, enabled: Boolean, modifier: Modifier, action: () -> Unit) {
     val primary = screen == TransferScreen.SEND || screen == TransferScreen.RECEIVE
     val tint = (if (primary) homeAccent() else myColors.onSurface).copy(alpha = if (enabled) 1f else .45f)
-    val card = if (primary) modifier.transferSurface() else modifier.hyperGetGlass(20.dp, surface = GlassSurface.Control)
+    val card = when (screen) {
+        TransferScreen.SEND -> modifier.transferSurface()
+        TransferScreen.RECEIVE -> modifier.clip(RoundedCornerShape(26.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+                myColors.primary.copy(alpha = .32f), myColors.secondary.copy(alpha = .12f))))
+        else -> modifier.hyperGetGlass(20.dp, surface = GlassSurface.Control)
+    }
     Column(card.heightIn(min = if (primary) 118.dp else 96.dp).clickable(enabled = enabled, onClick = action)
         .padding(horizontal = 8.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {

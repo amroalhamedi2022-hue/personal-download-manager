@@ -43,6 +43,7 @@ jobs:
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
           cp scripts/ci/hyperget-central-fallback.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+          python scripts/source-tests/test_hyperget_android_portrait_visual.py
           bash gradlew --no-daemon :downloader:core:desktopTest --tests 'ir.amirab.downloader.continuity.*' --tests '*HttpResumeIdentityPolicyTest' --tests '*HttpSignedLinkRecoveryTest' --tests '*DownloadLifecycleSafetyTest' :android:app:testDebugUnitTest :android:app:assembleDebug
       - name: Check portrait tablet and phone on API 33
         timeout-minutes: 12
@@ -55,7 +56,7 @@ jobs:
           aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
           export HG_TEST_PACKAGE=$("$aapt" dump badging "$HG_TEST_APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
           printf 'no\n' | avdmanager create avd --force -n tablet -k 'system-images;android-33;google_apis;x86_64'
-          emulator -avd tablet -port 5556 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -feature -Vulkan -memory 3072 -cores 2 > qa-evidence/boot.log 2>&1 &
+          emulator -avd tablet -port 5556 -no-window -no-audio -no-boot-anim -no-snapshot -gpu lavapipe -feature -Vulkan -camera-back none -camera-front none -memory 3072 -cores 2 > qa-evidence/boot.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..100}; do
@@ -64,7 +65,13 @@ jobs:
             sleep 2
           done
           [[ "$booted" == 1 ]]
-          python -u scripts/continuity-e2e/clarity.py
+          adb -s emulator-5556 shell cmd overlay enable --user 0 com.android.internal.systemui.navbar.gestural
+          adb -s emulator-5556 shell settings put system screen_off_timeout 1200000
+          adb -s emulator-5556 logcat -b crash -c
+          python -u scripts/continuity-e2e/clarity.py || {
+            timeout 10 adb -s emulator-5556 logcat -d -b crash > qa-evidence/crash.txt || true
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

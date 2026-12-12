@@ -10,8 +10,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -38,7 +41,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.abdownloadmanager.android.pages.home.sections.sort.DownloadSortBy
 import com.abdownloadmanager.resources.Res
@@ -69,7 +71,7 @@ fun BottomNavigation(
     val shouldShowMainButton = !isShowingSearch
     val isShowingAddMenu by component.isAddMenuShowing.collectAsState()
     Row(
-        modifier
+        modifier.widthIn(max = if (isShowingSearch) 760.dp else 456.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -87,6 +89,7 @@ fun BottomNavigation(
                     Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (it) {
@@ -187,55 +190,14 @@ fun RowScope.DefaultItems(
     val isSortMenuShowing by component.isSortMenuShowing.collectAsState()
 
     val modifier = Modifier
-    BottonNavigationItem(
-        icon = MyIcons.search,
-        contentDescription = Res.string.search.asStringSource(),
-        onClick = {
-            component.setIsShowingSearch(true)
-        },
-        modifier = modifier,
-        isSelected = false, // search bar replaced with total bottomNavigation
-    )
-    Spacer(
-        Modifier
-            .fillMaxHeight()
-            .width(1.dp)
-            .background(myColors.onSurface / 0.1f)
-    )
     val filterMode = component.filterMode.value
-    when (filterMode) {
-        is HomeComponent.FilterMode.Queue -> {
-            QueueIndicator(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                filterMode,
-                isSelected = isCategoryFilterMenuShowing
-            ) {
-                component.setIsCategoryFilterShowing(!isCategoryFilterMenuShowing)
-            }
-        }
-
-        is HomeComponent.FilterMode.Status -> {
-            FilterStatusIndicator(
-                component,
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                filterMode,
-                isSelected = isCategoryFilterMenuShowing,
-                onClick = {
-                    component.setIsCategoryFilterShowing(!isCategoryFilterMenuShowing)
-                }
-            )
-        }
-    }
-    Spacer(
-        Modifier
-            .fillMaxHeight()
-            .width(1.dp)
-            .background(myColors.onSurface / 0.1f)
-    )
+    BottonNavigationItem(MyIcons.earth, Res.string.browser.asStringSource(),
+        component::openBrowser, modifier, false)
+    BottonNavigationItem(MyIcons.link, Res.string.hyperget_bulk_links.asStringSource(),
+        component::openBulkLinks, modifier, false)
+    BottonNavigationItem(MyIcons.queue, Res.string.queues.asStringSource(),
+        { component.setIsCategoryFilterShowing(!isCategoryFilterMenuShowing) },
+        modifier, isCategoryFilterMenuShowing)
     when (filterMode) {
         is HomeComponent.FilterMode.Status -> {
             SortIndicator(
@@ -366,8 +328,9 @@ private fun SortIndicator(
     val totalIcon = BottomNavigationConstants.DEFAULT_ICON_SIZE
     val iconSize = (totalIcon * 0.7)
     val sortDirectionSize = totalIcon - iconSize
+    val sortLabel = myStringResource(Res.string.sort_by)
     Box(
-        modifier
+        modifier.semantics { contentDescription = sortLabel }
             .clickable(onClick = onClick)
     ) {
         Column(
@@ -405,28 +368,5 @@ private fun SortIndicator(
             }
         }
         BottomNavigationSelectedIndicator(isSelected)
-    }
-}
-
-private fun Modifier.changeStatusOnSwipe(
-    goToPrevious: () -> Unit,
-    goToNext: () -> Unit,
-): Modifier {
-    return pointerInput(Unit) {
-        val threshold = 100f
-        var drag = 0f
-        detectHorizontalDragGestures(
-            onDragEnd = {
-                if (drag > threshold) {
-                    goToPrevious()
-                    drag = 0f
-                } else if (drag < -threshold) {
-                    goToNext()
-                    drag = 0f
-                }
-            }
-        ) { _, dragAmount ->
-            drag += dragAmount
-        }
     }
 }

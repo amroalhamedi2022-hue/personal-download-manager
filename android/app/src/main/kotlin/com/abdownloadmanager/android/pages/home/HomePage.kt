@@ -40,6 +40,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.monitor.statusOrFinished
+import ir.amirab.downloader.monitor.IDownloadItemState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -213,6 +214,13 @@ fun HomePage(component: HomeComponent) {
     val visibleDownloads = remember(downloadList, representedOriginals, status) {
         if (representedOriginals.isEmpty() || status == null) downloadList
         else downloadList.filterNot { it.id in representedOriginals }
+    }
+    // A transferred item has its own actions. Never include its hidden source
+    // in a bulk operation on visible Android downloads.
+    LaunchedEffect(representedOriginals, status, selectionList) {
+        if (status != null && representedOriginals.isNotEmpty() && selectionList.any { it in representedOriginals }) {
+            component.newSelection(selectionList.filterNot { it in representedOriginals })
+        }
     }
     val animateVisible by remember(visibleDownloads, lazyListState, visibleTransfers.size, drawerOpen) {
         androidx.compose.runtime.derivedStateOf {
@@ -442,6 +450,7 @@ fun HomePage(component: HomeComponent) {
                         Footer(
                             Modifier,
                             component,
+                            visibleDownloads,
                             onContinuity = { id, name, mode ->
                                 continuitySource = Triple(id,name,mode)
                                 selectedContinuityTask = null
@@ -474,14 +483,14 @@ fun HomePage(component: HomeComponent) {
                                 component.showDownloads(it)
                                 coroutineScope.launch { lazyListState.scrollToItem(0) }
                             },
-                            onAdd = { component.setIsAddMenuShowing(true) },
+                            onAdd = component::openEnterNewURLWindow,
                             onTransfer = {
                                 selectedContinuityTask = null
                                 showContinuity = true
                             },
                             tablet = wideContent,
                             filterTitle = when (val filter = component.filterMode.value) {
-                                is HomeComponent.FilterMode.Status -> filter.category?.name ?: filter.downloadStatus.name.rememberString()
+                                is HomeComponent.FilterMode.Status -> filter.category?.name ?: myStringResource(Res.string.categories)
                                 is HomeComponent.FilterMode.Queue -> filter.queue.name
                             },
                             onFilterClick = { component.setIsCategoryFilterShowing(true) },
@@ -782,6 +791,7 @@ private fun DrawerItem(icon: IconSource, label: String, selected: Boolean = fals
 fun Footer(
     modifier: Modifier,
     component: HomeComponent,
+    visibleDownloads: List<IDownloadItemState>,
     onContinuity: ((Long,String,String) -> Unit)? = null,
 ) {
     Column(
@@ -805,6 +815,7 @@ fun Footer(
                 RenderDownloadOptions(
                     modifier = commonModifier,
                     component = component,
+                    visibleDownloads = visibleDownloads,
                     onContinuity = onContinuity,
                 )
             } else {
@@ -829,10 +840,11 @@ fun RenderAboveBottonNavigation(component: HomeComponent, modifier: Modifier) {
 private fun RenderDownloadOptions(
     modifier: Modifier,
     component: HomeComponent,
+    visibleDownloads: List<IDownloadItemState>,
     onContinuity: ((Long,String,String) -> Unit)? = null,
 ) {
     val selection by component.selectionList.collectAsState()
-    val downloadList by component.sortedDownloadList.collectAsState()
+    val downloadList = visibleDownloads
     val filterMode by component.filterMode
     val selectedQueue = (filterMode as? HomeComponent.FilterMode.Queue)?.queue
     val source = downloadList.firstOrNull { it.id == selection.singleOrNull() }
@@ -891,9 +903,9 @@ private fun RenderDownloadOptions(
                 }
             }
         },
-        onRequestSelectAll = component::selectAll,
-        onRequestSelectInside = component::onRequestSelectInside,
-        onRequestInvertSelection = component::onRequestInvertSelection,
+        onRequestSelectAll = { component.newSelection(visibleDownloads.map { it.id }) },
+        onRequestSelectInside = { component.onRequestSelectInside(visibleDownloads) },
+        onRequestInvertSelection = { component.onRequestInvertSelection(visibleDownloads) },
         selectionCount = selection.size,
         total = downloadList.size,
         queueItemsMenu = selectedQueue?.let {

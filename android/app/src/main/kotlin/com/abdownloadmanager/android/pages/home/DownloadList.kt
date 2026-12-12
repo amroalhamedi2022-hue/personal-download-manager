@@ -126,9 +126,16 @@ internal fun DownloadList(
             if (downloadList.isEmpty() && continuityEntries.isEmpty()) item(key = "empty") {
                 Column(Modifier.fillMaxWidth().padding(vertical = if (tablet) 76.dp else 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    MyIcon(MyIcons.folder, null, Modifier.size(54.dp), tint = myColors.onSurface.copy(alpha = .48f))
-                    Text(myStringResource(Res.string.list_is_empty), color = myColors.onSurface.copy(alpha = .8f))
-                    if (overview.unfinished + overview.completed == 0) {
+                    val empty = overview.unfinished + overview.completed == 0
+                    Box(Modifier.size(if (tablet) 104.dp else 76.dp)
+                        .background(homeAccent().copy(alpha = .055f), androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        MyIcon(if (empty) MyIcons.link else MyIcons.folder, null,
+                            Modifier.size(if (tablet) 52.dp else 38.dp), tint = homeAccent().copy(alpha = .86f))
+                    }
+                    Text(myStringResource(if (empty) Res.string.hyperget_empty_downloads else Res.string.list_is_empty),
+                        color = myColors.onSurface.copy(alpha = .8f), fontSize = myTextSizes.lg)
+                    if (empty) {
                         Row(Modifier.clip(RoundedCornerShape(26.dp)).background(homeAccent().copy(alpha = .14f))
                             .clickable(onClick = onAdd).heightIn(min = 50.dp).padding(horizontal = 20.dp),
                             verticalAlignment = Alignment.CenterVertically) {

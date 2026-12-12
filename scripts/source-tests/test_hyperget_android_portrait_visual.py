@@ -19,6 +19,10 @@ actions = read(kotlin / "pages/home/AndroidDownloadActions.kt")
 notify = read(kotlin / "util/ABDMServiceNotificationManager.kt")
 themes = read(root / "shared/app/src/commonMain/kotlin/com/abdownloadmanager/shared/ui/theme/DefaultThemes.kt")
 defaults = read(root / "shared/app/src/androidMain/kotlin/com/abdownloadmanager/shared/storage/appsettings/DefaultAppSettings.android.kt")
+overview = read(kotlin / "pages/home/DownloadOverview.kt")
+component = read(kotlin / "pages/home/HomeComponent.kt")
+surfaces = read(kotlin / "pages/home/ClaritySurface.kt")
+hub = read(kotlin / "pages/continuity/ContinuityPanel.kt")
 checks = {
     "one shared clock provider on home": home.count("LiquidProgressClock(") == 1,
     "cached renderer": "drawWithCache" in liquid and "onDrawBehind" in liquid,
@@ -26,7 +30,7 @@ checks = {
     "actual progress clipping": "fillWidth = size.width * fraction" in liquid and "clipPath(fillClip)" in liquid,
     "indeterminate capsule": "if (progress == null)" in liquid and "0.32f" in liquid,
     "theme channel": "unfilledTrackColor = colors.surface" in liquid,
-    "verified palette": all(c in liquid for c in ("0xFF122AEF", "0xFF143CF5", "0xFF0766FC", "0xFF0795FB", "0xFF00C5F5", "0xFF00DFEB")),
+    "midnight liquid palette": all(c in liquid for c in ("0xFF096C92", "0xFF0D9AB1", "0xFF15BBA7", "0xFF47DFA4", "0xFF94F89F")),
     "bounded bubbles": "if (compact) 2 else 3" in liquid,
     "active row wiring": "ActiveLiquidProgress(progress, modifier, compact = false," in rows and "itemState.downloadFraction()" in rows,
     "active detail wiring": "ActiveLiquidProgress(progress, Modifier.fillMaxWidth().height(30.dp).semantics" in detail and "itemState.downloadFraction()" in detail,
@@ -35,15 +39,28 @@ checks = {
     "calm liquid animation": "LiquidCycleNanos = 12_000_000_000.0" in liquid,
     "static paused liquid": "trackPhase.sample(if (active) sharedPhase.value else null)" in liquid,
     "part liquid": "ActiveLiquidProgress(partProgress, modifier, compact = true," in detail,
-    "real dashboard": "DownloadOverviewHeader(overview, tablet, filterTitle, onFilterClick)" in downloads and "component.activeDownloadList.collectAsState()" in home and "scrollToItem(index + 1)" in home,
-    "adaptive dock": "maxWidth >= 700.dp" in home and "drawerWidth * openFraction" in home,
+    "real dashboard": "DownloadOverviewHeader(overview, tablet, filterTitle, onFilterClick, current, onStatus, onTransfer)" in downloads and "component.activeDownloadList.collectAsState()" in home and "scrollToItem(index + 1 + visibleTransfers.size)" in home,
+    "visible row animation": "LiquidProgressClock(animateVisible)" in home and "layoutInfo.visibleItemsInfo.any" in home and "item?.id == row.key" in home,
+    "no frame requests when disabled": "if (durationScale?.scaleFactor == 0f) return@LaunchedEffect" in liquid,
+    "cached static hero": "drawWithCache" in surfaces and "withFrameNanos" not in surfaces and ".blur(" not in surfaces,
+    "one history index": "remember(completed) { CompletedHistory(completed) }" in home and "history.summarize(" in home,
+    "functional overview controls": "clickable { onStatus(status) }" in overview and "clickable(onClick = onTransfer)" in overview,
+    "direct assembly and QR": "TransferScreen.RESUME to TransferScreen.ASSEMBLE" in hub and "if (next == TransferScreen.RECEIVE) openCamera()" in hub,
+    "transfer source refresh": "LaunchedEffect(selected, store, reselect," in hub and "reselect++" in hub,
+    "offline local recheck": "checkLocalParts(m.downloadId)" in hub and "result.damaged" in hub and "result.onPeers" in hub,
+    "adaptive dock": "maxWidth >= 600.dp" in home and "maxWidth - dockInset >= 600.dp" in home and "drawerWidth * openFraction" in home,
     "glass drawer": "surface = GlassSurface.Drawer" in home,
     "part fraction clamped": "part.downloadFraction()" in detail and "(downloaded.toDouble() / total).coerceIn(0.0, 1.0)" in liquid,
     "part controls in release": "Res.string.hyperget_only_active_parts" in detail and "if (useIsInDebugMode())" not in detail,
     "RTL drag": "LayoutDirection.Ltr" in home and "awaitPointerEvent(PointerEventPass.Initial)" in home and "viewConfiguration.touchSlop" in home,
     "bounded layout": "widthIn(max = 920.dp)" in home and ".width(drawerWidth)" in home,
+    "visible selection only": all(x in home for x in ("component.newSelection(visibleDownloads.map", "component.onRequestSelectInside(visibleDownloads)", "component.onRequestInvertSelection(visibleDownloads)")),
+    "direct browser and batch": "component::openBrowser" in nav and "component::openBulkLinks" in nav,
     "selection lookup": "selectionList.toHashSet()" in downloads and "item.id in selectedIds" in downloads,
-    "guarded URL edit": "checkEnable = editDownloadAction.isEnabled" in actions and "onActionPerformed = { editDownloadAction() }" in actions,
+    "guarded URL edit": "checkEnable = editDownloadAction.isEnabled" in actions and "onActionPerformed = { mainItem.value?.let(onEditDownload) }" in actions
+        and "onEditDownload = ::requestOwnerEdit" in component
+        and 'if (hasProtectedDownloads(listOf(id))) sendEffect(Effects.OwnerOverride("Edit protected download?"' in component
+        and "editDownloadDialogManager.openEditDownloadDialog(id)" in component,
     "notification private": notify.count(".setVisibility(NotificationCompat.VISIBILITY_PRIVATE)") == 3,
     "notification bounded percent": "percent?.coerceIn(0, 100)" in notify,
     "new palettes preserve legacy dark and light": all(x in themes for x in ('id = "dark"', 'id = "light"', 'id = "hyperget_dark"', 'id = "hyperget_light"')),

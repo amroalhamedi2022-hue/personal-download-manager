@@ -1,6 +1,10 @@
 package com.abdownloadmanager.android.pages.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -148,14 +152,30 @@ internal fun DownloadOverviewHeader(
             }
         }
         Spacer(Modifier.height(12.dp))
+        val categories = remember { listOf(DefinedStatusCategories.All, DefinedStatusCategories.Unfinished, DefinedStatusCategories.Finished) }
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = .065f))
+            .pointerInput(current, rtl) {
+                val threshold = 44.dp.toPx()
+                var drag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = {
+                        val index = if (current == null) -1 else categories.indexOf(current)
+                        if (index >= 0 && kotlin.math.abs(drag) >= threshold) {
+                            val step = if ((drag < 0f) != rtl) 1 else -1
+                            categories.getOrNull(index + step)?.let(onStatus)
+                        }
+                    },
+                ) { _, amount -> drag += amount }
+            }
             .padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             fun count(status: DownloadStatusCategoryFilter) = when (status) {
                 DefinedStatusCategories.Finished -> stats.completed
                 DefinedStatusCategories.Unfinished -> stats.unfinished
                 else -> stats.unfinished + stats.completed
             }
-            for (status in listOf(DefinedStatusCategories.All, DefinedStatusCategories.Unfinished, DefinedStatusCategories.Finished)) {
+            for (status in categories) {
                 val chosen = current == status
                 val label = if (status == DefinedStatusCategories.Finished)
                     myStringResource(Res.string.hyperget_completed) else status.name.rememberString()
@@ -164,8 +184,9 @@ internal fun DownloadOverviewHeader(
                     .then(if (chosen) Modifier.background(accent.copy(alpha = .22f)) else Modifier)
                     .semantics { selected = chosen }.clickable { onStatus(status) }
                     .heightIn(min = 48.dp).padding(horizontal = 3.dp), contentAlignment = Alignment.Center) {
-                    Text(label + "  " + count(status), fontSize = if (tablet) myTextSizes.base else myTextSizes.sm,
-                        fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                    Text(if (count(status) > 0) label + "  " + count(status) else label, fontSize = if (tablet) myTextSizes.base else myTextSizes.sm,
+                            color = if (chosen) accent else ink.copy(alpha = .82f),
+                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
