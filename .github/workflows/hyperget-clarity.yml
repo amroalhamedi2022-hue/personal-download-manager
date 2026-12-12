@@ -7,7 +7,6 @@ permissions:
   contents: read
 jobs:
   clarity:
-    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'release: HyperGet 2.9 Clarity')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
