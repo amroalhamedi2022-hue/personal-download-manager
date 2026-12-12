@@ -279,6 +279,26 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
         }
     }
 
+    suspend fun persistUpdatedSource(id: String, link: String) {
+        val s = requireNotNull(store)
+        val cleanLink = link.trim()
+        withContext(Dispatchers.IO) {
+            val state = requireNotNull(s.load(id))
+            val previous = try {
+                sourceVault.load(id)
+            } catch (_: java.security.GeneralSecurityException) {
+                null
+            }
+            val source = previous?.copy(url = cleanLink) ?: ContinuitySourceContext(cleanLink)
+            ContinuitySourceProbe.verifyReplacement(
+                OkHttpClient.Builder().callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build(),
+                state.passport, source)
+            sourceVault.save(id, source)
+        }
+        HomeTransferRunner.clearError(id)
+        AndroidContinuity.notifyChanged()
+    }
+
     suspend fun downloadAssigned(id: String, link: String, clearPause: Boolean, manualResume: Boolean = false) {
         if (!HomeTransferRunner.acquirePanel(id)) throw ContinuityFetchException("This download is already running")
         try {
@@ -293,7 +313,8 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
             null
         }
         val source = savedSource?.copy(url = cleanLink) ?: ContinuitySourceContext(cleanLink)
-        if (!state.passport.acceptsLocation(cleanLink)) throw ContinuityFetchException("This link does not match the original file. Update the original download link.")
+        if (savedSource?.url != cleanLink) persistUpdatedSource(id, cleanLink)
+        if (!state.passport.acceptsLocation(cleanLink)) throw ContinuityFetchException("This link does not match the original file. Existing parts kept.")
         source.validate(state.passport)
         withContext(Dispatchers.IO) { sourceVault.save(id,source) }
         if (clearPause) withContext(Dispatchers.IO) { s.setLocalPaused(id, false, manualResume = manualResume) }
@@ -1478,7 +1499,20 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                 if ((screen == TransferScreen.RESUME || (showAdvanced && !uiAssembly)) && !coverage.allBytesClaimed) {
                     if (url.isBlank() || showLinkEditor) {
                         Text("Source link")
-                        ContinuityInput(url, { url = it }, !busy)
+                        ContinuityInput(url, { url = it }, !busy && m.downloadId !in homeActive)
+                        ContinuityAction("Save link", navigationEnabled && url.isNotBlank() && m.downloadId !in homeActive) {
+                            val newLink = url
+                            runOperation {
+                                if (!HomeTransferRunner.acquirePanel(m.downloadId))
+                                    throw ContinuityFetchException("Pause this download before changing its link.")
+                                try {
+                                    persistUpdatedSource(m.downloadId, newLink)
+                                    url = newLink.trim()
+                                    showLinkEditor = false
+                                    notice = "Link saved. Resume from Home."
+                                } finally { HomeTransferRunner.releasePanel(m.downloadId) }
+                            }
+                        }
                     }
                     val runningHere = m.downloadId in homeActive
                     ContinuityAction(if (runningHere) "Pause" else "Resume", navigationEnabled && (runningHere || url.isNotBlank())) {
@@ -1494,7 +1528,14 @@ internal fun ContinuityPanel(existing: List<Pair<Long, String>>, assemblyOnly: B
                             runOperation(allowLive = true) { downloadAssigned(m.downloadId, link, clearPause = true) }
                         }
                     }
-                    if (url.isNotBlank() && !activeDownload) ContinuityAction(if (showLinkEditor) "Hide link" else "Update link", !busy) { showLinkEditor = !showLinkEditor }
+                    if (url.isNotBlank() && !activeDownload) ContinuityAction(if (showLinkEditor) "Cancel edit" else "Update link", !busy && !runningHere) {
+                        if (showLinkEditor) {
+                            runOperation {
+                                url = sourceFor(m.downloadId)?.url.orEmpty()
+                                showLinkEditor = false
+                            }
+                        } else showLinkEditor = true
+                    }
                     if (plan != null) {
                         Text("Resume downloads only bytes not yet recorded. Devices may download the same bytes if progress has not been shared.", fontSize = 15.sp)
                         ContinuityAction("Receive saved parts", navigationEnabled) { navigate(TransferScreen.RECEIVE) }
