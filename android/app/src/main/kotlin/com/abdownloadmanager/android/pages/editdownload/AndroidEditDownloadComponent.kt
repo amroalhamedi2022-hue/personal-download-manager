@@ -40,18 +40,13 @@ class AndroidEditDownloadComponent(
     ContainsEffects<AndroidEditDownloadComponent.Effects> by supportEffects() {
     private val _verifying = MutableStateFlow(false)
     val verifying = _verifying.asStateFlow()
-    private val _verificationProgress = MutableStateFlow<Int?>(null)
-    val verificationProgress = _verificationProgress.asStateFlow()
     private val _verificationError = MutableStateFlow<String?>(null)
     val verificationError = _verificationError.asStateFlow()
 
-    fun onVerifyReplacement(full: Boolean = false, skip: Boolean = false) {
+    fun onVerifyReplacement(skip: Boolean = false) {
         val inputs = editDownloadInputsFlow.value as? HttpEditDownloadInputs ?: return
         if (_verifying.value || !acceptEdit.value || !inputs.canEdit.value || !inputs.canVerifyReplacement()) return
-        _verificationProgress.value = null
-        val updater = inputs.verifiedReplacementUpdater(full, skip) { done, total ->
-            _verificationProgress.value = if (total > 0) (done.toDouble() / total * 100).toInt().coerceIn(0, 100) else null
-        }
+        val updater = inputs.verifiedReplacementUpdater(skip)
         val config = inputs.downloadJobConfig.value
         _verifying.value = true
         _verificationError.value = null
@@ -63,7 +58,7 @@ class AndroidEditDownloadComponent(
                 throw e
             } catch (e: Exception) {
                 _verificationError.value = when (e.message) {
-                    "New link contains different bytes. Existing download kept." -> "The saved bytes do not match this source. Your progress is unchanged."
+                    "File identity is not confirmed. Existing download kept." -> "File identity is not confirmed. Your progress is unchanged."
                     "Saved partial is unavailable." -> "Saved partial is unavailable."
                     "New source does not return the same file size and byte ranges. Existing data kept." -> "The new source does not return the same size and valid ranges."
                     else -> "Could not verify the new source. Existing progress is unchanged."
