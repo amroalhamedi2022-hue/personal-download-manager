@@ -125,7 +125,7 @@ fun AppIcon(
 ) {
     val shape = RoundedCornerShape(24.dp)
     Image(
-        MyIcons.appIcon.rememberPainter(),
+        androidx.compose.ui.res.painterResource(com.abdownloadmanager.android.R.drawable.ic_brand_launcher),
         null,
         modifier
             .shadow(12.dp, shape, spotColor = myColors.primary)
@@ -138,7 +138,6 @@ fun AppIcon(
                 shape
             )
             .background(myColors.surface)
-            .padding(16.dp)
-            .size(size)
+            .size(size + 32.dp)
     )
 }
