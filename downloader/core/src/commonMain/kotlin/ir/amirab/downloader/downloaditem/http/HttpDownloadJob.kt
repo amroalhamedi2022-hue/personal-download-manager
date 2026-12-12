@@ -337,16 +337,18 @@ class HttpDownloadJob(
         }
     }
 
-    /** Compare every retained interval against the candidate, without touching its
-     * local bytes. The normal strong-validator path does not incur this cost. */
+    /** Default: at most 32 KiB of retained bytes. Full comparison is opt-in.
+     * Confirmed override still requires a real range response and exact size. */
     private suspend fun verifyRetainedReplacement(candidate: HttpDownloadItem): String? = withContext(Dispatchers.IO) {
         val response = client.test(candidate).expectSuccess()
         if (!response.resumeSupport || response.isWebPage || response.totalLength != downloadItem.contentLength)
             throw IOException("New source does not return the same file size and byte ranges. Existing data kept.")
         val tag = response.etag
+        if (candidate.acceptUnverifiedReplacement) return@withContext tag
         val probe = candidate.copy(serverETag = tag)
         val local = if (destination.appendExtensionToIncompleteDownloads) destination.incompleteFile else destination.outputFile
-        val retained = parts.filter { it.current > it.from }.map { it.from until it.current }
+        val available = parts.filter { it.current > it.from }.map { it.from until it.current }
+        val retained = if (candidate.fullReplacementCheck) available else httpReplacementSamples(available)
         if (!local.isFile || retained.isEmpty()) throw IOException("Saved partial is unavailable.")
         val total = retained.sumOf { it.last - it.first + 1 }
         var compared = 0L
@@ -384,7 +386,7 @@ class HttpDownloadJob(
                             throw IOException("New link contains different bytes. Existing download kept.")
                         remaining -= n
                         compared += n
-                        if (compared - lastProgress >= 1024 * 1024L || compared == total) {
+                        if (compared - lastProgress >= (if (candidate.fullReplacementCheck) 1024 * 1024L else 4096L) || compared == total) {
                             lastProgress = compared
                             candidate.replacementVerificationProgress?.invoke(compared, total)
                         }
@@ -431,6 +433,8 @@ class HttpDownloadJob(
             verifiedReplacement = true
         }
         newItem.verifyReplacementOnEdit = false
+        newItem.fullReplacementCheck = false
+        newItem.acceptUnverifiedReplacement = false
         newItem.replacementVerificationProgress = null
         if (resourceLocationChanged && !verifiedReplacement && previousItem.status != DownloadStatus.Completed &&
             (wasActive || getDownloadedSize() > 0)
