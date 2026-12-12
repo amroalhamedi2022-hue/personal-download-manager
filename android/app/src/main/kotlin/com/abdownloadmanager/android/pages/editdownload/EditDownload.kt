@@ -367,35 +367,22 @@ private fun MainActionButtons(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
                 LoadingIndicator(Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(progress?.let { "Checking saved bytes… $it%" } ?: "Checking new source…")
+                Text("Checking new source…")
             }
         } else if (!safeLink && editDownloadUiChecker is HttpEditDownloadInputs) {
-            Text(if (canVerify) "Size matches. Quick check uses at most 32 KiB of saved bytes."
+            Text(if (canVerify) "Size matches. File identity is unconfirmed. You can change the link without downloading saved parts."
                 else "Checking requires a working direct link with the same size and byte-range support.",
                 color = myColors.warning, modifier = Modifier.padding(bottom = 8.dp))
         }
         verificationError?.let { Text(it, color = myColors.warning, modifier = Modifier.padding(bottom = 8.dp)) }
         val candidateLink by editDownloadUiChecker.link.collectAsState()
-        var moreChecks by remember(candidateLink) { mutableStateOf(false) }
         var confirmSkip by remember(candidateLink) { mutableStateOf(false) }
-        val editable by component.acceptEdit.collectAsState()
-        val validEdit by editDownloadUiChecker.canEdit.collectAsState()
-        if (!safeLink && canVerify && !verifying && editable && validEdit) {
-            ActionButton(text = if (moreChecks) "Hide options" else "More options",
-                modifier = Modifier.fillMaxWidth(), onClick = { moreChecks = !moreChecks; confirmSkip = false })
-            if (moreChecks) {
-                ActionButton(text = "Full comparison (uses more data)", modifier = Modifier.fillMaxWidth(),
-                    onClick = { component.onVerifyReplacement(full = true) })
-                ActionButton(text = "Change without comparison", modifier = Modifier.fillMaxWidth(),
-                    onClick = { confirmSkip = true })
-                if (confirmSkip) {
-                    Text("File identity is not confirmed. If the source differs, the final file may be corrupt.", color = myColors.warning)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton(text = "Cancel", modifier = Modifier.weight(1f), onClick = { confirmSkip = false })
-                        ActionButton(text = "Change anyway", modifier = Modifier.weight(1f),
-                            onClick = { confirmSkip = false; component.onVerifyReplacement(skip = true) })
-                    }
-                }
+        if (confirmSkip && !verifying && !safeLink && canVerify) {
+            Text("The new source has the same size, but its identity is not confirmed. If it is a different file, the result may be corrupt.", color = myColors.warning)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(text = "Cancel", modifier = Modifier.weight(1f), onClick = { confirmSkip = false })
+                ActionButton(text = "Change anyway", modifier = Modifier.weight(1f),
+                    onClick = { confirmSkip = false; component.onVerifyReplacement(skip = true) })
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -435,12 +422,12 @@ private fun MainActionButtons(
                 )
             }
             PrimaryMainActionButton(
-                text = if (!safeLink && canVerify) "Quick check & change" else myStringResource(Res.string.change),
+                text = if (!safeLink && canVerify) "Change link" else myStringResource(Res.string.change),
                 modifier = Modifier.fillMaxWidth(),
                 enabled = canEdit,
                 onClick = {
                     if (!safeLink && canVerify) {
-                        component.onVerifyReplacement()
+                        confirmSkip = true
                     } else if (warnings.isNotEmpty()) {
                         showWarningPrompt = true
                     } else {
