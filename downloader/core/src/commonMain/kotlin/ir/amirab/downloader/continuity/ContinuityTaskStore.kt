@@ -668,6 +668,26 @@ class ContinuityTaskStore(private val root: File, val deviceId: String) {
         return (copied + originals).distinctBy { it.range }
     }
 
+    /** Read only sample bytes from recorded local intervals, never hash full chunks. */
+    @Synchronized
+    fun replacementSamples(id: String): List<Pair<LongRange, ByteArray>> {
+        val state = requireNotNull(load(id))
+        val receipts = availableLocalReceipts(id, state)
+        val ranges = ir.amirab.downloader.downloaditem.http.httpReplacementSamples(
+            receipts.map { it.range.start until it.range.endExclusive })
+        return ranges.map { range ->
+            val receipt = receipts.first { range.first >= it.range.start && range.last < it.range.endExclusive }
+            val part = state.localParts.firstOrNull { it.receipt.range == receipt.range &&
+                it.receipt.sha256 == receipt.sha256 && fileFor(id,it.fileId).let { f -> f.isFile && f.length() == receipt.range.length } }
+            val file = if (part != null) fileFor(id,part.fileId)
+                else File(requireNotNull(state.originalSource).absolutePath)
+            val offset = if (part != null) range.first - receipt.range.start else range.first
+            val bytes = ByteArray((range.last - range.first + 1).toInt())
+            RandomAccessFile(file,"r").use { handle -> handle.seek(offset); handle.readFully(bytes) }
+            range to bytes
+        }
+    }
+
     @Synchronized
     fun availableLocalBytes(id: String): Long =
         availableLocalReceipts(id, requireNotNull(load(id))).sumOf { it.range.length }
