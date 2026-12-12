@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 class ContinuityDirectStartTest {
-    @Test fun alternatePathWithoutTagUsesOnlySamplesAndResumesMissingBytes() {
+    @Test fun alternatePathWithoutTagRequiresConsentAndResumesMissingBytes() {
         val data = ByteArray(128 * 1024) { ((it * 17 + 1) % 251).toByte() }
         val retained = 65536
         val server = HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
@@ -38,14 +38,14 @@ class ContinuityDirectStartTest {
             val client = OkHttpClient()
             val candidate = ContinuitySourceContext("$base/new")
             assertFailsWith<ContinuityFetchException> {
-                ContinuitySourceProbe.prepareReplacement(client,passport,candidate.copy(url="$base/new?bad")) { store.replacementSamples("sample") }
+                ContinuitySourceProbe.prepareReplacement(client,passport,candidate)
             }
             assertEquals(retained.toLong(),store.verifiedLocalBytes("sample"))
             requested.clear()
-            val source = ContinuitySourceProbe.prepareReplacement(client,passport,candidate) { store.replacementSamples("sample") }
+            val source = ContinuitySourceProbe.prepareReplacement(client,passport,candidate,skipComparison=true)
             assertNotNull(source.replacement)
-            assertTrue(source.replacement!!.comparedBytes <= 32768)
-            assertTrue(requested.sumOf { it.last-it.first+1 } <= 32769)
+            assertEquals(0L,source.replacement!!.comparedBytes)
+            assertEquals(listOf(0L..0L),requested.toList())
             assertFails { source.copy(url="$base/other").validate(passport) }
             val saved = ContinuitySourceCodec.decode(ContinuitySourceCodec.encode(source))
             saved.validate(passport)
@@ -56,7 +56,7 @@ class ContinuityDirectStartTest {
             assertTrue(store.assemble("sample",output).matchesExpectedHash)
             assertContentEquals(data,output.readBytes())
             requested.clear()
-            val skipped = ContinuitySourceProbe.prepareReplacement(client,passport,candidate,skipComparison=true) { error("Must not read samples") }
+            val skipped = ContinuitySourceProbe.prepareReplacement(client,passport,candidate,skipComparison=true)
             assertEquals(0L,skipped.replacement!!.comparedBytes)
             assertEquals(listOf(0L..0L),requested.toList())
         } finally { server.stop(0); root.deleteRecursively() }
