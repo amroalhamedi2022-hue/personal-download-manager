@@ -8,6 +8,56 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 class ContinuityDirectStartTest {
+    @Test fun refreshedLinkRecovers404WithoutDiscardingExistingParts() {
+        val data = ByteArray(100) { (it * 11).toByte() }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        server.createContext("/file") { e ->
+            try {
+                val token = e.requestURI.rawQuery
+                val range = e.requestHeaders.getFirst("Range")
+                requests.add("$token:$range")
+                if (token == "token=expired" || e.requestHeaders.getFirst("Referer") != "https://example.test/download") {
+                    e.sendResponseHeaders(404, -1)
+                } else {
+                    val (a,b) = range.removePrefix("bytes=").split("-").map { it.toInt() }
+                    val payload = data.copyOfRange(a,b+1)
+                    e.responseHeaders.set("Content-Range", "bytes $a-$b/100")
+                    e.responseHeaders.set("ETag", if (token == "token=wrong") "\"v2\"" else "\"v1\"")
+                    e.sendResponseHeaders(206, payload.size.toLong())
+                    e.responseBody.use { it.write(payload) }
+                }
+            } finally { e.close() }
+        }
+        server.start()
+        val root = Files.createTempDirectory("hg-refresh").toFile()
+        try {
+            val oldUrl = "http://127.0.0.1:${server.address.port}/file?token=expired"
+            fun hash(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).continuityHex()
+            val receipt = ContinuityReceipt(ContinuityRange(0,42), hash(data.copyOf(42)), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId="refresh",fileName="video.mp4",
+                fileSize=100,generation=1,receipts=listOf(receipt),expectedSha256=hash(data)),
+                continuityResourceFingerprint(oldUrl), "\"v1\"")
+            val store = ContinuityTaskStore(root.resolve("store"), "tablet")
+            store.registerOriginal(passport, root.resolve("partial").apply { writeBytes(data.copyOf(42)+ByteArray(58)) })
+            val client = OkHttpClient()
+            val old = ContinuitySourceContext(oldUrl, headers=mapOf("Referer" to "https://example.test/download"))
+            assertFailsWith<ContinuityFetchException> { ContinuitySourceProbe.verifyReplacement(client, passport, old) }
+            assertFailsWith<ContinuityFetchException> { ContinuitySourceProbe.verifyReplacement(client, passport, old.copy(url=oldUrl.replace("expired","wrong"))) }
+            assertEquals(42L, store.verifiedLocalBytes("refresh"))
+            val updated = old.copy(url=oldUrl.replace("expired","fresh"))
+            ContinuitySourceProbe.verifyReplacement(client, passport, updated)
+            val saved = ContinuitySourceCodec.decode(ContinuitySourceCodec.encode(updated))
+            store.fetchNext("refresh", saved.url, ContinuityRangeFetcher(client,saved))
+            assertEquals(100L,store.verifiedLocalBytes("refresh"))
+            assertEquals(listOf("token=expired:bytes=0-0","token=wrong:bytes=0-0",
+                "token=fresh:bytes=0-0","token=fresh:bytes=42-99"),requests.toList())
+            val output = root.resolve("complete")
+            assertTrue(store.assemble("refresh", output).matchesExpectedHash)
+            assertContentEquals(data,output.readBytes())
+        } finally { server.stop(0); root.deleteRecursively() }
+    }
+
     @Test fun probeRejectsUnsafeSourcesAndProtectedPassportCarriesPlanAndUrl() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val mode = AtomicInteger(0)
