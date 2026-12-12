@@ -8,6 +8,60 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 class ContinuityDirectStartTest {
+    @Test fun alternatePathWithoutTagUsesOnlySamplesAndResumesMissingBytes() {
+        val data = ByteArray(128 * 1024) { ((it * 17 + 1) % 251).toByte() }
+        val retained = 65536
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        val requested = java.util.concurrent.CopyOnWriteArrayList<LongRange>()
+        server.createContext("/new") { e ->
+            try {
+                val (a,b) = e.requestHeaders.getFirst("Range").removePrefix("bytes=").split("-").map { it.toInt() }
+                requested.add(a.toLong()..b.toLong())
+                val payload = data.copyOfRange(a,b+1)
+                if (e.requestURI.rawQuery == "bad" && a == 0 && b >= 1234) payload[1234] = (payload[1234].toInt() xor 1).toByte()
+                e.responseHeaders.set("Content-Range","bytes $a-$b/${data.size}")
+                e.sendResponseHeaders(206,payload.size.toLong())
+                e.responseBody.use { it.write(payload) }
+            } finally { e.close() }
+        }
+        server.start()
+        val root = Files.createTempDirectory("hg-samples").toFile()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            fun hash(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(b).continuityHex()
+            val receipt = ContinuityReceipt(ContinuityRange(0,retained.toLong()), hash(data.copyOf(retained)), "tablet")
+            val passport = ContinuityPassport(ContinuityManifest(downloadId="sample",fileName="file.bin",
+                fileSize=data.size.toLong(), generation=1, receipts=listOf(receipt), expectedSha256=hash(data)),
+                continuityResourceFingerprint("$base/old"), "\"old\"")
+            val store = ContinuityTaskStore(root.resolve("store"),"tablet")
+            store.registerOriginal(passport,root.resolve("partial").apply { writeBytes(data.copyOf(retained)+ByteArray(data.size-retained)) })
+            val client = OkHttpClient()
+            val candidate = ContinuitySourceContext("$base/new")
+            assertFailsWith<ContinuityFetchException> {
+                ContinuitySourceProbe.prepareReplacement(client,passport,candidate.copy(url="$base/new?bad")) { store.replacementSamples("sample") }
+            }
+            assertEquals(retained.toLong(),store.verifiedLocalBytes("sample"))
+            requested.clear()
+            val source = ContinuitySourceProbe.prepareReplacement(client,passport,candidate) { store.replacementSamples("sample") }
+            assertNotNull(source.replacement)
+            assertTrue(source.replacement!!.comparedBytes <= 32768)
+            assertTrue(requested.sumOf { it.last-it.first+1 } <= 32769)
+            assertFails { source.copy(url="$base/other").validate(passport) }
+            val saved = ContinuitySourceCodec.decode(ContinuitySourceCodec.encode(source))
+            saved.validate(passport)
+            requested.clear()
+            store.fetchNext("sample",saved.url,ContinuityRangeFetcher(client,saved))
+            assertEquals(listOf(retained.toLong() until data.size.toLong()),requested.toList())
+            val output = root.resolve("complete")
+            assertTrue(store.assemble("sample",output).matchesExpectedHash)
+            assertContentEquals(data,output.readBytes())
+            requested.clear()
+            val skipped = ContinuitySourceProbe.prepareReplacement(client,passport,candidate,skipComparison=true) { error("Must not read samples") }
+            assertEquals(0L,skipped.replacement!!.comparedBytes)
+            assertEquals(listOf(0L..0L),requested.toList())
+        } finally { server.stop(0); root.deleteRecursively() }
+    }
+
     @Test fun refreshedLinkRecovers404WithoutDiscardingExistingParts() {
         val data = ByteArray(100) { (it * 11).toByte() }
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
